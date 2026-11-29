@@ -1,0 +1,13 @@
+[package]
+name = "veltrix-diag"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Kernel diagnostics"
+
+[dependencies]
+veltrix-uart = { path = "../uart" }
+veltrix-timer = { path = "../timer" }
+veltrix-pmm = { path = "../pmm" }
+veltrix-heap = { path = "../heap" }
+veltrix-exception = { path = "../exception" }

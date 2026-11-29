@@ -1,0 +1,9 @@
+[package]
+name = "veltrix-timer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "ARM Generic Timer"
+
+[dependencies]
+veltrix-uart = { path = "../uart" }

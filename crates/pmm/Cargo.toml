@@ -1,0 +1,9 @@
+[package]
+name = "veltrix-pmm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Physical page allocator"
+
+[dependencies]
+veltrix-uart = { path = "../uart" }

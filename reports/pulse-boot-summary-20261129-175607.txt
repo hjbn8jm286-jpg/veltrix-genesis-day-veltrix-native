@@ -1,0 +1,20 @@
+Veltrix Kernel Pulse 0.0.2 boot test
+date=2026-11-29T09:56:07Z
+qemu=/Users/dangzihao/Veltrix-Native-tools/cellar/qemu/11.1.3/bin/qemu-system-aarch64
+efi=/Users/dangzihao/Documents/ChatGPT/Veltrix-Native/third_party/edk2-aarch64-code.fd
+timeout_sec=60
+rounds=10
+---
+PASS round=1
+PASS round=2
+PASS round=3
+PASS round=4
+PASS round=5
+PASS round=6
+PASS round=7
+PASS round=8
+PASS round=9
+PASS round=10
+---
+pass=10 fail=0 total=10
+RESULT=PASS

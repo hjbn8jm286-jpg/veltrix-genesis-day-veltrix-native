@@ -1,0 +1,4 @@
+QEMU=/Users/dangzihao/Veltrix-Native-tools/cellar/qemu/11.1.3/bin/qemu-system-aarch64
+EFI=/Users/dangzihao/Documents/ChatGPT/Veltrix-Native/third_party/edk2-aarch64-code.fd
+VARS=/Users/dangzihao/Documents/ChatGPT/Veltrix-Native/third_party/edk2-arm-vars.fd
+READY at t=9s

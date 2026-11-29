@@ -3,20 +3,27 @@ name = "veltrix-kernel"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Veltrix Kernel Genesis 0.0.1 — ARM64 UEFI boot"
+description = "Veltrix Kernel Pulse 0.0.2 — ARM64 UEFI → EL1 life mechanisms"
 
 [[bin]]
 name = "veltrix-kernel"
 path = "src/main.rs"
 
 [features]
-default = []
-# Automated panic-path evidence (scripts/test_panic.sh). Not for normal boots.
+default = ["pulse"]
+# Genesis 0.0.1 Hello-only path (no ExitBootServices).
+genesis = []
+pulse = []
 force_panic = []
 
 [dependencies]
 uefi = { version = "0.33", default-features = false, features = ["panic_handler", "logger", "qemu"] }
 veltrix-hal = { path = "../crates/hal" }
 veltrix-uart = { path = "../crates/uart" }
-
-[build-dependencies]
+veltrix-exception = { path = "../crates/exception" }
+veltrix-gic = { path = "../crates/gic" }
+veltrix-timer = { path = "../crates/timer" }
+veltrix-pmm = { path = "../crates/pmm" }
+veltrix-vmm = { path = "../crates/vmm" }
+veltrix-heap = { path = "../crates/heap" }
+veltrix-diag = { path = "../crates/diag" }

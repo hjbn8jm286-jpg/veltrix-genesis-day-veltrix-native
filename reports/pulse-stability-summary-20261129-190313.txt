@@ -1,0 +1,68 @@
+Veltrix Kernel Pulse 0.0.2 stability
+date=2026-11-29T11:03:13Z
+duration_sec=3600
+qemu=/Users/dangzihao/Veltrix-Native-tools/cellar/qemu/11.1.3/bin/qemu-system-aarch64
+log=/Users/dangzihao/Documents/ChatGPT/Veltrix-Native/reports/pulse-stability-3600s.log
+READY at t=7s
+sample t=62s fires=3500
+sample t=122s fires=7500
+sample t=184s fires=11500
+sample t=245s fires=13400
+sample t=306s fires=19300
+sample t=367s fires=25300
+sample t=427s fires=31300
+sample t=488s fires=37400
+sample t=548s fires=43400
+sample t=609s fires=49400
+sample t=670s fires=55400
+sample t=730s fires=60900
+sample t=791s fires=66200
+sample t=852s fires=72000
+sample t=913s fires=77400
+sample t=974s fires=83500
+sample t=1034s fires=89500
+sample t=1095s fires=95600
+sample t=1156s fires=101600
+sample t=1217s fires=107600
+sample t=1278s fires=113500
+sample t=1339s fires=119100
+sample t=1400s fires=123000
+sample t=1463s fires=126800
+sample t=1523s fires=131400
+sample t=1585s fires=136800
+sample t=1646s fires=142200
+sample t=1706s fires=147300
+sample t=1767s fires=153300
+sample t=1827s fires=159000
+sample t=1887s fires=164000
+sample t=1947s fires=169400
+sample t=2007s fires=175200
+sample t=2068s fires=180800
+sample t=2129s fires=186900
+sample t=2190s fires=192900
+sample t=2251s fires=198900
+sample t=2312s fires=204100
+sample t=2373s fires=209400
+sample t=2434s fires=214600
+sample t=2494s fires=220300
+sample t=2555s fires=226000
+sample t=2616s fires=231400
+sample t=2676s fires=237300
+sample t=2736s fires=243000
+sample t=2798s fires=249000
+sample t=2858s fires=254300
+sample t=2918s fires=259900
+sample t=2979s fires=264900
+sample t=3039s fires=270100
+sample t=3099s fires=275900
+sample t=3159s fires=281400
+sample t=3219s fires=286600
+sample t=3279s fires=292000
+sample t=3341s fires=297600
+sample t=3401s fires=302600
+sample t=3461s fires=308200
+sample t=3522s fires=313700
+sample t=3582s fires=319400
+---
+ready=1 first_fires=1 last_fires=320500
+RESULT=PASS

@@ -49,7 +49,7 @@ for i in $(seq 1 "$ROUNDS"); do
   # Capture serial; kill QEMU once HELLO appears or timeout.
   (
     "$VELTRIX_QEMU" \
-      -machine virt \
+      -machine virt,gic-version=3 \
       -cpu max \
       -m 512M \
       "${ACCEL[@]}" \

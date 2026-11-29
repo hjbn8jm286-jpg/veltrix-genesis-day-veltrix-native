@@ -1,0 +1,6 @@
+Veltrix Kernel Pulse 0.0.2 stability
+date=2026-11-29T09:57:45Z
+duration_sec=3600
+qemu=/Users/dangzihao/Veltrix-Native-tools/cellar/qemu/11.1.3/bin/qemu-system-aarch64
+log=/Users/dangzihao/Documents/ChatGPT/Veltrix-Native/reports/pulse-stability-3600s.log
+READY at t=9s

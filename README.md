@@ -1,42 +1,45 @@
-# Veltrix Kernel — Genesis 0.0.1
+# Veltrix Kernel — Pulse 0.0.2
 
-Independent **ARM64 UEFI** microkernel boot payload. Not Linux, not BSD, not a
-guest userspace app on another OS — this binary is the Veltrix-owned early
-kernel image loaded by UEFI firmware under QEMU.
+Independent **ARM64 UEFI → EL1** microkernel. Not Linux, not BSD — Veltrix-owned
+kernel image under QEMU with real exceptions, GICv3, Generic Timer, PMM, MMU, and heap.
 
-## Milestone
+Genesis **0.0.1** remains available: `cargo build ... --no-default-features --features genesis`
+and git tag `v0.0.1-genesis`.
+
+## Milestone (Pulse)
 
 - Target: `aarch64-unknown-uefi`
-- Machine: QEMU `virt` + EDK2
-- UART: PL011 @ `0x09000000`
-- Serial proof string: `Hello, World. I am Veltrix.`
+- Machine: QEMU `virt,gic-version=3` + EDK2
+- ExitBootServices → EL1 vectors / GICv3 / CNTV / identity MMU
+- Serial markers: `PULSE_READY`, `TIMER_ALIVE`
 
 ## Quick start
 
 ```bash
 ./scripts/build.sh
-./scripts/run.sh                 # interactive serial
-./scripts/test_boot.sh 10        # 10× automated boot
-./scripts/test_panic.sh          # controlled panic evidence
+./scripts/run.sh                      # interactive serial
+./scripts/test_pulse.sh 10            # 10× Pulse boots
+./scripts/test_pulse_stability.sh     # ≥1h timer stability (default 3600s)
+./scripts/test_boot.sh 10             # Hello needle (Genesis-compatible)
 ```
 
-QEMU is resolved via `scripts/env.sh` (user-local bottle extract under
-`~/Veltrix-Native-tools`, or UTM firmware paths). No system Homebrew required.
+QEMU via `scripts/env.sh` (`~/Veltrix-Native-tools` bottle). QEMU-only — no host flash.
 
 ## Layout
 
 | Path | Role |
 |------|------|
-| `kernel/` | UEFI entry, Hello World, boot breadcrumbs |
-| `crates/uart` | PL011 MMIO driver |
-| `crates/hal` | Platform trait + exception frame stub |
-| `asm/` | Future EL1 / vector notes |
-| `esp/` | FAT ESP with `EFI/BOOT/BOOTAA64.EFI` |
-| `scripts/` | build / run / test |
-| `reports/` | Real serial evidence (not forged) |
-| `docs/` | Architecture + toolchain |
+| `kernel/` | UEFI entry → Pulse takeover |
+| `crates/exception` | VBAR_EL1 vectors + trap frame |
+| `crates/gic` | GICv3 distributor/redistributor/ICC |
+| `crates/timer` | ARM Generic Timer (CNTV) |
+| `crates/pmm` | Physical page bitmap allocator |
+| `crates/vmm` | TTBR0 identity map + fault probe |
+| `crates/heap` | Kernel bump/freelist heap |
+| `crates/diag` | Live counters |
+| `esp/` | FAT ESP `BOOTAA64.EFI` |
+| `reports/` | Real serial evidence |
 
 ## Safety
 
-This project does **not** flash or alter the host Mac boot chain, MedCore, or
-Veltrix-Bridge. All boots are QEMU-only.
+Does **not** flash the host Mac, MedCore, or Veltrix-Bridge.

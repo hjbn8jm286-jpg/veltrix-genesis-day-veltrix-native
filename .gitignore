@@ -6,7 +6,7 @@
 /reports/boot-summary-*.txt
 /reports/panic-evidence.txt
 /reports/boot-first.txt
-# keep: reports/ACCEPTANCE.md, reports/evidence-*.txt
+# keep: reports/ACCEPTANCE*.md, reports/evidence-*.txt, reports/pulse-*-summary-*.txt
 .DS_Store
 *.swp
 .env

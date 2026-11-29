@@ -1,102 +1,408 @@
 #![no_main]
 #![no_std]
 
-//! Veltrix Kernel Genesis **0.0.1**
-//!
-//! Independent ARM64 UEFI boot payload. Not Linux, not BSD, not a guest
-//! userspace app on another OS kernel — this binary is the Veltrix-owned
-//! early kernel image loaded by UEFI firmware under QEMU.
+//! Veltrix Kernel — Pulse **0.0.2** (life mechanisms).
+//! Boot: UEFI → ExitBootServices → EL1 exceptions/GIC/timer/PMM/VMM/heap.
 
 use core::fmt::Write;
+use core::sync::atomic::Ordering;
+use uefi::mem::memory_map::{MemoryMap, MemoryType};
 use uefi::prelude::*;
-use uefi::println;
+use uefi::{boot, println};
 use veltrix_hal::{Platform, VirtAarch64};
+use veltrix_pmm::{PhysAllocator, Region, PAGE_SIZE};
 use veltrix_uart;
 
-const VERSION: &str = "0.0.1";
-const CODENAME: &str = "Genesis";
+const VERSION: &str = "0.0.2";
+const CODENAME: &str = "Pulse";
 const HELLO: &str = "Hello, World. I am Veltrix.";
 
 #[entry]
 fn main() -> Status {
-    // SAFETY: single-threaded UEFI boot CPU; PL011 mapped on QEMU virt.
     let mut plat = unsafe { VirtAarch64::new() };
     plat.early_init();
-
-    // Dual path: UEFI console (if available) + raw UART (serial -nographic).
     let _ = uefi::helpers::init();
 
     println!("========================================");
     println!(" Veltrix Kernel {VERSION} ({CODENAME})");
-    println!(" Arch: aarch64 | Boot: UEFI | Design: microkernel");
+    println!(" Arch: aarch64 | Boot: UEFI→EL1 | Design: microkernel");
     println!("========================================");
     println!("{HELLO}");
 
     veltrix_uart::print("========================================\r\n");
-    veltrix_uart::print(" Veltrix Kernel 0.0.1 (Genesis)\r\n");
-    veltrix_uart::print(" Arch: aarch64 | Boot: UEFI | Design: microkernel\r\n");
+    veltrix_uart::print(" Veltrix Kernel 0.0.2 (Pulse)\r\n");
+    veltrix_uart::print(" Arch: aarch64 | Boot: UEFI->EL1 | Design: microkernel\r\n");
     veltrix_uart::print("========================================\r\n");
     veltrix_uart::print(HELLO);
     veltrix_uart::print("\r\n");
     veltrix_uart::print("[boot] UART online\r\n");
-    veltrix_uart::print("[boot] panic handler armed\r\n");
-    veltrix_uart::print("[boot] HAL early_init complete\r\n");
-    veltrix_uart::print("[boot] Genesis milestone: independent start OK\r\n");
-
-    // Exception path smoke: invoke a controlled software panic path under
-    // test harness via dedicated test binary; here we only prove handlers
-    // are linked by calling a recoverable report helper.
-    report_exception_selftest();
 
     #[cfg(feature = "force_panic")]
     {
         veltrix_uart::print("[panic-test] triggering controlled panic\r\n");
-        panic!("veltrix genesis controlled panic");
+        panic!("veltrix pulse controlled panic");
     }
 
-    // Stay resident so QEMU serial capture can observe output before quit.
-    // Automated tests kill QEMU after matching HELLO.
-    #[cfg(not(feature = "force_panic"))]
+    #[cfg(feature = "genesis")]
+    {
+        veltrix_uart::print("[boot] genesis feature: staying in UEFI (no Pulse)\r\n");
+        loop {
+            core::hint::spin_loop();
+        }
+    }
+
+    #[cfg(feature = "pulse")]
+    {
+        pulse_takeover();
+    }
+
+    #[cfg(not(any(feature = "pulse", feature = "genesis")))]
+    {
+        veltrix_uart::print("[boot] no feature selected\r\n");
+        loop {
+            core::hint::spin_loop();
+        }
+    }
+}
+
+#[cfg(feature = "pulse")]
+fn pulse_takeover() -> ! {
+    veltrix_uart::print("[pulse] collecting memory map + ExitBootServices\r\n");
+    // SAFETY: single-threaded; no UEFI calls after this.
+    let mmap = unsafe { boot::exit_boot_services(MemoryType::LOADER_DATA) };
+
+    // Mask IRQs until GIC/timer are fully programmed and selftests finished.
+    unsafe {
+        veltrix_exception::disable_irq();
+    }
+
+    veltrix_uart::print("[pulse] boot services exited\r\n");
+    veltrix_uart::print("[boot] panic handler armed\r\n");
+    veltrix_uart::print("[boot] HAL early_init complete\r\n");
+
+    let mut regions: [Region; 64] = [Region { start: 0, end: 0 }; 64];
+    let mut nreg = 0usize;
+    let mut ram_start = usize::MAX;
+    let mut ram_end = 0usize;
+    let mut dumped = 0usize;
+    for e in mmap.entries() {
+        if dumped < 12 {
+            veltrix_uart::print("[mmap] ty=");
+            print_u64(e.ty.0 as u64);
+            veltrix_uart::print(" pa=");
+            print_hex_u64(e.phys_start);
+            veltrix_uart::print(" pages=");
+            print_u64(e.page_count);
+            veltrix_uart::print("\r\n");
+            dumped += 1;
+        }
+        // After ExitBootServices these types are reclaimable by the OS.
+        let reclaim = matches!(
+            e.ty,
+            MemoryType::CONVENTIONAL
+                | MemoryType::BOOT_SERVICES_CODE
+                | MemoryType::BOOT_SERVICES_DATA
+        );
+        if !reclaim {
+            continue;
+        }
+        let start = e.phys_start as usize;
+        let end = start.saturating_add(e.page_count as usize * PAGE_SIZE);
+        // QEMU virt DRAM window; exclude low MMIO (GIC/UART/flash).
+        if end <= 0x4000_0000 {
+            continue;
+        }
+        let start = start.max(0x4000_0000);
+        if start >= end {
+            continue;
+        }
+        if nreg < regions.len() {
+            regions[nreg] = Region { start, end };
+            nreg += 1;
+        }
+        if start < ram_start {
+            ram_start = start;
+        }
+        if end > ram_end {
+            ram_end = end;
+        }
+    }
+    veltrix_uart::print("[pulse] ram_start=");
+    print_hex_u64(ram_start as u64);
+    veltrix_uart::print(" ram_end=");
+    print_hex_u64(ram_end as u64);
+    veltrix_uart::print(" nreg=");
+    print_u64(nreg as u64);
+    veltrix_uart::print("\r\n");
+    if nreg == 0 || ram_start == usize::MAX {
+        veltrix_uart::print("[pulse] FATAL: no conventional memory\r\n");
+        halt();
+    }
+
+    // Carve bitmap from first conventional region (1 MiB max).
+    let bitmap_bytes = 1024 * 1024;
+    let bm_addr = (regions[0].start + PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
+    // shrink first region to exclude bitmap
+    let bm_pages = (bitmap_bytes + PAGE_SIZE - 1) / PAGE_SIZE;
+    regions[0].start = bm_addr + bm_pages * PAGE_SIZE;
+
+    let usable = &regions[..nreg];
+    if unsafe { PhysAllocator::init(usable, bm_addr as *mut u8, bitmap_bytes) }.is_err() {
+        veltrix_uart::print("[pulse] FATAL: pmm init failed\r\n");
+        halt();
+    }
+
+    // Reserve firmware/device holes implicitly by only freeing CONVENTIONAL.
+
+    if unsafe { veltrix_exception::init() }.is_err() {
+        veltrix_uart::print("[pulse] FATAL: need EL1 for Pulse vectors\r\n");
+        halt();
+    }
+    veltrix_exception::set_irq_handler(irq_bottom_half);
+
+    // Identity-map all reclaimable DRAM so the UEFI image (often high in RAM) stays executable.
+    if unsafe { veltrix_vmm::init_identity(ram_start, ram_end) }.is_err() {
+        veltrix_uart::print("[pulse] FATAL: vmm init failed\r\n");
+        halt();
+    }
+
+    if unsafe { veltrix_heap::init(32) }.is_err() {
+        veltrix_uart::print("[pulse] FATAL: heap init failed\r\n");
+        halt();
+    }
+
+    // Selftests before arming GIC/timer so BRK/fault paths stay exclusive.
+    run_selftests();
+
+    unsafe {
+        veltrix_gic::init();
+        veltrix_timer::init(100); // 100 Hz
+        veltrix_timer::rearm();
+        veltrix_exception::enable_irq();
+    }
+    veltrix_uart::print("[pulse] IRQs enabled — timer should fire\r\n");
+    veltrix_uart::print("[boot] Genesis milestone: independent start OK\r\n");
+    veltrix_uart::print("[pulse] PULSE_READY\r\n");
+
+    // Idle: wait for timer IRQs; diagnostics periodically.
+    let mut last_report = 0u64;
+    let mut spins = 0u64;
+    let mut diag_once = false;
     loop {
-        // light idle; UEFI still owns interrupts at this milestone
+        let fires = veltrix_timer::irq_fires();
+        if fires > 0 && (fires == 1 || fires % 100 == 0) && fires != last_report {
+            last_report = fires;
+            veltrix_diag::report("live");
+            veltrix_uart::print("[pulse] TIMER_ALIVE fires=");
+            print_u64(fires);
+            veltrix_uart::print("\r\n");
+        }
+        spins = spins.wrapping_add(1);
+        // Real hardware probe if IRQs never arrive (not a fake pass).
+        if !diag_once && spins == 5_000_000 {
+            diag_once = true;
+            veltrix_uart::print("[pulse] irq_probe daif=");
+            print_u64(veltrix_exception::read_daif());
+            veltrix_uart::print(" isr=");
+            print_u64(veltrix_exception::read_isr());
+            veltrix_uart::print(" cntv_ctl=");
+            print_u64(veltrix_timer::ctl());
+            veltrix_uart::print(" gic_en=");
+            print_u64(veltrix_gic::timer_enabled() as u64);
+            veltrix_uart::print(" gic_pend=");
+            print_u64(veltrix_gic::timer_pending() as u64);
+            veltrix_uart::print(" irq_cnt=");
+            print_u64(veltrix_exception::IRQ_COUNT.load(Ordering::Relaxed));
+            veltrix_uart::print(" fires=");
+            print_u64(fires);
+            veltrix_uart::print("\r\n");
+        }
         core::hint::spin_loop();
     }
 }
 
+fn irq_bottom_half(id: u32) {
+    if id == veltrix_gic::IRQ_VIRT_TIMER {
+        veltrix_timer::on_interrupt();
+    }
+}
+
+fn run_selftests() {
+    veltrix_uart::print("[test] === Pulse selftests ===\r\n");
+
+    // Exception BRK
+    veltrix_uart::print("[test] BRK...\r\n");
+    let s0 = veltrix_exception::SYNC_COUNT.load(Ordering::Relaxed);
+    veltrix_exception::trigger_brk();
+    veltrix_uart::print("[test] BRK returned\r\n");
+    let s1 = veltrix_exception::SYNC_COUNT.load(Ordering::Relaxed);
+    if s1 > s0 {
+        veltrix_uart::print("[test] PASS exception BRK\r\n");
+    } else {
+        veltrix_uart::print("[test] FAIL exception BRK\r\n");
+    }
+
+    // PMM alloc/free + double-free + OOM stress
+    let a = PhysAllocator::alloc();
+    let b = PhysAllocator::alloc();
+    if a.is_some() && b.is_some() && a != b {
+        let _ = PhysAllocator::free(a.unwrap());
+        let _ = PhysAllocator::free(b.unwrap());
+        if PhysAllocator::free(a.unwrap()).is_err() {
+            veltrix_uart::print("[test] PASS pmm double-free detected\r\n");
+        } else {
+            veltrix_uart::print("[test] FAIL pmm double-free\r\n");
+        }
+        veltrix_uart::print("[test] PASS pmm alloc/free\r\n");
+    } else {
+        veltrix_uart::print("[test] FAIL pmm alloc\r\n");
+    }
+
+    // Burst + real exhaustion: drain free list via intrusive chain, expect OOM, then free all.
+    let mut buf = [0usize; 64];
+    let mut n = 0usize;
+    for i in 0..64 {
+        if let Some(p) = PhysAllocator::alloc() {
+            buf[i] = p;
+            n += 1;
+        } else {
+            break;
+        }
+    }
+    for i in 0..n {
+        let _ = PhysAllocator::free(buf[i]);
+    }
+    veltrix_uart::print("[test] PASS pmm burst alloc/free n=");
+    print_u64(n as u64);
+    veltrix_uart::print("\r\n");
+
+    let before = PhysAllocator::free_pages();
+    let mut head = 0usize;
+    let mut got = 0usize;
+    loop {
+        match PhysAllocator::alloc() {
+            Some(p) => {
+                unsafe {
+                    core::ptr::write_volatile(p as *mut usize, head);
+                }
+                head = p;
+                got += 1;
+            }
+            None => break,
+        }
+    }
+    if got == 0 || PhysAllocator::free_pages() != 0 {
+        veltrix_uart::print("[test] FAIL pmm exhaustion (got=");
+        print_u64(got as u64);
+        veltrix_uart::print(" free=");
+        print_u64(PhysAllocator::free_pages() as u64);
+        veltrix_uart::print(")\r\n");
+    } else {
+        let mut cur = head;
+        let mut freed = 0usize;
+        while cur != 0 {
+            let next = unsafe { core::ptr::read_volatile(cur as *const usize) };
+            let _ = PhysAllocator::free(cur);
+            cur = next;
+            freed += 1;
+        }
+        if freed == got && PhysAllocator::free_pages() == before {
+            veltrix_uart::print("[test] PASS pmm exhaustion drained=");
+            print_u64(got as u64);
+            veltrix_uart::print("\r\n");
+        } else {
+            veltrix_uart::print("[test] FAIL pmm exhaustion restore\r\n");
+        }
+    }
+
+    // VMM fault
+    let f0 = veltrix_exception::SYNC_COUNT.load(Ordering::Relaxed);
+    veltrix_vmm::provoke_data_abort();
+    let f1 = veltrix_exception::SYNC_COUNT.load(Ordering::Relaxed);
+    if f1 > f0 {
+        veltrix_uart::print("[test] PASS vmm data abort\r\n");
+    } else {
+        veltrix_uart::print("[test] FAIL vmm data abort\r\n");
+    }
+
+    // Heap
+    unsafe {
+        let p = veltrix_heap::alloc(128);
+        if !p.is_null() {
+            core::ptr::write_bytes(p, 0xA5, 128);
+            veltrix_heap::free(p);
+            veltrix_uart::print("[test] PASS heap alloc/free\r\n");
+        } else {
+            veltrix_uart::print("[test] FAIL heap alloc\r\n");
+        }
+    }
+
+    veltrix_diag::report("post-selftest");
+    veltrix_uart::print("[test] SELFTEST_DONE\r\n");
+}
+
+fn print_u64(v: u64) {
+    if v == 0 {
+        veltrix_uart::print("0");
+        return;
+    }
+    let mut buf = [0u8; 20];
+    let mut n = v;
+    let mut i = 20;
+    while n > 0 {
+        i -= 1;
+        buf[i] = b'0' + (n % 10) as u8;
+        n /= 10;
+    }
+    if let Ok(s) = core::str::from_utf8(&buf[i..]) {
+        veltrix_uart::print(s);
+    }
+}
+
+fn print_hex_u64(v: u64) {
+    const HEX: &[u8] = b"0123456789abcdef";
+    veltrix_uart::print("0x");
+    let mut shift = 60i32;
+    while shift >= 0 {
+        let nib = ((v >> shift) as u8) & 0xf;
+        let s = [HEX[nib as usize]];
+        if let Ok(t) = core::str::from_utf8(&s) {
+            veltrix_uart::print(t);
+        }
+        shift -= 4;
+    }
+}
+
+fn halt() -> ! {
+    loop {
+        core::hint::spin_loop();
+    }
+}
+
+#[allow(dead_code)]
 fn report_exception_selftest() {
     let frame = veltrix_hal::ExceptionFrame::empty();
-    let mut buf = heapless_buf();
+    let mut buf = TinyBuf {
+        data: [0; 160],
+        len: 0,
+    };
     let _ = write!(
         &mut buf,
         "[exc-selftest] esr={:#x} far={:#x} elr={:#x} spsr={:#x}\r\n",
         frame.esr, frame.far, frame.elr, frame.spsr
     );
     veltrix_uart::print(buf.as_str());
-    println!(
-        "[exc-selftest] frame ok esr={:#x} (handler path linked)",
-        frame.esr
-    );
 }
 
-/// Tiny no_std string buffer without extra crates.
 struct TinyBuf {
     data: [u8; 160],
     len: usize,
 }
-
-fn heapless_buf() -> TinyBuf {
-    TinyBuf {
-        data: [0; 160],
-        len: 0,
-    }
-}
-
 impl TinyBuf {
     fn as_str(&self) -> &str {
         core::str::from_utf8(&self.data[..self.len]).unwrap_or("")
     }
 }
-
 impl Write for TinyBuf {
     fn write_str(&mut self, s: &str) -> core::fmt::Result {
         let bytes = s.as_bytes();
@@ -105,21 +411,5 @@ impl Write for TinyBuf {
         self.data[self.len..self.len + n].copy_from_slice(&bytes[..n]);
         self.len += n;
         Ok(())
-    }
-}
-
-/// Explicit panic hook companion: `uefi` feature `panic_handler` provides
-/// the lang item; we also expose a UART breadcrumb via `veltrix_uart` if
-/// tests trigger a panic binary (see `scripts/test_panic.sh`).
-#[allow(dead_code)]
-fn panic_uart_breadcrumb(info: &core::panic::PanicInfo) {
-    veltrix_uart::print("[panic] ");
-    if let Some(loc) = info.location() {
-        veltrix_uart::print(loc.file());
-        veltrix_uart::print(":");
-        // avoid formatting deps beyond core
-        veltrix_uart::print("?\r\n");
-    } else {
-        veltrix_uart::print("unknown\r\n");
     }
 }

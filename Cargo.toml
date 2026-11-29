@@ -1,10 +1,21 @@
 [workspace]
 resolver = "2"
-members = ["kernel", "crates/hal", "crates/uart"]
+members = [
+  "kernel",
+  "crates/hal",
+  "crates/uart",
+  "crates/exception",
+  "crates/gic",
+  "crates/timer",
+  "crates/pmm",
+  "crates/vmm",
+  "crates/heap",
+  "crates/diag",
+]
 default-members = ["kernel"]
 
 [workspace.package]
-version = "0.0.1"
+version = "0.0.2"
 edition = "2021"
 license = "Apache-2.0"
 

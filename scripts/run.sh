@@ -26,7 +26,7 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
 fi
 
 exec "$VELTRIX_QEMU" \
-  -machine virt \
+  -machine virt,gic-version=3 \
   -cpu max \
   -m 512M \
   "${ACCEL[@]}" \

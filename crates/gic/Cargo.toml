@@ -1,0 +1,9 @@
+[package]
+name = "veltrix-gic"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "GICv3 driver for QEMU virt"
+
+[dependencies]
+veltrix-uart = { path = "../uart" }
