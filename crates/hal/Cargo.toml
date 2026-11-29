@@ -1,0 +1,9 @@
+[package]
+name = "veltrix-hal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Veltrix Kernel HAL stubs (microkernel direction)"
+
+[dependencies]
+veltrix-uart = { path = "../uart" }

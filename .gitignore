@@ -1,0 +1,18 @@
+/target/
+/esp/EFI/BOOT/*.efi
+/esp/EFI/BOOT/*.EFI
+/reports/*.log
+/reports/boot-round-*.log
+/reports/boot-summary-*.txt
+/reports/panic-evidence.txt
+/reports/boot-first.txt
+# keep: reports/ACCEPTANCE.md, reports/evidence-*.txt
+.DS_Store
+*.swp
+.env
+# downloaded toolchains (local cache)
+/tools/
+../Veltrix-Native-tools/
+# large firmware (see third_party/README.md)
+/third_party/*.fd
+/third_party/edk2-licenses.txt

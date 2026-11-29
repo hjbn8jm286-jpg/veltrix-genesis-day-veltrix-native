@@ -1,0 +1,8 @@
+[package]
+name = "veltrix-uart"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "PL011 UART driver for QEMU virt (ARM64)"
+
+[dependencies]

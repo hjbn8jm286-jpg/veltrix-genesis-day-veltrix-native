@@ -1,0 +1,22 @@
+[package]
+name = "veltrix-kernel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Veltrix Kernel Genesis 0.0.1 — ARM64 UEFI boot"
+
+[[bin]]
+name = "veltrix-kernel"
+path = "src/main.rs"
+
+[features]
+default = []
+# Automated panic-path evidence (scripts/test_panic.sh). Not for normal boots.
+force_panic = []
+
+[dependencies]
+uefi = { version = "0.33", default-features = false, features = ["panic_handler", "logger", "qemu"] }
+veltrix-hal = { path = "../crates/hal" }
+veltrix-uart = { path = "../crates/uart" }
+
+[build-dependencies]
