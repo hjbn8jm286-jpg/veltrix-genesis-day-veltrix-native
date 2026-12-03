@@ -3,6 +3,7 @@ resolver = "2"
 members = [
   "libveltrix",
   "libveltrix_tls",
+  "libveltrix_fed",
   "apps",
   "apps_tls",
 ]

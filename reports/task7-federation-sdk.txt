@@ -1,0 +1,51 @@
+Task 7: VOS Federation SDK Preparation — Verification & Architectural Report
+Date: 2026-12-04
+Branch: net-foundation-0.1
+Worktree: /Users/dangzihao/Documents/ChatGPT/Veltrix-Native-net01
+
+1. Deliverables Implemented
+- crates/federation-sdk/ (package: veltrix-federation-sdk, #![no_std] + alloc):
+  * json.rs: bounded-depth JSON parser and exact Python-compatible canonical serializer
+    (sort_keys=True, separators=(",", ":"), ensure_ascii=False), plus recursive
+    forbid_sensitive_keys().
+  * vcp.rs: FederationEnvelope (vf-federation/0.1), PulseEnvelope (vf-pulse/0.1,
+    18-field signature_digest, subject_for routing, fast 64KiB vs reliable 1MiB bounds),
+    VaultEnvelopeAad (vf-vault/0.1 13-key AAD), and VmailVcpBridge (honestly marking
+    VMAIL_MODE_LOCAL_SEALED with e2e_negotiated=false).
+  * boundary.rs: ExecutionLocality, GovernanceMode, SecurityBoundaryPolicy (TLS 1.3
+    enforcement, SSRF metadata blocking, protocol invariant deny list),
+    SignedPeerDescriptor verification, and non-transitive TrustAnchorRegistry with
+    AnomalousKeyChange detection.
+  * contracts.rs: IdentityAdapter, VaultAdapter, PulseAdapter, SovereignAdapter,
+    TreatyAdapter, FederationTransport, and BoundaryCheckedClient.
+  * hpke.rs: VeltrixHpkeCrypto implementing hpke_rs_crypto::HpkeCrypto cleanly in
+    #![no_std] over x25519-dalek 3.0 + hkdf 0.13 + sha2 0.11 + chacha20poly1305 0.11
+    + aes-gcm 0.11 + VeltrixHpkeRng (fail-closed SYS_GETRANDOM). Includes
+    evaluate_native_crypto_readiness() for HPKE and MLS.
+  * tests/sdk_security_and_compat.rs: 8 comprehensive host unit & security tests.
+- userspace/libveltrix_fed/: EL0 adapter binding SYS_GETRANDOM (VeltrixEntropy,
+  vos_fed_rng) and rustls TLS 1.3 (VeltrixFedTlsTransport, optional mTLS) to
+  veltrix-federation-sdk.
+- sdk/templates/sdk_federation_check/: standalone external SDK AArch64 ELF64 binary
+  (123,320 bytes, W^X compliant) verified in real QEMU EL0 both with and without VirtIO-RNG.
+- scripts/test_federation_sdk.sh: automated Task 7 validation harness.
+- VOS_FEDERATION_COMPATIBILITY.md & sdk/README.md: updated compatibility matrix,
+  HPKE/MLS evaluation, security boundaries, and SDK docs.
+
+2. Read-Only Cross-Repository Scope Check
+- ~/Documents/ChatGPT/veltrix-federation was NOT modified (git status untouched).
+- Read-only Python cross-check verified byte-for-byte parity across Identity, Vault,
+  Pulse, and Treaty canonical JSON, digests, subjects, and Ed25519 descriptor signatures.
+
+3. Verification Results (scripts/test_federation_sdk.sh -> reports/federation-sdk-20261204-043114.txt)
+- Host unit & security tests (cargo test -p veltrix-federation-sdk --target aarch64-apple-darwin): 8/8 PASS, 0 failed.
+- Bare-metal #![no_std] checks (aarch64-unknown-none):
+  * veltrix-federation-sdk (default native-hpke): PASS (0 warnings, 0 errors)
+  * veltrix-federation-sdk (--no-default-features): PASS (0 warnings, 0 errors)
+  * libveltrix-fed: PASS (0 warnings, 0 errors)
+- Standalone SDK ELF64 build (sdk_federation_check.elf): 123,320 bytes (<= 640 KiB), PASS elf64_wx_and_size phnum=3.
+- Read-only Python VCP parity check against veltrix-federation: PASS python_vcp_cross_compat.
+- Real QEMU AArch64 EL0 execution:
+  * With VirtIO-RNG: PASS qemu_el0_with_rng (native_hpke_el0=OK, pass=5 fail=0 heap_live=0)
+  * Without VirtIO-RNG: PASS qemu_el0_no_rng_failclosed (native_hpke_unseeded_failclosed=OK, pass=5 fail=0 heap_live=0)
+- Marker: FEDERATION_SDK_ALL_PASS

@@ -1,0 +1,17 @@
+[workspace]
+
+[package]
+name = "sdk_federation_check"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+libveltrix = { path = "../../../userspace/libveltrix" }
+libveltrix-fed = { path = "../../../userspace/libveltrix_fed" }
+
+[profile.release]
+opt-level = "z"
+lto = true
+panic = "abort"
+codegen-units = 1
+strip = true
