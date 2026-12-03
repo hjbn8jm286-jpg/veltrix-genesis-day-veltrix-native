@@ -113,6 +113,10 @@ sys.exit(0 if done else 1)
     '\[net\] PING 10.0.2.2 reply rtt=' \
     '\[net\] UDP reply: UDP_ECHO:veltrix_udp_ping' \
     'VELTRIX_HTTP_OK_010 path=/health' \
+    '\[net\] udp bound port=7001 sock=0' \
+    '\[net\] udp recv from 127.0.0.1:7001 data=loopback_dgram_ok' \
+    '\[net\] udp send failed' \
+    '\[net\] udp closed' \
     '\[log\] persisted .* -> /data/var/syslog.log' \
     'vmail: logged in as aw_alice' \
     'vmail: sent id=' \

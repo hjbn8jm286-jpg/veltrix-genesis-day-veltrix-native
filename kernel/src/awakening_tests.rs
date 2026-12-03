@@ -120,7 +120,7 @@ pub fn run_awakening_suite() -> bool {
         spawn_disk_elf("/bin/v_shell", "v_shell", RIGHT_SVC_LOOKUP, true)
     {
         sleep_ms(60);
-        let mut cmds: [&str; 26] = [
+        let mut cmds: [&str; 31] = [
             "version\n",
             "services\n",
             "config show\n",
@@ -142,6 +142,11 @@ pub fn run_awakening_suite() -> bool {
             "net arp\n",
             "net udp 10.0.2.2 18081 veltrix_udp_ping\n",
             "net http 10.0.2.2 18080 /health\n",
+            "net ubind 7001\n",
+            "net usend 0 127.0.0.1 7001 loopback_dgram_ok\n",
+            "net urecv 0 500\n",
+            "net usend 0 127.0.0.1 7999 nobody_home\n",
+            "net uclose 0\n",
             "log write awakening_alpha_verified\n",
             "log stats\n",
             "dmesg\n",

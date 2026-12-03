@@ -361,6 +361,14 @@ pub const NET_OP_UDP_ECHO: u64 = 3;   // payload: [ip0..4, port_be(2), data...] 
 pub const NET_OP_TCP_HTTP: u64 = 4;   // payload: [ip0..4, port_be(2), path...] -> reply via SHM cap or inline
 pub const NET_OP_ARP_LIST: u64 = 5;   // returns ARP cache entries via SHM or inline
 pub const NET_OP_SET_CFG: u64 = 6;    // payload: [ip0..4, gw0..4, mask0..4]
+// UDP datagram sockets (Phase 4). Honest scope: unreliable datagrams, payload <= 41 bytes inline,
+// NOT encrypted, NOT authenticated, NOT SMTP. Receive is serviced only while a UDP_RECV call is pending
+// (svc_net is single-threaded and has no background pump).
+pub const NET_OP_UDP_BIND: u64 = 7;   // [port_be(2)] -> data[0]=sock id (owner = kernel-verified sender pid)
+pub const NET_OP_UDP_SENDTO: u64 = 8; // [sock, ip0..4, port_be(2), payload<=41]; 127.0.0.0/8 or own ip = in-stack loopback
+pub const NET_OP_UDP_RECV: u64 = 9;   // [sock, timeout_ms_le(2)] -> [src_ip(4), src_port_be(2), payload<=42]; E_TIMEOUT
+pub const NET_OP_UDP_CLOSE: u64 = 10; // [sock]
+pub const NET_UDP_MAX_PAYLOAD: usize = 41;
 
 // ---- Awakening 0.1.0 System Log & Diagnostics IPC opcodes ("veltrix.log") ----
 pub const LOG_LEVEL_INFO: u8 = 1;

@@ -995,7 +995,125 @@ fn cmd_net(net_ep: Option<u32>, arg: &[u8]) {
                 let _ = cap_close(shm as u32);
             }
         }
-        _ => print("usage: net info | ping <ip> | arp | udp <ip> <port> <msg> | http <ip> <port> <path>\n"),
+        b"cfg" => {
+            // net cfg <ip> <gw> <mask>  (static addressing; used for direct VM-to-VM links)
+            let (ip_b, r2) = split_first(rest);
+            let (gw_b, mask_b) = split_first(r2);
+            let (Some(ip), Some(gw), Some(mask)) =
+                (parse_ipv4(ip_b), parse_ipv4(gw_b), parse_ipv4(trim_ascii(mask_b)))
+            else {
+                print("usage: net cfg <ip> <gw> <mask>\n");
+                return;
+            };
+            let mut req = IpcMsg::empty();
+            req.tag = NET_OP_SET_CFG;
+            req.data[0..4].copy_from_slice(&ip);
+            req.data[4..8].copy_from_slice(&gw);
+            req.data[8..12].copy_from_slice(&mask);
+            req.len = 12;
+            let mut rep = IpcMsg::empty();
+            if ipc_call(ep, &req, &mut rep) == E_OK && rep.tag == 0 {
+                print("[net] cfg applied\n");
+            } else {
+                print("[net] cfg failed\n");
+            }
+        }
+        b"ubind" => {
+            let Some(port) = parse_u16(trim_ascii(rest)) else {
+                print("usage: net ubind <port>\n");
+                return;
+            };
+            let mut req = IpcMsg::empty();
+            req.tag = NET_OP_UDP_BIND;
+            req.data[0..2].copy_from_slice(&port.to_be_bytes());
+            req.len = 2;
+            let mut rep = IpcMsg::empty();
+            if ipc_call(ep, &req, &mut rep) == E_OK && rep.tag == 0 && rep.len >= 1 {
+                print("[net] udp bound port=");
+                print_u64(port as u64);
+                print(" sock=");
+                print_u64(rep.data[0] as u64);
+                print("\n");
+            } else {
+                print("[net] udp bind failed (port busy or no free socket)\n");
+            }
+        }
+        b"usend" => {
+            // net usend <sock> <ip> <port> <msg>   (datagram <= 41 bytes, plaintext, unauthenticated)
+            let (sock_b, r2) = split_first(rest);
+            let (ip_b, r3) = split_first(r2);
+            let (port_b, msg_b) = split_first(r3);
+            let (Some(sock), Some(ip), Some(port)) =
+                (parse_u16(sock_b), parse_ipv4(ip_b), parse_u16(port_b))
+            else {
+                print("usage: net usend <sock> <ip> <port> <msg>\n");
+                return;
+            };
+            let mut req = IpcMsg::empty();
+            req.tag = NET_OP_UDP_SENDTO;
+            req.data[0] = sock as u8;
+            req.data[1..5].copy_from_slice(&ip);
+            req.data[5..7].copy_from_slice(&port.to_be_bytes());
+            let mlen = msg_b.len().min(NET_UDP_MAX_PAYLOAD);
+            req.data[7..7 + mlen].copy_from_slice(&msg_b[..mlen]);
+            req.len = (7 + mlen) as u32;
+            let mut rep = IpcMsg::empty();
+            if ipc_call(ep, &req, &mut rep) == E_OK && rep.tag == 0 {
+                print("[net] udp sent bytes=");
+                print_u64(mlen as u64);
+                print("\n");
+            } else {
+                print("[net] udp send failed\n");
+            }
+        }
+        b"urecv" => {
+            let (sock_b, ms_b) = split_first(rest);
+            let Some(sock) = parse_u16(sock_b) else {
+                print("usage: net urecv <sock> [timeout_ms]\n");
+                return;
+            };
+            let ms = parse_u16(trim_ascii(ms_b)).unwrap_or(1000);
+            let mut req = IpcMsg::empty();
+            req.tag = NET_OP_UDP_RECV;
+            req.data[0] = sock as u8;
+            req.data[1..3].copy_from_slice(&ms.to_le_bytes());
+            req.len = 3;
+            let mut rep = IpcMsg::empty();
+            if ipc_call(ep, &req, &mut rep) == E_OK && rep.tag == 0 && rep.len >= 6 {
+                print("[net] udp recv from ");
+                print_u64(rep.data[0] as u64);
+                print(".");
+                print_u64(rep.data[1] as u64);
+                print(".");
+                print_u64(rep.data[2] as u64);
+                print(".");
+                print_u64(rep.data[3] as u64);
+                print(":");
+                print_u64(u16::from_be_bytes([rep.data[4], rep.data[5]]) as u64);
+                print(" data=");
+                print_bytes(&rep.data[6..rep.len as usize]);
+                print("\n");
+            } else {
+                print("[net] udp recv timeout\n");
+            }
+        }
+        b"uclose" => {
+            let Some(sock) = parse_u16(trim_ascii(rest)) else {
+                print("usage: net uclose <sock>\n");
+                return;
+            };
+            let mut req = IpcMsg::empty();
+            req.tag = NET_OP_UDP_CLOSE;
+            req.data[0] = sock as u8;
+            req.len = 1;
+            let mut rep = IpcMsg::empty();
+            if ipc_call(ep, &req, &mut rep) == E_OK && rep.tag == 0 {
+                print("[net] udp closed\n");
+            } else {
+                print("[net] udp close failed\n");
+            }
+        }
+        _ => print("usage: net info | ping <ip> | arp | udp <ip> <port> <msg> | http <ip> <port> <path> | cfg <ip> <gw> <mask> | ubind|usend|urecv|uclose (UDP datagrams)\n"),
     }
 }
 

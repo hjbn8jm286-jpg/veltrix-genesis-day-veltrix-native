@@ -30,6 +30,41 @@ impl ArpEntry {
     }
 }
 
+const UDP_SOCKS: usize = 4;
+const UDP_QUEUE: usize = 4;
+const UDP_QPAYLOAD: usize = 42;
+
+#[derive(Clone, Copy)]
+struct UdpDgram {
+    src_ip: [u8; 4],
+    src_port: u16,
+    len: u8,
+    data: [u8; UDP_QPAYLOAD],
+}
+
+#[derive(Clone, Copy)]
+struct UdpSock {
+    used: bool,
+    owner: u32,
+    port: u16,
+    head: u8,
+    count: u8,
+    q: [UdpDgram; UDP_QUEUE],
+}
+
+impl UdpSock {
+    const fn empty() -> Self {
+        Self {
+            used: false,
+            owner: 0,
+            port: 0,
+            head: 0,
+            count: 0,
+            q: [UdpDgram { src_ip: [0; 4], src_port: 0, len: 0, data: [0; UDP_QPAYLOAD] }; UDP_QUEUE],
+        }
+    }
+}
+
 struct NetStack {
     net_cap: u32,
     mac: [u8; 6],
@@ -42,6 +77,10 @@ struct NetStack {
     pings_ok: u32,
     tcp_ok: u32,
     udp_ok: u32,
+    socks: [UdpSock; UDP_SOCKS],
+    dgram_rx: u32,
+    dgram_tx: u32,
+    dgram_drop: u32,
 }
 
 impl NetStack {
@@ -58,6 +97,193 @@ impl NetStack {
             pings_ok: 0,
             tcp_ok: 0,
             udp_ok: 0,
+            socks: [UdpSock::empty(); UDP_SOCKS],
+            dgram_rx: 0,
+            dgram_tx: 0,
+            dgram_drop: 0,
+        }
+    }
+
+    // ---------------- UDP datagram sockets ----------------
+
+    fn sock_bind(&mut self, owner: u32, port: u16) -> Result<u8, i64> {
+        if port == 0 {
+            return Err(E_INVAL);
+        }
+        for s in &self.socks {
+            if s.used && s.port == port {
+                return Err(E_BUSY);
+            }
+        }
+        for (i, s) in self.socks.iter_mut().enumerate() {
+            if !s.used {
+                *s = UdpSock::empty();
+                s.used = true;
+                s.owner = owner;
+                s.port = port;
+                return Ok(i as u8);
+            }
+        }
+        Err(E_NOMEM)
+    }
+
+    fn sock_owned(&mut self, owner: u32, id: u8) -> Option<&mut UdpSock> {
+        let s = self.socks.get_mut(id as usize)?;
+        if s.used && s.owner == owner {
+            Some(s)
+        } else {
+            None
+        }
+    }
+
+    /// Deliver a datagram into the socket bound to `dport` (drops if none bound / queue full).
+    fn deliver_udp(&mut self, src_ip: [u8; 4], src_port: u16, dport: u16, payload: &[u8]) -> bool {
+        for s in &mut self.socks {
+            if s.used && s.port == dport {
+                if (s.count as usize) >= UDP_QUEUE {
+                    self.dgram_drop += 1;
+                    return false;
+                }
+                let slot = ((s.head as usize) + (s.count as usize)) % UDP_QUEUE;
+                let n = payload.len().min(UDP_QPAYLOAD);
+                s.q[slot].src_ip = src_ip;
+                s.q[slot].src_port = src_port;
+                s.q[slot].len = n as u8;
+                s.q[slot].data[..n].copy_from_slice(&payload[..n]);
+                s.count += 1;
+                self.dgram_rx += 1;
+                return true;
+            }
+        }
+        self.dgram_drop += 1;
+        false
+    }
+
+    fn is_local_dst(&self, ip: [u8; 4]) -> bool {
+        ip[0] == 127 || ip == self.ip
+    }
+
+    /// Send a datagram from bound socket `id`. Loopback (127/8 or our own IP) never touches the NIC.
+    fn sock_sendto(&mut self, id: u8, dst_ip: [u8; 4], dst_port: u16, payload: &[u8]) -> bool {
+        let src_port = match self.socks.get(id as usize) {
+            Some(s) if s.used => s.port,
+            _ => return false,
+        };
+        if payload.len() > NET_UDP_MAX_PAYLOAD {
+            return false;
+        }
+        if self.is_local_dst(dst_ip) {
+            let src = if dst_ip[0] == 127 { [127, 0, 0, 1] } else { self.ip };
+            self.dgram_tx += 1;
+            return self.deliver_udp(src, src_port, dst_port, payload);
+        }
+        let Some(dst_mac) = self.resolve_mac(dst_ip) else {
+            return false;
+        };
+        let ulen = 8 + payload.len();
+        let mut udp = [0u8; 64];
+        udp[0..2].copy_from_slice(&src_port.to_be_bytes());
+        udp[2..4].copy_from_slice(&dst_port.to_be_bytes());
+        udp[4..6].copy_from_slice(&(ulen as u16).to_be_bytes());
+        udp[8..ulen].copy_from_slice(payload);
+        let csum = transport_checksum(self.ip, dst_ip, IP_PROTO_UDP, &udp[..ulen]);
+        udp[6..8].copy_from_slice(&csum.to_be_bytes());
+        let ok = self.send_ipv4(dst_mac, dst_ip, IP_PROTO_UDP, &udp[..ulen]);
+        if ok {
+            self.dgram_tx += 1;
+        }
+        ok
+    }
+
+    /// Wait up to `timeout_ms` for a datagram on socket `id`, pumping the NIC meanwhile
+    /// (answers ARP requests for our IP, answers ICMP echo, demuxes UDP to every bound socket).
+    fn sock_recv(&mut self, owner: u32, id: u8, timeout_ms: u64, out: &mut [u8; 48]) -> Option<usize> {
+        let deadline = uptime_ms() + timeout_ms;
+        let mut rxbuf = [0u8; 1518];
+        loop {
+            if let Some(s) = self.sock_owned(owner, id) {
+                if s.count > 0 {
+                    let d = s.q[s.head as usize];
+                    s.head = ((s.head as usize + 1) % UDP_QUEUE) as u8;
+                    s.count -= 1;
+                    out[0..4].copy_from_slice(&d.src_ip);
+                    out[4..6].copy_from_slice(&d.src_port.to_be_bytes());
+                    let n = d.len as usize;
+                    out[6..6 + n].copy_from_slice(&d.data[..n]);
+                    return Some(6 + n);
+                }
+            } else {
+                return None;
+            }
+            if uptime_ms() >= deadline {
+                return None;
+            }
+            let n = net_rx(self.net_cap, &mut rxbuf);
+            if n < 14 {
+                sleep_ms(2);
+                continue;
+            }
+            self.handle_frame(&rxbuf[..n as usize]);
+        }
+    }
+
+    /// Generic inbound frame handler used by the datagram pump.
+    fn handle_frame(&mut self, f: &[u8]) {
+        if f.len() < 14 {
+            return;
+        }
+        let etype = u16::from_be_bytes([f[12], f[13]]);
+        if etype == ETH_TYPE_ARP {
+            self.handle_arp(f);
+            return;
+        }
+        if etype != ETH_TYPE_IPV4 || f.len() < 14 + 20 {
+            return;
+        }
+        let ihl = ((f[14] & 0x0f) as usize) * 4;
+        if ihl < 20 || f.len() < 14 + ihl + 8 {
+            return;
+        }
+        let tot = u16::from_be_bytes([f[16], f[17]]) as usize;
+        let end = (14 + tot).min(f.len());
+        let mut dst = [0u8; 4];
+        let mut src = [0u8; 4];
+        dst.copy_from_slice(&f[30..34]);
+        src.copy_from_slice(&f[26..30]);
+        if dst != self.ip {
+            return;
+        }
+        let off = 14 + ihl;
+        match f[23] {
+            IP_PROTO_UDP => {
+                if end < off + 8 {
+                    return;
+                }
+                let sport = u16::from_be_bytes([f[off], f[off + 1]]);
+                let dport = u16::from_be_bytes([f[off + 2], f[off + 3]]);
+                let ulen = u16::from_be_bytes([f[off + 4], f[off + 5]]) as usize;
+                if ulen < 8 || off + ulen > end {
+                    return;
+                }
+                self.deliver_udp(src, sport, dport, &f[off + 8..off + ulen]);
+            }
+            IP_PROTO_ICMP => {
+                // Answer echo requests so peers can ping us while we are pumping.
+                if end >= off + 8 && f[off] == 8 {
+                    let mut smac = [0u8; 6];
+                    smac.copy_from_slice(&f[6..12]);
+                    let mut icmp = [0u8; 64];
+                    let n = (end - off).min(64);
+                    icmp[..n].copy_from_slice(&f[off..off + n]);
+                    icmp[0] = 0;
+                    icmp[2] = 0;
+                    icmp[3] = 0;
+                    let c = internet_checksum(&icmp[..n]);
+                    icmp[2..4].copy_from_slice(&c.to_be_bytes());
+                    let _ = self.send_ipv4(smac, src, IP_PROTO_ICMP, &icmp[..n]);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -657,6 +883,10 @@ pub extern "C" fn _start(_a0: u64, _a1: u64) -> ! {
                 fmt_u64(cur.rx_packets, &mut out, &mut pos);
                 fmt_str(b" tcp=", &mut out, &mut pos);
                 fmt_u64(stack.tcp_ok as u64, &mut out, &mut pos);
+                fmt_str(b" dg=", &mut out, &mut pos);
+                fmt_u64(stack.dgram_tx as u64, &mut out, &mut pos);
+                fmt_str(b"/", &mut out, &mut pos);
+                fmt_u64(stack.dgram_rx as u64, &mut out, &mut pos);
                 rep = IpcMsg::from_bytes(0, &out[..pos]);
             }
             NET_OP_PING => {
@@ -747,6 +977,69 @@ pub extern "C" fn _start(_a0: u64, _a1: u64) -> ! {
                     stack.gw.copy_from_slice(&req.data[4..8]);
                     stack.mask.copy_from_slice(&req.data[8..12]);
                     rep.tag = 0;
+                } else {
+                    rep.tag = E_INVAL as u64;
+                }
+            }
+            NET_OP_UDP_BIND => {
+                if req.len >= 2 {
+                    let port = u16::from_be_bytes([req.data[0], req.data[1]]);
+                    match stack.sock_bind(req.sender_pid, port) {
+                        Ok(id) => {
+                            rep.tag = 0;
+                            rep.data[0] = id;
+                            rep.len = 1;
+                        }
+                        Err(e) => rep.tag = e as u64,
+                    }
+                } else {
+                    rep.tag = E_INVAL as u64;
+                }
+            }
+            NET_OP_UDP_SENDTO => {
+                if req.len >= 7 {
+                    let id = req.data[0];
+                    let ip = [req.data[1], req.data[2], req.data[3], req.data[4]];
+                    let port = u16::from_be_bytes([req.data[5], req.data[6]]);
+                    let plen = (req.len as usize).saturating_sub(7).min(NET_UDP_MAX_PAYLOAD);
+                    let mut payload = [0u8; NET_UDP_MAX_PAYLOAD];
+                    payload[..plen].copy_from_slice(&req.data[7..7 + plen]);
+                    if stack.sock_owned(req.sender_pid, id).is_none() {
+                        rep.tag = E_PERM as u64;
+                    } else if stack.sock_sendto(id, ip, port, &payload[..plen]) {
+                        rep.tag = 0;
+                    } else {
+                        rep.tag = E_TIMEOUT as u64;
+                    }
+                } else {
+                    rep.tag = E_INVAL as u64;
+                }
+            }
+            NET_OP_UDP_RECV => {
+                if req.len >= 3 {
+                    let id = req.data[0];
+                    let tmo = (u16::from_le_bytes([req.data[1], req.data[2]]) as u64).min(8000);
+                    let mut out = [0u8; 48];
+                    if stack.sock_owned(req.sender_pid, id).is_none() {
+                        rep.tag = E_PERM as u64;
+                    } else if let Some(n) = stack.sock_recv(req.sender_pid, id, tmo, &mut out) {
+                        rep = IpcMsg::from_bytes(0, &out[..n]);
+                    } else {
+                        rep.tag = E_TIMEOUT as u64;
+                    }
+                } else {
+                    rep.tag = E_INVAL as u64;
+                }
+            }
+            NET_OP_UDP_CLOSE => {
+                if req.len >= 1 {
+                    match stack.sock_owned(req.sender_pid, req.data[0]) {
+                        Some(s) => {
+                            *s = UdpSock::empty();
+                            rep.tag = 0;
+                        }
+                        None => rep.tag = E_PERM as u64,
+                    }
                 } else {
                     rep.tag = E_INVAL as u64;
                 }
