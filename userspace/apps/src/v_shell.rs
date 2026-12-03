@@ -9,7 +9,7 @@
 
 use core::ptr::{addr_of_mut, write_volatile};
 use libveltrix::vmail_crypto::{
-    derive_account_secret, derive_auth_verifier, derive_seal_key, derive_synthetic_nonce, id_slice,
+    derive_account_secret, derive_auth_verifier, derive_seal_key, id_slice,
     open_local_envelope, seal_local_envelope, valid_mailbox_id, VMAIL_KDF_ROUNDS,
 };
 use libveltrix::*;
@@ -1322,6 +1322,53 @@ fn net_nstats(ep: u32) {
     }
 }
 
+fn print_hex_bytes(bs: &[u8]) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = [0u8; 2];
+    for &b in bs {
+        out[0] = HEX[(b >> 4) as usize];
+        out[1] = HEX[(b & 0x0f) as usize];
+        print_bytes(&out);
+    }
+}
+
+fn cmd_rng() {
+    let mut info = RngInfo::empty();
+    let irc = rng_info(&mut info);
+    print("[rng] info rc=");
+    print_i64(irc);
+    print(" seeded=");
+    print_u64(info.seeded as u64);
+    print(" hw_sources=");
+    print_u64(info.hw_sources as u64);
+    print(" bytes=");
+    print_u64(info.bytes_generated);
+    print(" reseeds=");
+    print_u64(info.reseed_count);
+    print(" health_fail=");
+    print_u64(info.health_failures);
+    print("\n");
+    let mut s1 = [0u8; 16];
+    let mut s2 = [0u8; 16];
+    let r1 = getrandom(&mut s1);
+    let r2 = getrandom(&mut s2);
+    if r1 == 16 && r2 == 16 {
+        let nonzero = s1 != [0u8; 16] && s2 != [0u8; 16];
+        let distinct = s1 != s2;
+        print("[rng] ok s1=");
+        print_hex_bytes(&s1);
+        print(" s2=");
+        print_hex_bytes(&s2);
+        print(" distinct=");
+        print_u64(if nonzero && distinct { 1 } else { 0 });
+        print("\n");
+    } else {
+        print("[rng] fail_closed rc=");
+        print_i64(if r1 < 0 { r1 } else { r2 });
+        print("\n");
+    }
+}
+
 fn cmd_log(log_ep: Option<u32>, arg: &[u8]) {
     let Some(ep) = log_ep else {
         print("log: veltrix.log service not online\n");
@@ -1624,16 +1671,16 @@ fn vmail_cmd_send(ep: u32, arg: &[u8]) {
     };
     let mut key = derive_seal_key(&pass[..pn], me, to, VMAIL_KDF_ROUNDS);
     wipe(&mut pass);
-    let mut entropy = [0u8; 16];
-    unsafe {
-        SEND_SEQ = SEND_SEQ.wrapping_add(1);
-        entropy[0..8].copy_from_slice(&uptime_ms().to_le_bytes());
-        entropy[8..12].copy_from_slice(&getpid().to_le_bytes());
-        entropy[12..16].copy_from_slice(&SEND_SEQ.to_le_bytes());
+    let mut nonce = [0u8; 16];
+    if getrandom(&mut nonce) != 16 {
+        wipe(&mut key);
+        wipe(&mut body[..]);
+        print("vmail: ERR no trusted entropy (CSPRNG offline)\n");
+        return;
     }
-    let nonce = derive_synthetic_nonce(&key, &entropy, subject, &body[..blen]);
     let env = unsafe { &mut *addr_of_mut!(ENV_BUF) };
     let res = seal_local_envelope(&key, &nonce, me, to, subject, &body[..blen], &mut env[..]);
+    wipe(&mut nonce);
     wipe(&mut key);
     wipe(&mut body[..]);
     let total = match res {
@@ -1947,6 +1994,7 @@ fn execute_line(
         b"pkg" => cmd_pkg(vfs_ep, init_ep, log_ep, arg),
         b"config" => cmd_config(vfs_ep, log_ep, arg),
         b"net" => cmd_net(net_ep, arg),
+        b"rng" => cmd_rng(),
         b"dmesg" => cmd_log(log_ep, b"dump"),
         b"log" => cmd_log(log_ep, arg),
         b"run" => cmd_run(init_ep, arg),

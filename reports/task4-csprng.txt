@@ -1,0 +1,27 @@
+Task 4: Trusted Entropy & CSPRNG (Online + Fail-Closed QEMU Proof)
+Date: 2026-12-04 (UTC+8)
+Branch: net-foundation-0.1
+Environment: QEMU 11.1.3 aarch64 HVF (virt,gic-version=3 + EDK2) — virtualized ARM64 only
+
+1) Host Unit Tests
+   - cargo test -p veltrix-rng --target aarch64-apple-darwin: 4 passed, 0 failed
+     (rfc8439_chacha20_block_vector, health_check_rejects_zero_and_repeating_entropy,
+      fail_closed_when_no_entropy_source, seeded_csprng_produces_distinct_blocks_and_rekeys)
+   - cargo test -p veltrix-abi --target aarch64-apple-darwin: 8 passed, 0 failed
+
+2) ./scripts/test_rng_failclosed.sh
+   Result: rng_pass=14 rng_fail=0
+   Report: reports/rng-failclosed-20261204-030153.txt
+   - Case A (WITH -device virtio-rng-device):
+     * Kernel: [rng] CSPRNG online hw_sources=0x...2 (arm64_rndr=0 virtio_rng=1)
+     * Shell `rng`: seeded=1 hw_sources=2, two distinct non-zero 16B samples (distinct=1)
+     * TCP listen & V-Mail seal/send succeed using CSPRNG nonce
+   - Case B (WITHOUT -device virtio-rng-device):
+     * Kernel: [rng] CSPRNG FAIL-CLOSED: no trusted hardware entropy source
+     * Shell `rng`: seeded=0 hw_sources=0, SYS_GETRANDOM -> E_NOTFOUND (-6)
+     * TCP listen/connect REFUSED ([net] tcp listen/connect create failed)
+     * V-Mail seal/send REFUSED (vmail: ERR no trusted entropy (CSPRNG offline)), zero timer fallback
+
+3) Regression after upgrading v_shell `vmail send` nonce to SYS_GETRANDOM
+   - ./scripts/test_awakening.sh 1: PASS (awakening_pass=1 awakening_fail=0 dist_ok=1)
+   - ./scripts/test_dist_vmail.sh: PASS (dist_vmail_pass=28 dist_vmail_fail=0)
