@@ -1,0 +1,12 @@
+Veltrix Kernel Life 0.0.3 regression test
+date=2026-12-03T02:13:43Z
+qemu=/Users/dangzihao/Veltrix-Native-tools/cellar/qemu/11.1.3/bin/qemu-system-aarch64
+efi=/tmp/veltrix-native-hardening/third_party/edk2-aarch64-code.fd
+rounds=3
+---
+PASS round=1 (all 23 markers verified)
+PASS round=2 (all 23 markers verified)
+PASS round=3 (all 23 markers verified)
+---
+pass=3 fail=0 total=3
+RESULT=PASS

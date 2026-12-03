@@ -38,6 +38,7 @@ pub enum ElfError {
     SegmentFileszGtMemsz,
     SegmentVaInvalid,
     WritableAndExecutable,
+    OverlappingSegments,
     EntryOutOfLoadedSegments,
 }
 
@@ -159,6 +160,7 @@ pub fn parse_elf64(bytes: &[u8]) -> Result<ParsedElf, ElfError> {
     }
 
     let mut segments = [LoadSegment::empty(); MAX_LOAD_SEGMENTS];
+    let mut page_ranges = [(0u64, 0u64); MAX_LOAD_SEGMENTS];
     let mut num_segments = 0usize;
     let mut entry_valid = false;
 
@@ -190,12 +192,21 @@ pub fn parse_elf64(bytes: &[u8]) -> Result<ParsedElf, ElfError> {
         let va_end_raw = p_vaddr
             .checked_add(p_memsz)
             .ok_or(ElfError::SegmentVaInvalid)?;
-        let va_end = (va_end_raw + 0xfff) & !0xfff;
+        let va_end = va_end_raw
+            .checked_add(0xfff)
+            .ok_or(ElfError::SegmentVaInvalid)?
+            & !0xfff;
         if !is_valid_user_range(va_start, va_end) {
             return Err(ElfError::SegmentVaInvalid);
         }
         if (p_flags & PF_W) != 0 && (p_flags & PF_X) != 0 {
             return Err(ElfError::WritableAndExecutable);
+        }
+        for j in 0..num_segments {
+            let (s0, e0) = page_ranges[j];
+            if va_start < e0 && s0 < va_end {
+                return Err(ElfError::OverlappingSegments);
+            }
         }
         if num_segments >= MAX_LOAD_SEGMENTS {
             return Err(ElfError::TooManyLoadSegments);
@@ -207,6 +218,7 @@ pub fn parse_elf64(bytes: &[u8]) -> Result<ParsedElf, ElfError> {
             memsz: p_memsz,
             flags: p_flags,
         };
+        page_ranges[num_segments] = (va_start, va_end);
         num_segments += 1;
 
         if e_entry >= p_vaddr && e_entry < va_end_raw && (p_flags & PF_X) != 0 {
@@ -315,6 +327,61 @@ mod tests {
     }
 
     #[test]
+    fn rejects_overlapping_segments() {
+        let mut buf = [0u8; 320];
+        buf[0..4].copy_from_slice(&ELF_MAGIC);
+        buf[4] = ELFCLASS64;
+        buf[5] = ELFDATA2LSB;
+        buf[6] = 1;
+        buf[16..18].copy_from_slice(&ET_EXEC.to_le_bytes());
+        buf[18..20].copy_from_slice(&EM_AARCH64.to_le_bytes());
+        buf[20..24].copy_from_slice(&1u32.to_le_bytes());
+        buf[24..32].copy_from_slice(&0x0040_0000u64.to_le_bytes());
+        buf[32..40].copy_from_slice(&64u64.to_le_bytes());
+        buf[52..54].copy_from_slice(&64u16.to_le_bytes());
+        buf[54..56].copy_from_slice(&56u16.to_le_bytes());
+        buf[56..58].copy_from_slice(&2u16.to_le_bytes()); // 2 PT_LOAD segments
+
+        // Segment 0: RX at 0x0040_0000
+        buf[64..68].copy_from_slice(&PT_LOAD.to_le_bytes());
+        buf[68..72].copy_from_slice(&(PF_R | PF_X).to_le_bytes());
+        buf[72..80].copy_from_slice(&200u64.to_le_bytes());
+        buf[80..88].copy_from_slice(&0x0040_0000u64.to_le_bytes());
+        buf[96..104].copy_from_slice(&16u64.to_le_bytes());
+        buf[104..112].copy_from_slice(&16u64.to_le_bytes());
+
+        // Segment 1: RW overlapping same 4K page at 0x0040_0100
+        let off = 64 + 56;
+        buf[off..off + 4].copy_from_slice(&PT_LOAD.to_le_bytes());
+        buf[off + 4..off + 8].copy_from_slice(&(PF_R | PF_W).to_le_bytes());
+        buf[off + 8..off + 16].copy_from_slice(&200u64.to_le_bytes());
+        buf[off + 16..off + 24].copy_from_slice(&0x0040_0100u64.to_le_bytes());
+        buf[off + 32..off + 40].copy_from_slice(&16u64.to_le_bytes());
+        buf[off + 40..off + 48].copy_from_slice(&16u64.to_le_bytes());
+
+        assert_eq!(parse_elf64(&buf).unwrap_err(), ElfError::OverlappingSegments);
+    }
+
+    #[test]
+    fn rejects_entry_outside_exec_segment() {
+        let img = build_minimal_elf(0x0040_0000, 0x0040_0000, PF_R | PF_W);
+        assert_eq!(
+            parse_elf64(&img).unwrap_err(),
+            ElfError::EntryOutOfLoadedSegments
+        );
+    }
+
+    #[test]
+    fn rejects_filesz_gt_memsz() {
+        let mut img = build_minimal_elf(0x0040_0000, 0x0040_0000, PF_R | PF_X);
+        img[96..104].copy_from_slice(&32u64.to_le_bytes()); // filesz=32 > memsz=16
+        assert_eq!(
+            parse_elf64(&img).unwrap_err(),
+            ElfError::SegmentFileszGtMemsz
+        );
+    }
+
+    #[test]
     fn fuzz_50000_adversarial_inputs_no_panic_strict_invariants() {
         let base = build_minimal_elf(0x0040_0000, 0x0040_0000, PF_R | PF_X);
         let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
@@ -341,14 +408,22 @@ mod tests {
             }
             if let Ok(parsed) = parse_elf64(&buf[..len]) {
                 accepted += 1;
-                // Every accepted ELF MUST strictly obey W^X, user VA bounds, and entry inside RX seg!
+                // Every accepted ELF MUST strictly obey W^X, non-overlap, user VA bounds, and entry inside RX seg!
                 assert!(parsed.num_segments >= 1 && parsed.num_segments <= MAX_LOAD_SEGMENTS);
                 let mut entry_ok = false;
-                for seg in parsed.segments() {
+                let segs = parsed.segments();
+                for (i, seg) in segs.iter().enumerate() {
                     assert!(!(seg.is_writable() && seg.is_executable()), "W^X violated");
                     assert!(seg.filesz <= seg.memsz);
                     let end = seg.vaddr.checked_add(seg.memsz).unwrap();
-                    assert!(is_valid_user_range(seg.vaddr & !0xfff, (end + 0xfff) & !0xfff));
+                    let s0 = seg.vaddr & !0xfff;
+                    let e0 = end.checked_add(0xfff).unwrap() & !0xfff;
+                    assert!(is_valid_user_range(s0, e0));
+                    for other in &segs[..i] {
+                        let os = other.vaddr & !0xfff;
+                        let oe = other.vaddr.checked_add(other.memsz).unwrap().checked_add(0xfff).unwrap() & !0xfff;
+                        assert!(!(s0 < oe && os < e0), "overlapping segments accepted");
+                    }
                     if parsed.entry >= seg.vaddr && parsed.entry < end && seg.is_executable() {
                         entry_ok = true;
                     }

@@ -165,7 +165,12 @@ pub fn run_life_suite() -> bool {
         sched::spawn_user_elf("bad_mmio", &mmio_elf, 0, 0),
         Err(SpawnError::Elf(ElfError::SegmentVaInvalid))
     );
-    check!("elf_validation", r_magic && r_wx && r_kva && r_mmio);
+    let ov_elf = build_overlap_elf();
+    let r_ov = matches!(
+        sched::spawn_user_elf("bad_overlap", &ov_elf, 0, 0),
+        Err(SpawnError::Elf(ElfError::OverlappingSegments))
+    );
+    check!("elf_validation", r_magic && r_wx && r_kva && r_mmio && r_ov);
 
     // ---- T4: Concurrent EL0 ELF64 processes + independent AddressSpaces + preemption + syscalls ----
     let pages_before_el0 = PhysAllocator::free_pages();
@@ -299,6 +304,38 @@ fn build_test_elf(entry: u64, vaddr: u64, flags: u32) -> [u8; 256] {
     buf[96..104].copy_from_slice(&16u64.to_le_bytes());
     buf[104..112].copy_from_slice(&16u64.to_le_bytes());
     buf[112..120].copy_from_slice(&4096u64.to_le_bytes());
+    buf
+}
+
+fn build_overlap_elf() -> [u8; 320] {
+    let mut buf = [0u8; 320];
+    buf[0..4].copy_from_slice(&[0x7f, b'E', b'L', b'F']);
+    buf[4] = 2;
+    buf[5] = 1;
+    buf[6] = 1;
+    buf[16..18].copy_from_slice(&2u16.to_le_bytes());
+    buf[18..20].copy_from_slice(&183u16.to_le_bytes());
+    buf[20..24].copy_from_slice(&1u32.to_le_bytes());
+    buf[24..32].copy_from_slice(&0x0040_0000u64.to_le_bytes());
+    buf[32..40].copy_from_slice(&64u64.to_le_bytes());
+    buf[52..54].copy_from_slice(&64u16.to_le_bytes());
+    buf[54..56].copy_from_slice(&56u16.to_le_bytes());
+    buf[56..58].copy_from_slice(&2u16.to_le_bytes());
+    // Seg 0: RX at 0x0040_0000
+    buf[64..68].copy_from_slice(&1u32.to_le_bytes());
+    buf[68..72].copy_from_slice(&5u32.to_le_bytes());
+    buf[72..80].copy_from_slice(&200u64.to_le_bytes());
+    buf[80..88].copy_from_slice(&0x0040_0000u64.to_le_bytes());
+    buf[96..104].copy_from_slice(&16u64.to_le_bytes());
+    buf[104..112].copy_from_slice(&16u64.to_le_bytes());
+    // Seg 1: RW overlapping same 4K page at 0x0040_0100
+    let o = 64 + 56;
+    buf[o..o + 4].copy_from_slice(&1u32.to_le_bytes());
+    buf[o + 4..o + 8].copy_from_slice(&6u32.to_le_bytes());
+    buf[o + 8..o + 16].copy_from_slice(&200u64.to_le_bytes());
+    buf[o + 16..o + 24].copy_from_slice(&0x0040_0100u64.to_le_bytes());
+    buf[o + 32..o + 40].copy_from_slice(&16u64.to_le_bytes());
+    buf[o + 40..o + 48].copy_from_slice(&16u64.to_le_bytes());
     buf
 }
 

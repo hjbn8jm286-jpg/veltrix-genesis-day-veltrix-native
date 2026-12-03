@@ -43,6 +43,21 @@ pub extern "C" fn _start(_arg0: u64, _arg1: u64) -> ! {
         ux::exit(-3);
     }
 
+    // NEXUS-BUG-001 regression: stale endpoint cap ABA protection!
+    // Create a brand-new endpoint so the kernel reuses svc_faulty_2's freed slot with a new generation.
+    // Sending to the OLD `faulty` handle MUST still fail with E_PIPE (never reach `new_ep`!).
+    let new_ep_h = ux::ep_create();
+    if new_ep_h <= 0 {
+        ux::print("[user:nexus_recovery] FAIL ep_create\n");
+        ux::exit(-5);
+    }
+    let aba_probe = ux::IpcMsg::from_bytes(99, b"aba-attack");
+    if ux::ipc_send(faulty, &aba_probe) != ux::E_PIPE {
+        ux::print("[user:nexus_recovery] FAIL stale_cap_aba_breach\n");
+        ux::exit(-5);
+    }
+    let _ = ux::cap_close(new_ep_h as u32);
+
     // Verify "veltrix.kv" still retains previously stored state ("os"="veltrix-0.0.4")
     let get = ux::IpcMsg::from_bytes(3, b"os");
     if ux::ipc_call(kv, &get, &mut rep) != ux::E_OK || rep.as_bytes() != b"veltrix-0.0.4" {

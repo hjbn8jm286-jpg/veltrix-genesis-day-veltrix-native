@@ -296,6 +296,54 @@ impl Scheduler {
             next_tid: 1,
         }
     }
+
+    /// Allocate a non-zero PID that does not collide with any currently live/occupied process slot.
+    fn alloc_pid(&mut self) -> u32 {
+        loop {
+            let cand = self.next_pid;
+            self.next_pid = self.next_pid.wrapping_add(1);
+            if self.next_pid == 0 {
+                self.next_pid = 1;
+            }
+            if cand == 0 {
+                continue;
+            }
+            let mut in_use = false;
+            for i in 0..MAX_PROCS {
+                if self.procs[i].state != ProcessState::Empty && self.procs[i].pid == cand {
+                    in_use = true;
+                    break;
+                }
+            }
+            if !in_use {
+                return cand;
+            }
+        }
+    }
+
+    /// Allocate a non-zero TID that does not collide with any currently occupied thread slot.
+    fn alloc_tid(&mut self) -> u32 {
+        loop {
+            let cand = self.next_tid;
+            self.next_tid = self.next_tid.wrapping_add(1);
+            if self.next_tid == 0 {
+                self.next_tid = 1;
+            }
+            if cand == 0 {
+                continue;
+            }
+            let mut in_use = false;
+            for i in 0..MAX_THREADS {
+                if self.threads[i].state != ThreadState::Empty && self.threads[i].tid == cand {
+                    in_use = true;
+                    break;
+                }
+            }
+            if !in_use {
+                return cand;
+            }
+        }
+    }
 }
 
 static mut SCHED: Scheduler = Scheduler::new();
@@ -639,8 +687,7 @@ pub fn spawn_kernel_thread(
             irq_restore(daif);
             return Err(SpawnError::NoSlot);
         };
-        let tid = s.next_tid;
-        s.next_tid += 1;
+        let tid = s.alloc_tid();
 
         let t = &mut s.threads[slot];
         *t = Thread::empty();
@@ -784,10 +831,8 @@ pub fn spawn_user_elf(
             }
         };
 
-        let pid = s.next_pid;
-        s.next_pid += 1;
-        let tid = s.next_tid;
-        s.next_tid += 1;
+        let pid = s.alloc_pid();
+        let tid = s.alloc_tid();
 
         let p = &mut s.procs[pslot];
         *p = Process::empty();

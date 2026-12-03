@@ -154,11 +154,11 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
 name = "veltrix-abi"
-version = "0.0.4"
+version = "0.0.5"
 
 [[package]]
 name = "veltrix-diag"
-version = "0.0.4"
+version = "0.0.5"
 dependencies = [
  "veltrix-exception",
  "veltrix-heap",
@@ -169,32 +169,32 @@ dependencies = [
 
 [[package]]
 name = "veltrix-elf"
-version = "0.0.4"
+version = "0.0.5"
 
 [[package]]
 name = "veltrix-exception"
-version = "0.0.4"
+version = "0.0.5"
 dependencies = [
  "veltrix-uart",
 ]
 
 [[package]]
 name = "veltrix-gic"
-version = "0.0.4"
+version = "0.0.5"
 dependencies = [
  "veltrix-uart",
 ]
 
 [[package]]
 name = "veltrix-hal"
-version = "0.0.4"
+version = "0.0.5"
 dependencies = [
  "veltrix-uart",
 ]
 
 [[package]]
 name = "veltrix-heap"
-version = "0.0.4"
+version = "0.0.5"
 dependencies = [
  "veltrix-pmm",
  "veltrix-uart",
@@ -202,7 +202,7 @@ dependencies = [
 
 [[package]]
 name = "veltrix-kernel"
-version = "0.0.4"
+version = "0.0.5"
 dependencies = [
  "uefi",
  "veltrix-abi",
@@ -218,29 +218,34 @@ dependencies = [
  "veltrix-syscall",
  "veltrix-timer",
  "veltrix-uart",
+ "veltrix-virtio",
  "veltrix-vmm",
 ]
 
 [[package]]
 name = "veltrix-nexus"
-version = "0.0.4"
+version = "0.0.5"
 dependencies = [
  "veltrix-abi",
  "veltrix-exception",
+ "veltrix-pmm",
  "veltrix-sched",
+ "veltrix-timer",
  "veltrix-uart",
+ "veltrix-virtio",
+ "veltrix-vmm",
 ]
 
 [[package]]
 name = "veltrix-pmm"
-version = "0.0.4"
+version = "0.0.5"
 dependencies = [
  "veltrix-uart",
 ]
 
 [[package]]
 name = "veltrix-sched"
-version = "0.0.4"
+version = "0.0.5"
 dependencies = [
  "veltrix-abi",
  "veltrix-elf",
@@ -253,7 +258,7 @@ dependencies = [
 
 [[package]]
 name = "veltrix-syscall"
-version = "0.0.4"
+version = "0.0.5"
 dependencies = [
  "veltrix-abi",
  "veltrix-exception",
@@ -264,18 +269,28 @@ dependencies = [
 
 [[package]]
 name = "veltrix-timer"
-version = "0.0.4"
+version = "0.0.5"
 dependencies = [
  "veltrix-uart",
 ]
 
 [[package]]
 name = "veltrix-uart"
-version = "0.0.4"
+version = "0.0.5"
+
+[[package]]
+name = "veltrix-virtio"
+version = "0.0.5"
+dependencies = [
+ "veltrix-gic",
+ "veltrix-pmm",
+ "veltrix-timer",
+ "veltrix-uart",
+]
 
 [[package]]
 name = "veltrix-vmm"
-version = "0.0.4"
+version = "0.0.5"
 dependencies = [
  "veltrix-pmm",
  "veltrix-uart",

@@ -356,6 +356,11 @@ impl AddressSpace {
         if flags.write && flags.exec {
             return Err(());
         }
+        // Check capacity up front so we NEVER track `pa` before mapping succeeds
+        // (avoids double-free if caller frees `pa` on error AND `destroy()` runs later).
+        if owned && self.user_count >= MAX_USER_PAGES {
+            return Err(());
+        }
 
         let i0 = (va >> 39) & 0x1ff;
         let i1 = (va >> 30) & 0x1ff;
@@ -389,12 +394,10 @@ impl AddressSpace {
                 page
             };
 
+            // Refuse silent double-mapping of an already-mapped user virtual page!
             let existing = read_volatile((l3 as *const u64).add(i3));
             if (existing & PTE_VALID) != 0 {
                 return Err(());
-            }
-            if owned {
-                self.track_user(pa)?;
             }
 
             // L3 4 KiB page descriptor: VALID | TABLE(=page) | AF | SH_INNER | NG | MEM | PXN
@@ -416,6 +419,9 @@ impl AddressSpace {
             }
             write_volatile((l3 as *mut u64).add(i3), attr);
             asm!("dsb ishst", options(nostack, preserves_flags));
+        }
+        if owned {
+            self.track_user(pa)?;
         }
         Ok(())
     }
@@ -553,6 +559,46 @@ impl AddressSpace {
         Ok(())
     }
 
+    /// Check whether `[user_va .. user_va + len)` is entirely mapped and readable by EL0.
+    pub fn is_user_range_readable(&self, user_va: usize, len: usize) -> bool {
+        if !is_user_range(user_va, len) {
+            return false;
+        }
+        let mut checked = 0usize;
+        while checked < len {
+            let cur_va = user_va + checked;
+            let Some((_pa, flags)) = self.translate_user(cur_va) else {
+                return false;
+            };
+            if !flags.read {
+                return false;
+            }
+            let page_rem = PAGE_SIZE - (cur_va & (PAGE_SIZE - 1));
+            checked += (len - checked).min(page_rem);
+        }
+        true
+    }
+
+    /// Check whether `[user_va .. user_va + len)` is entirely mapped and writable by EL0.
+    pub fn is_user_range_writable(&self, user_va: usize, len: usize) -> bool {
+        if !is_user_range(user_va, len) {
+            return false;
+        }
+        let mut checked = 0usize;
+        while checked < len {
+            let cur_va = user_va + checked;
+            let Some((_pa, flags)) = self.translate_user(cur_va) else {
+                return false;
+            };
+            if !flags.write {
+                return false;
+            }
+            let page_rem = PAGE_SIZE - (cur_va & (PAGE_SIZE - 1));
+            checked += (len - checked).min(page_rem);
+        }
+        true
+    }
+
     /// Safely copy bytes from kernel buffer into writable user virtual memory.
     pub fn copy_to_user(&self, user_va: usize, src: &[u8]) -> Result<(), ()> {
         if !is_user_range(user_va, src.len()) {
@@ -576,14 +622,20 @@ impl AddressSpace {
     }
 
     /// Free all owned user pages and private page-table pages back to PMM.
-    /// Caller must NOT currently be running on this address space's TTBR0.
+    /// Switches TTBR0 back to kernel_ttbr0 ONLY if this address space is currently active!
     pub fn destroy(&mut self) {
         if self.l0_pa == 0 {
             return;
         }
         let old_asid = self.asid;
-        // Switch away to kernel TTBR0 if this space happens to be active.
-        activate_ttbr0(kernel_ttbr0());
+        let my_ttbr0 = self.ttbr0();
+        let cur_ttbr0: u64;
+        unsafe {
+            asm!("mrs {0}, ttbr0_el1", out(reg) cur_ttbr0, options(nostack, preserves_flags));
+        }
+        if cur_ttbr0 == my_ttbr0 {
+            activate_ttbr0(kernel_ttbr0());
+        }
         flush_tlb_asid(old_asid);
         for i in 0..self.user_count {
             let pa = self.user_pages[i];

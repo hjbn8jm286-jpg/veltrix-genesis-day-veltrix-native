@@ -56,6 +56,31 @@ pub extern "C" fn _start(_arg0: u64, _arg1: u64) -> ! {
         ux::exit(-6);
     }
 
+    // NEXUS-BUG-002 regression: bad out_ptr on SYS_IPC_RECV must return E_FAULT
+    // WITHOUT popping/losing the queued message; bad reply_ptr on SYS_IPC_CALL must return E_FAULT.
+    let probe = ux::IpcMsg::from_bytes(77, b"keep-me");
+    if ux::ipc_send(ep, &probe) != ux::E_OK {
+        ux::print("[user:nexus_unpriv] FAIL queue_probe\n");
+        ux::exit(-7);
+    }
+    if ux::syscall2(ux::SYS_IPC_RECV, ep as u64, 0) != ux::E_FAULT
+        || ux::syscall2(ux::SYS_IPC_RECV, ep as u64, 0x4000_0000) != ux::E_FAULT
+        || ux::syscall3(
+            ux::SYS_IPC_CALL,
+            ep as u64,
+            &probe as *const ux::IpcMsg as u64,
+            0,
+        ) != ux::E_FAULT
+    {
+        ux::print("[user:nexus_unpriv] FAIL bad_ipc_outptr\n");
+        ux::exit(-7);
+    }
+    let mut kept = ux::IpcMsg::empty();
+    if ux::ipc_recv(ep, &mut kept) != 0 || kept.tag != 77 || kept.as_bytes() != b"keep-me" {
+        ux::print("[user:nexus_unpriv] FAIL msg_lost_on_badptr\n");
+        ux::exit(-7);
+    }
+
     ux::print("[user:nexus_unpriv] ALL_PASS\n");
     ux::exit(0)
 }

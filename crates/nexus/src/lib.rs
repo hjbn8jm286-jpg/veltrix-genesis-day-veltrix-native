@@ -51,11 +51,11 @@ pub static EXT_PROCS_SPAWNED: AtomicU64 = AtomicU64::new(0);
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum KernelObject {
     Empty,
-    Endpoint { id: usize, gen: u32 },
-    Reply { slot: usize, gen: u32 },
+    Endpoint { id: usize, gen: u64 },
+    Reply { slot: usize, gen: u64 },
     ServiceAuthority,
-    Shm { id: usize, gen: u32 },
-    BlockDev { id: usize, gen: u32 },
+    Shm { id: usize, gen: u64 },
+    BlockDev { id: usize, gen: u64 },
     ProcAuthority,
     ConsoleAuthority,
 }
@@ -154,7 +154,7 @@ impl CSpace {
 struct QueuedMsg {
     msg: IpcMsg,
     transferred: Option<(KernelObject, u32)>,
-    reply_slot: Option<(usize, u32)>,
+    reply_slot: Option<(usize, u64)>,
 }
 
 impl QueuedMsg {
@@ -170,13 +170,14 @@ impl QueuedMsg {
 struct Endpoint {
     used: bool,
     alive: bool,
-    gen: u32,
+    gen: u64,
     owner_pid: u32,
     head: usize,
     tail: usize,
     count: usize,
     queue: [QueuedMsg; EP_QUEUE_CAP],
     wait_recv_tid: Option<u32>,
+    wait_recv_pid: Option<u32>,
 }
 
 impl Endpoint {
@@ -192,10 +193,12 @@ impl Endpoint {
             count: 0,
             queue: [QM; EP_QUEUE_CAP],
             wait_recv_tid: None,
+            wait_recv_pid: None,
         }
     }
 
-    fn is_live(&self, gen: u32) -> bool {
+    #[inline]
+    fn is_live_gen(&self, gen: u64) -> bool {
         self.used && self.alive && self.gen == gen
     }
 
@@ -229,7 +232,8 @@ enum ReplyState {
 
 struct PendingReply {
     state: ReplyState,
-    gen: u32,
+    gen: u64,
+    caller_pid: u32,
     caller_tid: u32,
     server_pid: u32,
     reply_msg: IpcMsg,
@@ -241,6 +245,7 @@ impl PendingReply {
         Self {
             state: ReplyState::Empty,
             gen: 0,
+            caller_pid: 0,
             caller_tid: 0,
             server_pid: 0,
             reply_msg: IpcMsg::empty(),
@@ -254,7 +259,7 @@ struct ServiceEntry {
     name: [u8; 32],
     name_len: usize,
     ep_id: usize,
-    ep_gen: u32,
+    ep_gen: u64,
     owner_pid: u32,
 }
 
@@ -277,7 +282,7 @@ impl ServiceEntry {
 
 struct ShmObj {
     used: bool,
-    gen: u32,
+    gen: u64,
     size_bytes: usize,
     num_pages: usize,
     pages: [usize; MAX_SHM_PAGES],
@@ -298,7 +303,7 @@ impl ShmObj {
         }
     }
 
-    fn matches(&self, gen: u32) -> bool {
+    fn matches(&self, gen: u64) -> bool {
         self.used && self.gen == gen
     }
 }
@@ -308,7 +313,7 @@ struct ShmMapping {
     used: bool,
     pid: u32,
     shm_id: usize,
-    shm_gen: u32,
+    shm_gen: u64,
     va: usize,
     num_pages: usize,
     _writable: bool,
@@ -335,7 +340,7 @@ struct NexusState {
     services: [ServiceEntry; MAX_SERVICES],
     shms: [ShmObj; MAX_SHM_OBJS],
     shm_maps: [ShmMapping; MAX_SHM_MAPS],
-    next_gen: u32,
+    next_gen: u64,
     version_info: VersionInfo,
 }
 
@@ -359,10 +364,12 @@ impl NexusState {
         }
     }
 
-    fn alloc_gen(&mut self) -> u32 {
+    /// Monotonic non-wrapping 64-bit generation counter (starts at 1; refuses allocation on u64::MAX
+    /// rather than ever wrapping back to a previously issued generation).
+    fn alloc_gen(&mut self) -> Option<u64> {
         let g = self.next_gen;
-        self.next_gen = self.next_gen.wrapping_add(1).max(1);
-        g
+        self.next_gen = self.next_gen.checked_add(1)?;
+        Some(g)
     }
 
     fn get_or_create_cspace(&mut self, pid: u32) -> Option<&mut CSpace> {
@@ -449,11 +456,32 @@ fn copy_fixed_str<const N: usize>(dst: &mut [u8; N], src: &str) {
     dst[..n].copy_from_slice(&b[..n]);
 }
 
+#[inline(never)]
 pub fn init() {
     let daif = irq_save();
     unsafe {
-        *addr_of_mut!(NEXUS) = NexusState::new();
+        // Reset NEXUS strictly in-place so we NEVER allocate a ~72 KiB NexusState temporary on the EL1/UEFI stack!
         let nx = &mut *addr_of_mut!(NEXUS);
+        for i in 0..MAX_CSPACES {
+            nx.cspaces[i] = CSpace::empty();
+        }
+        for i in 0..MAX_ENDPOINTS {
+            nx.endpoints[i] = Endpoint::empty();
+        }
+        for i in 0..MAX_PENDING_REPLIES {
+            nx.replies[i] = PendingReply::empty();
+        }
+        for i in 0..MAX_SERVICES {
+            nx.services[i] = ServiceEntry::empty();
+        }
+        for i in 0..MAX_SHM_OBJS {
+            nx.shms[i] = ShmObj::empty();
+        }
+        for i in 0..MAX_SHM_MAPS {
+            nx.shm_maps[i] = ShmMapping::empty();
+        }
+        nx.next_gen = 1;
+        nx.version_info = VersionInfo::empty();
         copy_fixed_str(&mut nx.version_info.version, "0.0.5");
         copy_fixed_str(&mut nx.version_info.codename, "Foundation");
         copy_fixed_str(&mut nx.version_info.arch, "aarch64");
@@ -586,10 +614,12 @@ pub fn on_process_terminate(dead_pid: u32, faulted: bool) {
             }
         }
 
-        // 2. Mark all endpoints owned by dead_pid as dead & wake waiting receivers/callers.
+        // 2. Mark all endpoints owned by dead_pid as dead & collect waiting receivers;
+        //    also detach dead_pid if it was waiting to receive on another endpoint.
         for ep_id in 0..MAX_ENDPOINTS {
             if nx.endpoints[ep_id].used && nx.endpoints[ep_id].owner_pid == dead_pid {
                 nx.endpoints[ep_id].alive = false;
+                nx.endpoints[ep_id].wait_recv_pid = None;
                 if let Some(rtid) = nx.endpoints[ep_id].wait_recv_tid.take() {
                     if wake_count < wake_list.len() {
                         wake_list[wake_count] = rtid;
@@ -613,12 +643,25 @@ pub fn on_process_terminate(dead_pid: u32, faulted: bool) {
                     }
                 }
                 nx.endpoints[ep_id].used = false;
+            } else if nx.endpoints[ep_id].used
+                && nx.endpoints[ep_id].wait_recv_pid == Some(dead_pid)
+            {
+                nx.endpoints[ep_id].wait_recv_tid = None;
+                nx.endpoints[ep_id].wait_recv_pid = None;
             }
         }
 
-        // 3. Wake callers whose pending reply was held by dead_pid (e.g., server crashed mid-request).
+        // 3. Wake callers whose pending reply was held by dead_pid (e.g., server crashed mid-request),
+        //    and reclaim any PendingReply slots whose caller was dead_pid (also releasing transferred SHM refs!).
         for slot in 0..MAX_PENDING_REPLIES {
-            if nx.replies[slot].state == ReplyState::Waiting
+            if nx.replies[slot].state != ReplyState::Empty
+                && nx.replies[slot].caller_pid == dead_pid
+            {
+                if let Some((obj, _)) = nx.replies[slot].transferred.take() {
+                    nx.dec_obj_ref(obj);
+                }
+                nx.replies[slot] = PendingReply::empty();
+            } else if nx.replies[slot].state == ReplyState::Waiting
                 && nx.replies[slot].server_pid == dead_pid
             {
                 if let Some((obj, _)) = nx.replies[slot].transferred.take() {
@@ -730,6 +773,15 @@ fn copy_struct_from_user<T: Copy>(ptr: usize) -> Result<T, i64> {
     }
 }
 
+fn validate_msg_out_ptr(ptr: usize) -> Result<(), i64> {
+    let ok = with_current_address_space(|sp| sp.is_user_range_writable(ptr, size_of::<IpcMsg>()));
+    if ok == Some(true) {
+        Ok(())
+    } else {
+        Err(E_FAULT)
+    }
+}
+
 fn copy_struct_to_user<T: Copy>(ptr: usize, val: &T) -> Result<(), i64> {
     let raw = unsafe { core::slice::from_raw_parts(val as *const T as *const u8, size_of::<T>()) };
     let ok = with_current_address_space(|sp| sp.copy_to_user(ptr, raw));
@@ -772,6 +824,10 @@ fn sys_console_read(buf_ptr: usize, max_len: usize, blocking: bool) -> i64 {
         CAP_DENIES.fetch_add(1, Ordering::Relaxed);
         return E_PERM;
     }
+    // Pre-validate writable user buffer before blocking on UART RX.
+    if with_current_address_space(|sp| sp.is_user_range_writable(buf_ptr, max_len)) != Some(true) {
+        return E_FAULT;
+    }
 
     let mut kbuf = [0u8; 256];
     let mut n = 0usize;
@@ -812,13 +868,16 @@ fn sys_ep_create() -> i64 {
         let mut ep_slot = None;
         for i in 0..MAX_ENDPOINTS {
             if !nx.endpoints[i].used {
-                let gen = nx.alloc_gen();
+                let Some(ep_gen) = nx.alloc_gen() else {
+                    irq_restore(daif);
+                    return E_NOMEM;
+                };
                 nx.endpoints[i] = Endpoint::empty();
                 nx.endpoints[i].used = true;
                 nx.endpoints[i].alive = true;
-                nx.endpoints[i].gen = gen;
+                nx.endpoints[i].gen = ep_gen;
                 nx.endpoints[i].owner_pid = pid;
-                ep_slot = Some((i, gen));
+                ep_slot = Some((i, ep_gen));
                 break;
             }
         }
@@ -914,9 +973,28 @@ fn extract_transfer_cap(
     let Some(entry) = nx.cspaces[ci].get(cap) else {
         return Err(E_BADCAP);
     };
+    // One-shot Reply capabilities are never transferable across processes.
+    if matches!(entry.obj, KernelObject::Reply { .. }) {
+        CAP_DENIES.fetch_add(1, Ordering::Relaxed);
+        return Err(E_PERM);
+    }
     if (entry.rights & RIGHT_GRANT) == 0 {
         CAP_DENIES.fetch_add(1, Ordering::Relaxed);
         return Err(E_PERM);
+    }
+    // Reject transferring capabilities referencing dead/stale Endpoints or SHM objects.
+    match entry.obj {
+        KernelObject::Endpoint { id, gen } => {
+            if id >= MAX_ENDPOINTS || !nx.endpoints[id].is_live_gen(gen) {
+                return Err(E_PIPE);
+            }
+        }
+        KernelObject::Shm { id, gen } => {
+            if id >= MAX_SHM_OBJS || !nx.shms[id].matches(gen) {
+                return Err(E_BADCAP);
+            }
+        }
+        _ => {}
     }
     nx.inc_obj_ref(entry.obj);
     Ok(Some((entry.obj, entry.rights)))
@@ -957,7 +1035,7 @@ fn sys_ipc_send(ep_cap: u32, msg_ptr: usize) -> i64 {
             irq_restore(daif);
             return E_PERM;
         }
-        if !nx.endpoints[ep_id].is_live(ep_gen) {
+        if !nx.endpoints[ep_id].is_live_gen(ep_gen) {
             irq_restore(daif);
             return E_PIPE;
         }
@@ -980,6 +1058,7 @@ fn sys_ipc_send(ep_cap: u32, msg_ptr: usize) -> i64 {
             irq_restore(daif);
             return E_AGAIN;
         }
+        nx.endpoints[ep_id].wait_recv_pid = None;
         wake_tid = nx.endpoints[ep_id].wait_recv_tid.take();
         IPC_SENDS.fetch_add(1, Ordering::Relaxed);
         E_OK
@@ -993,28 +1072,13 @@ fn sys_ipc_send(ep_cap: u32, msg_ptr: usize) -> i64 {
 }
 
 fn sys_ipc_recv(ep_cap: u32, out_ptr: usize) -> i64 {
+    // Validate user output buffer BEFORE popping any message or minting caps so
+    // an invalid out_ptr never drops a queued message, leaks caps, or hangs a caller.
+    if let Err(e) = validate_msg_out_ptr(out_ptr) {
+        return e;
+    }
     let pid = current_pid();
     let tid = current_tid();
-
-    // Validate output buffer is writable before blocking/consuming message
-    let valid_out = with_current_address_space(|sp| {
-        if !is_user_range(out_ptr, size_of::<IpcMsg>()) {
-            return false;
-        }
-        let mut off = 0usize;
-        while off < size_of::<IpcMsg>() {
-            match sp.translate_user(out_ptr + off) {
-                Some((_, f)) if f.write => {}
-                _ => return false,
-            }
-            let page_rem = PAGE_SIZE - ((out_ptr + off) & (PAGE_SIZE - 1));
-            off += (size_of::<IpcMsg>() - off).min(page_rem);
-        }
-        true
-    });
-    if valid_out != Some(true) {
-        return E_FAULT;
-    }
 
     loop {
         let daif = irq_save();
@@ -1041,7 +1105,7 @@ fn sys_ipc_recv(ep_cap: u32, out_ptr: usize) -> i64 {
                 irq_restore(daif);
                 return E_PERM;
             }
-            if !nx.endpoints[ep_id].is_live(ep_gen) {
+            if !nx.endpoints[ep_id].is_live_gen(ep_gen) {
                 irq_restore(daif);
                 return E_PIPE;
             }
@@ -1079,6 +1143,7 @@ fn sys_ipc_recv(ep_cap: u32, out_ptr: usize) -> i64 {
                 Some((qm.msg, reply_handle))
             } else {
                 nx.endpoints[ep_id].wait_recv_tid = Some(tid);
+                nx.endpoints[ep_id].wait_recv_pid = Some(pid);
                 None
             }
         };
@@ -1101,6 +1166,9 @@ fn sys_ipc_call(ep_cap: u32, req_ptr: usize, reply_ptr: usize) -> i64 {
         Ok(m) => m,
         Err(e) => return e,
     };
+    if let Err(e) = validate_msg_out_ptr(reply_ptr) {
+        return e;
+    }
     let pid = current_pid();
     let tid = current_tid();
     msg.sender_pid = pid;
@@ -1131,7 +1199,7 @@ fn sys_ipc_call(ep_cap: u32, req_ptr: usize, reply_ptr: usize) -> i64 {
             irq_restore(daif);
             return E_PERM;
         }
-        if !nx.endpoints[ep_id].is_live(ep_gen) {
+        if !nx.endpoints[ep_id].is_live_gen(ep_gen) {
             irq_restore(daif);
             return E_PIPE;
         }
@@ -1145,10 +1213,17 @@ fn sys_ipc_call(ep_cap: u32, req_ptr: usize, reply_ptr: usize) -> i64 {
         let mut rslot = None;
         for i in 0..MAX_PENDING_REPLIES {
             if nx.replies[i].state == ReplyState::Empty {
-                let g = nx.alloc_gen();
+                let Some(g) = nx.alloc_gen() else {
+                    if let Some((obj, _)) = transferred {
+                        nx.dec_obj_ref(obj);
+                    }
+                    irq_restore(daif);
+                    return E_NOMEM;
+                };
                 nx.replies[i] = PendingReply {
                     state: ReplyState::Waiting,
                     gen: g,
+                    caller_pid: pid,
                     caller_tid: tid,
                     server_pid: nx.endpoints[ep_id].owner_pid,
                     reply_msg: IpcMsg::empty(),
@@ -1178,6 +1253,7 @@ fn sys_ipc_call(ep_cap: u32, req_ptr: usize, reply_ptr: usize) -> i64 {
             irq_restore(daif);
             return E_AGAIN;
         }
+        nx.endpoints[ep_id].wait_recv_pid = None;
         wake_tid = nx.endpoints[ep_id].wait_recv_tid.take();
         IPC_CALLS.fetch_add(1, Ordering::Relaxed);
         (slot, gen)
@@ -1329,7 +1405,7 @@ fn sys_svc_register(name_ptr: usize, name_len: usize, ep_cap: u32) -> i64 {
             irq_restore(daif);
             return E_PERM;
         }
-        if !nx.endpoints[ep_id].is_live(ep_gen) {
+        if !nx.endpoints[ep_id].is_live_gen(ep_gen) {
             irq_restore(daif);
             return E_PIPE;
         }
@@ -1386,7 +1462,7 @@ fn sys_svc_lookup(name_ptr: usize, name_len: usize) -> i64 {
             if nx.services[i].matches(&name_buf[..nlen]) {
                 let ep_id = nx.services[i].ep_id;
                 let ep_gen = nx.services[i].ep_gen;
-                if nx.endpoints[ep_id].is_live(ep_gen) {
+                if nx.endpoints[ep_id].is_live_gen(ep_gen) {
                     found_ep = Some((ep_id, ep_gen));
                 }
                 break;
@@ -1396,6 +1472,7 @@ fn sys_svc_lookup(name_ptr: usize, name_len: usize) -> i64 {
             irq_restore(daif);
             return E_NOTFOUND;
         };
+        // Strictly attenuated: clients receive RIGHT_SEND ONLY (never RIGHT_RECV or RIGHT_GRANT)!
         match nx.cspaces[ci].alloc_cap(
             KernelObject::Endpoint {
                 id: ep_id,
@@ -1453,7 +1530,13 @@ fn sys_shm_create(size_bytes: usize) -> i64 {
             }
             return E_NOMEM;
         };
-        let gen = nx.alloc_gen();
+        let Some(gen) = nx.alloc_gen() else {
+            irq_restore(daif);
+            for k in 0..num_pages {
+                let _ = PhysAllocator::free(pages[k]);
+            }
+            return E_NOMEM;
+        };
         nx.shms[shm_id] = ShmObj {
             used: true,
             gen,
@@ -1771,19 +1854,11 @@ fn sys_blk_io(write: bool, blk_cap: u32, lba: u64, count: usize, user_buf: usize
     let total_bytes = count * SECTOR_SIZE;
     // Validate full user range accessibility upfront (including cross-page boundary checks!).
     let range_ok = with_current_address_space(|sp| {
-        if !is_user_range(user_buf, total_bytes) {
-            return false;
+        if write {
+            sp.is_user_range_readable(user_buf, total_bytes)
+        } else {
+            sp.is_user_range_writable(user_buf, total_bytes)
         }
-        let mut off = 0usize;
-        while off < total_bytes {
-            match sp.translate_user(user_buf + off) {
-                Some((_, f)) if (write && f.read) || (!write && f.write) => {}
-                _ => return false,
-            }
-            let rem = PAGE_SIZE - ((user_buf + off) & (PAGE_SIZE - 1));
-            off += (total_bytes - off).min(rem);
-        }
-        true
     });
     if range_ok != Some(true) {
         return E_FAULT;
@@ -1966,7 +2041,7 @@ fn sys_proc_spawn_shm(
     }
 }
 
-fn unpin_shm(shm_id: usize, shm_gen: u32) {
+fn unpin_shm(shm_id: usize, shm_gen: u64) {
     let daif = irq_save();
     unsafe {
         let nx = &mut *addr_of_mut!(NEXUS);
