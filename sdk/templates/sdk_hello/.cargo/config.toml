@@ -1,0 +1,8 @@
+[build]
+target = "aarch64-unknown-none"
+
+[target.aarch64-unknown-none]
+rustflags = [
+  "-C", "link-arg=-T../../../userspace/user.ld",
+  "-C", "relocation-model=static",
+]

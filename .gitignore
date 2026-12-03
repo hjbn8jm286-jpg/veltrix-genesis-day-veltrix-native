@@ -17,3 +17,7 @@
 # large firmware (see third_party/README.md)
 /third_party/*.fd
 /third_party/edk2-licenses.txt
+
+# SDK template build artifacts
+sdk/templates/*/target/
+sdk/templates/*/Cargo.lock
