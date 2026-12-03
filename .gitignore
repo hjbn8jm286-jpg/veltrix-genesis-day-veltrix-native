@@ -1,4 +1,5 @@
 /target/
+/userspace/target/
 /esp/EFI/BOOT/*.efi
 /esp/EFI/BOOT/*.EFI
 /reports/*.log

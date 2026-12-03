@@ -1,6 +1,6 @@
 #![no_std]
 
-//! ARM64 exception vectors (Pulse 0.0.2).
+//! ARM64 exception vectors (Pulse 0.0.2 + Life 0.0.3 full GPR+SIMD TrapFrame, EL0/EL1 & hooks).
 
 use core::arch::{asm, global_asm};
 use core::sync::atomic::{AtomicU64, Ordering};
@@ -10,72 +10,115 @@ pub static SYNC_COUNT: AtomicU64 = AtomicU64::new(0);
 pub static IRQ_COUNT: AtomicU64 = AtomicU64::new(0);
 pub static FIQ_COUNT: AtomicU64 = AtomicU64::new(0);
 pub static SERROR_COUNT: AtomicU64 = AtomicU64::new(0);
+pub static SYSCALL_COUNT: AtomicU64 = AtomicU64::new(0);
+pub static USER_FAULT_COUNT: AtomicU64 = AtomicU64::new(0);
 pub static LAST_ESR: AtomicU64 = AtomicU64::new(0);
 pub static LAST_FAR: AtomicU64 = AtomicU64::new(0);
 pub static LAST_ELR: AtomicU64 = AtomicU64::new(0);
 
 static mut IRQ_HANDLER: Option<fn(u32)> = None;
+static mut POST_IRQ_HOOK: Option<fn()> = None;
+static mut SYSCALL_HANDLER: Option<fn(&mut TrapFrame)> = None;
+static mut USER_FAULT_HANDLER: Option<fn(&mut TrapFrame)> = None;
 
 pub fn set_irq_handler(f: fn(u32)) {
     unsafe { IRQ_HANDLER = Some(f) };
 }
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct TrapFrame {
-    pub x: [u64; 30],
-    pub lr: u64,
-    pub spsr: u64,
-    pub elr: u64,
-    pub esr: u64,
-    pub far: u64,
-    pub kind: u64,
+pub fn set_post_irq_hook(f: fn()) {
+    unsafe { POST_IRQ_HOOK = Some(f) };
 }
 
-// Vector table: 16 × 0x80-byte slots with short branches only.
+pub fn set_syscall_handler(f: fn(&mut TrapFrame)) {
+    unsafe { SYSCALL_HANDLER = Some(f) };
+}
+
+pub fn set_user_fault_handler(f: fn(&mut TrapFrame)) {
+    unsafe { USER_FAULT_HANDLER = Some(f) };
+}
+
+/// Full ARM64 TrapFrame saved on kernel stack on exception entry (816 bytes, 16-byte aligned).
+#[repr(C, align(16))]
+#[derive(Clone, Copy)]
+pub struct TrapFrame {
+    pub x: [u64; 30],      // offset 0..240
+    pub lr: u64,           // offset 240
+    pub sp_el0: u64,       // offset 248
+    pub spsr: u64,         // offset 256
+    pub elr: u64,          // offset 264
+    pub esr: u64,          // offset 272
+    pub far: u64,          // offset 280
+    pub kind: u64,         // offset 288
+    pub _pad: u64,         // offset 296 -> 304
+    pub q: [[u64; 2]; 32], // offset 304..816 (q0..q31 SIMD/FP state)
+}
+
+impl TrapFrame {
+    pub const fn empty() -> Self {
+        Self {
+            x: [0; 30],
+            lr: 0,
+            sp_el0: 0,
+            spsr: 0,
+            elr: 0,
+            esr: 0,
+            far: 0,
+            kind: 0,
+            _pad: 0,
+            q: [[0; 2]; 32],
+        }
+    }
+}
+
+// Vector table: 16 × 0x80-byte slots.
+// Kinds 0..3 = Current EL (EL1); Kinds 4..7 = Lower EL (EL0).
 global_asm!(
     r#"
     .align 11
     .global veltrix_vectors
     veltrix_vectors:
+        // Group 0: Current EL with SP0
         .align 7
-        b veltrix_sync_entry
+        b veltrix_sync_el1
         .align 7
-        b veltrix_irq_entry
+        b veltrix_irq_el1
         .align 7
-        b veltrix_fiq_entry
+        b veltrix_fiq_el1
         .align 7
-        b veltrix_serror_entry
+        b veltrix_serror_el1
 
+        // Group 1: Current EL with SPx (EL1)
         .align 7
-        b veltrix_sync_entry
+        b veltrix_sync_el1
         .align 7
-        b veltrix_irq_entry
+        b veltrix_irq_el1
         .align 7
-        b veltrix_fiq_entry
+        b veltrix_fiq_el1
         .align 7
-        b veltrix_serror_entry
+        b veltrix_serror_el1
 
+        // Group 2: Lower EL using AArch64 (EL0)
         .align 7
-        b veltrix_sync_entry
+        b veltrix_sync_el0
         .align 7
-        b veltrix_irq_entry
+        b veltrix_irq_el0
         .align 7
-        b veltrix_fiq_entry
+        b veltrix_fiq_el0
         .align 7
-        b veltrix_serror_entry
+        b veltrix_serror_el0
 
+        // Group 3: Lower EL using AArch32
         .align 7
-        b veltrix_sync_entry
+        b veltrix_sync_el0
         .align 7
-        b veltrix_irq_entry
+        b veltrix_irq_el0
         .align 7
-        b veltrix_fiq_entry
+        b veltrix_fiq_el0
         .align 7
-        b veltrix_serror_entry
+        b veltrix_serror_el0
 
     .macro veltrix_save_and_dispatch kind
-        sub sp, sp, #288
+        sub sp, sp, #816
         stp x0, x1, [sp, #0]
         stp x2, x3, [sp, #16]
         stp x4, x5, [sp, #32]
@@ -91,21 +134,68 @@ global_asm!(
         stp x24, x25, [sp, #192]
         stp x26, x27, [sp, #208]
         stp x28, x29, [sp, #224]
-        str x30, [sp, #240]
+        mrs x9, sp_el0
+        stp x30, x9, [sp, #240]
         mrs x9, spsr_el1
         mrs x10, elr_el1
         mrs x11, esr_el1
         mrs x12, far_el1
-        stp x9, x10, [sp, #248]
-        stp x11, x12, [sp, #264]
+        stp x9, x10, [sp, #256]
+        stp x11, x12, [sp, #272]
         mov x9, #\kind
-        str x9, [sp, #280]
+        str x9, [sp, #288]
+
+        // Save full SIMD/FP q0..q31 at [sp + 304 .. sp + 816]
+        add x9, sp, #304
+        stp q0, q1, [x9, #0]
+        stp q2, q3, [x9, #32]
+        stp q4, q5, [x9, #64]
+        stp q6, q7, [x9, #96]
+        stp q8, q9, [x9, #128]
+        stp q10, q11, [x9, #160]
+        stp q12, q13, [x9, #192]
+        stp q14, q15, [x9, #224]
+        stp q16, q17, [x9, #256]
+        stp q18, q19, [x9, #288]
+        stp q20, q21, [x9, #320]
+        stp q22, q23, [x9, #352]
+        stp q24, q25, [x9, #384]
+        stp q26, q27, [x9, #416]
+        stp q28, q29, [x9, #448]
+        stp q30, q31, [x9, #480]
+
         mov x0, sp
         bl exception_dispatch
-        ldp x9, x10, [sp, #248]
+        b veltrix_trap_return
+    .endm
+
+    .global veltrix_trap_return
+    .global veltrix_user_enter
+    veltrix_user_enter:
+    veltrix_trap_return:
+        add x9, sp, #304
+        ldp q0, q1, [x9, #0]
+        ldp q2, q3, [x9, #32]
+        ldp q4, q5, [x9, #64]
+        ldp q6, q7, [x9, #96]
+        ldp q8, q9, [x9, #128]
+        ldp q10, q11, [x9, #160]
+        ldp q12, q13, [x9, #192]
+        ldp q14, q15, [x9, #224]
+        ldp q16, q17, [x9, #256]
+        ldp q18, q19, [x9, #288]
+        ldp q20, q21, [x9, #320]
+        ldp q22, q23, [x9, #352]
+        ldp q24, q25, [x9, #384]
+        ldp q26, q27, [x9, #416]
+        ldp q28, q29, [x9, #448]
+        ldp q30, q31, [x9, #480]
+
+        ldp x9, x10, [sp, #256]
         msr spsr_el1, x9
         msr elr_el1, x10
-        ldr x30, [sp, #240]
+        ldp x30, x9, [sp, #240]
+        msr sp_el0, x9
         ldp x28, x29, [sp, #224]
         ldp x26, x27, [sp, #208]
         ldp x24, x25, [sp, #192]
@@ -121,27 +211,44 @@ global_asm!(
         ldp x4, x5, [sp, #32]
         ldp x2, x3, [sp, #16]
         ldp x0, x1, [sp, #0]
-        add sp, sp, #288
+        add sp, sp, #816
         eret
-    .endm
 
-    .global veltrix_sync_entry
-    veltrix_sync_entry:
+    .global veltrix_sync_el1
+    veltrix_sync_el1:
         veltrix_save_and_dispatch 0
-    .global veltrix_irq_entry
-    veltrix_irq_entry:
+    .global veltrix_irq_el1
+    veltrix_irq_el1:
         veltrix_save_and_dispatch 1
-    .global veltrix_fiq_entry
-    veltrix_fiq_entry:
+    .global veltrix_fiq_el1
+    veltrix_fiq_el1:
         veltrix_save_and_dispatch 2
-    .global veltrix_serror_entry
-    veltrix_serror_entry:
+    .global veltrix_serror_el1
+    veltrix_serror_el1:
         veltrix_save_and_dispatch 3
+
+    .global veltrix_sync_el0
+    veltrix_sync_el0:
+        veltrix_save_and_dispatch 4
+    .global veltrix_irq_el0
+    veltrix_irq_el0:
+        veltrix_save_and_dispatch 5
+    .global veltrix_fiq_el0
+    veltrix_fiq_el0:
+        veltrix_save_and_dispatch 6
+    .global veltrix_serror_el0
+    veltrix_serror_el0:
+        veltrix_save_and_dispatch 7
     "#
 );
 
 extern "C" {
     static veltrix_vectors: u8;
+    pub fn veltrix_user_enter();
+}
+
+pub fn user_enter_addr() -> u64 {
+    veltrix_user_enter as *const () as usize as u64
 }
 
 pub fn current_el() -> u64 {
@@ -160,6 +267,11 @@ pub unsafe fn init() -> Result<(), ()> {
         veltrix_uart::print("\r\n");
         return Err(());
     }
+    // Ensure FP/SIMD (CPACR_EL1.FPEN = 0b11) is enabled for both EL1 and EL0.
+    let mut cpacr: u64;
+    asm!("mrs {0}, cpacr_el1", out(reg) cpacr, options(nostack, preserves_flags));
+    cpacr |= 0b11 << 20;
+    asm!("msr cpacr_el1, {0}", in(reg) cpacr, options(nostack, preserves_flags));
     let vbar = &veltrix_vectors as *const u8 as usize;
     asm!("msr vbar_el1, {0}", in(reg) vbar, options(nostack, preserves_flags));
     asm!("isb", options(nostack, preserves_flags));
@@ -174,6 +286,25 @@ pub unsafe fn enable_irq() {
 
 pub unsafe fn disable_irq() {
     asm!("msr daifset, #2", options(nostack, preserves_flags));
+}
+
+#[inline(always)]
+pub fn irq_save() -> u64 {
+    let daif: u64;
+    unsafe {
+        asm!("mrs {0}, daif", out(reg) daif, options(nostack, preserves_flags));
+        asm!("msr daifset, #2", options(nostack, preserves_flags));
+    }
+    daif
+}
+
+#[inline(always)]
+pub fn irq_restore(daif: u64) {
+    unsafe {
+        if daif & (1 << 7) == 0 {
+            asm!("msr daifclr, #2", options(nostack, preserves_flags));
+        }
+    }
 }
 
 pub fn read_daif() -> u64 {
@@ -195,12 +326,13 @@ pub fn read_isr() -> u64 {
 
 #[no_mangle]
 pub extern "C" fn exception_dispatch(frame: *mut TrapFrame) {
-    let f = unsafe { &*frame };
+    let f = unsafe { &mut *frame };
     LAST_ESR.store(f.esr, Ordering::Relaxed);
     LAST_FAR.store(f.far, Ordering::Relaxed);
     LAST_ELR.store(f.elr, Ordering::Relaxed);
     match f.kind {
         0 => {
+            // EL1 synchronous exception
             SYNC_COUNT.fetch_add(1, Ordering::Relaxed);
             let ec = (f.esr >> 26) & 0x3f;
             veltrix_uart::print("[exc] SYNC ec=");
@@ -208,14 +340,42 @@ pub extern "C" fn exception_dispatch(frame: *mut TrapFrame) {
             veltrix_uart::print(" far=");
             print_hex(f.far);
             veltrix_uart::print("\r\n");
-            // Recoverable: data abort / insn abort / BRK — skip 4 bytes.
+            // Recoverable Pulse selftests: data abort / insn abort / BRK — skip 4 bytes.
             if ec == 0x24 || ec == 0x25 || ec == 0x20 || ec == 0x21 || ec == 0x3c {
-                unsafe {
-                    (*frame).elr = f.elr.wrapping_add(4);
+                f.elr = f.elr.wrapping_add(4);
+            }
+        }
+        4 => {
+            // EL0 synchronous exception (SVC syscall OR user fault)
+            SYNC_COUNT.fetch_add(1, Ordering::Relaxed);
+            let ec = (f.esr >> 26) & 0x3f;
+            if ec == 0x15 {
+                SYSCALL_COUNT.fetch_add(1, Ordering::Relaxed);
+                if let Some(h) = unsafe { SYSCALL_HANDLER } {
+                    h(f);
+                } else {
+                    f.x[0] = (-1i64) as u64;
+                }
+            } else {
+                USER_FAULT_COUNT.fetch_add(1, Ordering::Relaxed);
+                veltrix_uart::print("[exc] EL0_FAULT ec=");
+                print_u64(ec);
+                veltrix_uart::print(" far=");
+                print_hex(f.far);
+                veltrix_uart::print(" elr=");
+                print_hex(f.elr);
+                veltrix_uart::print("\r\n");
+                if let Some(h) = unsafe { USER_FAULT_HANDLER } {
+                    h(f);
+                } else {
+                    loop {
+                        core::hint::spin_loop();
+                    }
                 }
             }
         }
-        1 => {
+        1 | 5 => {
+            // IRQ (from EL1 or EL0)
             IRQ_COUNT.fetch_add(1, Ordering::Relaxed);
             let iar = read_icc_iar1();
             let id = iar & 0x3ff;
@@ -223,10 +383,14 @@ pub extern "C" fn exception_dispatch(frame: *mut TrapFrame) {
                 if let Some(h) = unsafe { IRQ_HANDLER } {
                     h(id);
                 }
+                // EOI MUST happen before preemptive context switch!
                 write_icc_eoir1(iar);
+                if let Some(post) = unsafe { POST_IRQ_HOOK } {
+                    post();
+                }
             }
         }
-        2 => {
+        2 | 6 => {
             FIQ_COUNT.fetch_add(1, Ordering::Relaxed);
         }
         _ => {
@@ -240,7 +404,6 @@ fn read_icc_iar1() -> u32 {
     unsafe {
         asm!("mrs {0}, S3_0_C12_C12_0", out(reg) v, options(nostack, preserves_flags));
     }
-    // ICC_IAR1_EL1 encoding — prefer named if rustc supports:
     v as u32
 }
 

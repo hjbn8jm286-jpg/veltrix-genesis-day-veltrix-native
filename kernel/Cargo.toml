@@ -3,17 +3,20 @@ name = "veltrix-kernel"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Veltrix Kernel Pulse 0.0.2 — ARM64 UEFI → EL1 life mechanisms"
+description = "Veltrix Kernel Life 0.0.3 — ARM64 UEFI -> EL1 microkernel with preemptive scheduling, EL0 isolation, and ELF64 loader"
 
 [[bin]]
 name = "veltrix-kernel"
 path = "src/main.rs"
 
 [features]
-default = ["pulse"]
+default = ["life"]
 # Genesis 0.0.1 Hello-only path (no ExitBootServices).
 genesis = []
+# Pulse 0.0.2 EL1 bring-up only.
 pulse = []
+# Life 0.0.3 full multitasking, EL0/EL1 isolation, syscalls, ELF64.
+life = ["pulse"]
 force_panic = []
 
 [dependencies]
@@ -27,3 +30,7 @@ veltrix-pmm = { path = "../crates/pmm" }
 veltrix-vmm = { path = "../crates/vmm" }
 veltrix-heap = { path = "../crates/heap" }
 veltrix-diag = { path = "../crates/diag" }
+veltrix-abi = { path = "../crates/abi" }
+veltrix-elf = { path = "../crates/elf" }
+veltrix-sched = { path = "../crates/sched" }
+veltrix-syscall = { path = "../crates/syscall" }

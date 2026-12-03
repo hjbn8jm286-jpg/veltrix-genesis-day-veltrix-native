@@ -1,0 +1,296 @@
+#![cfg_attr(not(test), no_std)]
+
+//! Strict ELF64 AArch64 executable parser & validator (Life 0.0.3).
+//! Zero heap allocation; validates all offsets, alignment, W^X, and user VA bounds.
+
+pub const ELF_MAGIC: [u8; 4] = [0x7f, b'E', b'L', b'F'];
+pub const ELFCLASS64: u8 = 2;
+pub const ELFDATA2LSB: u8 = 1;
+pub const ET_EXEC: u16 = 2;
+pub const EM_AARCH64: u16 = 183;
+pub const PT_LOAD: u32 = 1;
+
+pub const PF_X: u32 = 1;
+pub const PF_W: u32 = 2;
+pub const PF_R: u32 = 4;
+
+/// Allowed user virtual address window (must stay strictly below device MMIO 0x0800_0000
+/// or in the upper user window 0x1000_0000..0x3FFF_0000; page 0 is reserved null guard).
+pub const USER_VA_MIN: u64 = 0x0000_0000_0001_0000;
+pub const USER_VA_LOW_MAX: u64 = 0x0000_0000_07FF_0000;
+pub const USER_VA_HIGH_MIN: u64 = 0x0000_0000_1000_0000;
+pub const USER_VA_HIGH_MAX: u64 = 0x0000_0000_3FFF_0000;
+
+pub const MAX_LOAD_SEGMENTS: usize = 8;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ElfError {
+    TooSmall,
+    BadMagic,
+    UnsupportedClass,
+    UnsupportedEndian,
+    UnsupportedType,
+    UnsupportedMachine,
+    BadProgramHeaderTable,
+    TooManyLoadSegments,
+    NoLoadSegments,
+    SegmentOutOfBounds,
+    SegmentFileszGtMemsz,
+    SegmentVaInvalid,
+    WritableAndExecutable,
+    EntryOutOfLoadedSegments,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LoadSegment {
+    pub vaddr: u64,
+    pub offset: u64,
+    pub filesz: u64,
+    pub memsz: u64,
+    pub flags: u32,
+}
+
+impl LoadSegment {
+    pub const fn empty() -> Self {
+        Self {
+            vaddr: 0,
+            offset: 0,
+            filesz: 0,
+            memsz: 0,
+            flags: 0,
+        }
+    }
+
+    pub fn is_readable(&self) -> bool {
+        (self.flags & PF_R) != 0
+    }
+    pub fn is_writable(&self) -> bool {
+        (self.flags & PF_W) != 0
+    }
+    pub fn is_executable(&self) -> bool {
+        (self.flags & PF_X) != 0
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct ParsedElf {
+    pub entry: u64,
+    pub segments: [LoadSegment; MAX_LOAD_SEGMENTS],
+    pub num_segments: usize,
+}
+
+impl ParsedElf {
+    pub fn segments(&self) -> &[LoadSegment] {
+        &self.segments[..self.num_segments]
+    }
+}
+
+pub fn is_valid_user_range(start: u64, end: u64) -> bool {
+    if end <= start {
+        return false;
+    }
+    let in_low = start >= USER_VA_MIN && end <= USER_VA_LOW_MAX;
+    let in_high = start >= USER_VA_HIGH_MIN && end <= USER_VA_HIGH_MAX;
+    in_low || in_high
+}
+
+#[inline]
+fn read_u16(buf: &[u8], off: usize) -> u16 {
+    u16::from_le_bytes([buf[off], buf[off + 1]])
+}
+
+#[inline]
+fn read_u32(buf: &[u8], off: usize) -> u32 {
+    u32::from_le_bytes([buf[off], buf[off + 1], buf[off + 2], buf[off + 3]])
+}
+
+#[inline]
+fn read_u64(buf: &[u8], off: usize) -> u64 {
+    u64::from_le_bytes([
+        buf[off],
+        buf[off + 1],
+        buf[off + 2],
+        buf[off + 3],
+        buf[off + 4],
+        buf[off + 5],
+        buf[off + 6],
+        buf[off + 7],
+    ])
+}
+
+pub fn parse_elf64(bytes: &[u8]) -> Result<ParsedElf, ElfError> {
+    if bytes.len() < 64 {
+        return Err(ElfError::TooSmall);
+    }
+    if bytes[0..4] != ELF_MAGIC {
+        return Err(ElfError::BadMagic);
+    }
+    if bytes[4] != ELFCLASS64 {
+        return Err(ElfError::UnsupportedClass);
+    }
+    if bytes[5] != ELFDATA2LSB {
+        return Err(ElfError::UnsupportedEndian);
+    }
+    let e_type = read_u16(bytes, 16);
+    if e_type != ET_EXEC {
+        return Err(ElfError::UnsupportedType);
+    }
+    let e_machine = read_u16(bytes, 18);
+    if e_machine != EM_AARCH64 {
+        return Err(ElfError::UnsupportedMachine);
+    }
+    let e_entry = read_u64(bytes, 24);
+    let e_phoff = read_u64(bytes, 32) as usize;
+    let e_phentsize = read_u16(bytes, 54) as usize;
+    let e_phnum = read_u16(bytes, 56) as usize;
+
+    if e_phentsize < 56 || e_phnum == 0 {
+        return Err(ElfError::BadProgramHeaderTable);
+    }
+    let ph_end = e_phoff
+        .checked_add(
+            e_phentsize
+                .checked_mul(e_phnum)
+                .ok_or(ElfError::BadProgramHeaderTable)?,
+        )
+        .ok_or(ElfError::BadProgramHeaderTable)?;
+    if ph_end > bytes.len() {
+        return Err(ElfError::BadProgramHeaderTable);
+    }
+
+    let mut segments = [LoadSegment::empty(); MAX_LOAD_SEGMENTS];
+    let mut num_segments = 0usize;
+    let mut entry_valid = false;
+
+    for i in 0..e_phnum {
+        let off = e_phoff + i * e_phentsize;
+        let p_type = read_u32(bytes, off);
+        if p_type != PT_LOAD {
+            continue;
+        }
+        let p_flags = read_u32(bytes, off + 4);
+        let p_offset = read_u64(bytes, off + 8);
+        let p_vaddr = read_u64(bytes, off + 16);
+        let p_filesz = read_u64(bytes, off + 32);
+        let p_memsz = read_u64(bytes, off + 40);
+
+        if p_memsz == 0 {
+            continue;
+        }
+        if p_filesz > p_memsz {
+            return Err(ElfError::SegmentFileszGtMemsz);
+        }
+        let file_end = p_offset
+            .checked_add(p_filesz)
+            .ok_or(ElfError::SegmentOutOfBounds)?;
+        if file_end as usize > bytes.len() {
+            return Err(ElfError::SegmentOutOfBounds);
+        }
+        let va_start = p_vaddr & !0xfff;
+        let va_end_raw = p_vaddr
+            .checked_add(p_memsz)
+            .ok_or(ElfError::SegmentVaInvalid)?;
+        let va_end = (va_end_raw + 0xfff) & !0xfff;
+        if !is_valid_user_range(va_start, va_end) {
+            return Err(ElfError::SegmentVaInvalid);
+        }
+        if (p_flags & PF_W) != 0 && (p_flags & PF_X) != 0 {
+            return Err(ElfError::WritableAndExecutable);
+        }
+        if num_segments >= MAX_LOAD_SEGMENTS {
+            return Err(ElfError::TooManyLoadSegments);
+        }
+        segments[num_segments] = LoadSegment {
+            vaddr: p_vaddr,
+            offset: p_offset,
+            filesz: p_filesz,
+            memsz: p_memsz,
+            flags: p_flags,
+        };
+        num_segments += 1;
+
+        if e_entry >= p_vaddr && e_entry < va_end_raw && (p_flags & PF_X) != 0 {
+            entry_valid = true;
+        }
+    }
+
+    if num_segments == 0 {
+        return Err(ElfError::NoLoadSegments);
+    }
+    if !entry_valid {
+        return Err(ElfError::EntryOutOfLoadedSegments);
+    }
+
+    Ok(ParsedElf {
+        entry: e_entry,
+        segments,
+        num_segments,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn build_minimal_elf(entry: u64, vaddr: u64, flags: u32) -> [u8; 256] {
+        let mut buf = [0u8; 256];
+        buf[0..4].copy_from_slice(&ELF_MAGIC);
+        buf[4] = ELFCLASS64;
+        buf[5] = ELFDATA2LSB;
+        buf[6] = 1;
+        buf[16..18].copy_from_slice(&ET_EXEC.to_le_bytes());
+        buf[18..20].copy_from_slice(&EM_AARCH64.to_le_bytes());
+        buf[20..24].copy_from_slice(&1u32.to_le_bytes());
+        buf[24..32].copy_from_slice(&entry.to_le_bytes());
+        buf[32..40].copy_from_slice(&64u64.to_le_bytes()); // e_phoff
+        buf[52..54].copy_from_slice(&64u16.to_le_bytes()); // e_ehsize
+        buf[54..56].copy_from_slice(&56u16.to_le_bytes()); // e_phentsize
+        buf[56..58].copy_from_slice(&1u16.to_le_bytes()); // e_phnum
+
+        // Program header at offset 64
+        buf[64..68].copy_from_slice(&PT_LOAD.to_le_bytes());
+        buf[68..72].copy_from_slice(&flags.to_le_bytes());
+        buf[72..80].copy_from_slice(&128u64.to_le_bytes()); // p_offset
+        buf[80..88].copy_from_slice(&vaddr.to_le_bytes()); // p_vaddr
+        buf[88..96].copy_from_slice(&vaddr.to_le_bytes()); // p_paddr
+        buf[96..104].copy_from_slice(&16u64.to_le_bytes()); // p_filesz
+        buf[104..112].copy_from_slice(&16u64.to_le_bytes()); // p_memsz
+        buf[112..120].copy_from_slice(&4096u64.to_le_bytes()); // p_align
+        buf
+    }
+
+    #[test]
+    fn valid_rx_elf_parses() {
+        let img = build_minimal_elf(0x0040_0000, 0x0040_0000, PF_R | PF_X);
+        let parsed = parse_elf64(&img).expect("valid ELF");
+        assert_eq!(parsed.entry, 0x0040_0000);
+        assert_eq!(parsed.num_segments, 1);
+        assert!(parsed.segments()[0].is_executable());
+        assert!(!parsed.segments()[0].is_writable());
+    }
+
+    #[test]
+    fn rejects_wx_segment() {
+        let img = build_minimal_elf(0x0040_0000, 0x0040_0000, PF_R | PF_W | PF_X);
+        assert_eq!(parse_elf64(&img).unwrap_err(), ElfError::WritableAndExecutable);
+    }
+
+    #[test]
+    fn rejects_kernel_va_segment() {
+        let img = build_minimal_elf(0x4000_0000, 0x4000_0000, PF_R | PF_X);
+        assert_eq!(parse_elf64(&img).unwrap_err(), ElfError::SegmentVaInvalid);
+    }
+
+    #[test]
+    fn rejects_device_va_segment() {
+        let img = build_minimal_elf(0x0900_0000, 0x0900_0000, PF_R | PF_X);
+        assert_eq!(parse_elf64(&img).unwrap_err(), ElfError::SegmentVaInvalid);
+    }
+
+    #[test]
+    fn rejects_bad_magic() {
+        let mut img = build_minimal_elf(0x0040_0000, 0x0040_0000, PF_R | PF_X);
+        img[0] = 0;
+        assert_eq!(parse_elf64(&img).unwrap_err(), ElfError::BadMagic);
+    }
+}

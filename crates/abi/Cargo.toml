@@ -1,0 +1,6 @@
+[package]
+name = "veltrix-abi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Veltrix Native syscall ABI, error codes, capability rights, and IPC wire types"

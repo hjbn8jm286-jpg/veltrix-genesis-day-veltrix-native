@@ -11,11 +11,16 @@ members = [
   "crates/vmm",
   "crates/heap",
   "crates/diag",
+  "crates/abi",
+  "crates/elf",
+  "crates/sched",
+  "crates/syscall",
 ]
+exclude = ["userspace"]
 default-members = ["kernel"]
 
 [workspace.package]
-version = "0.0.2"
+version = "0.0.3"
 edition = "2021"
 license = "Apache-2.0"
 

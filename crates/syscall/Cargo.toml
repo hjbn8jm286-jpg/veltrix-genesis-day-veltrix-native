@@ -1,0 +1,13 @@
+[package]
+name = "veltrix-syscall"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Veltrix Native EL0 -> EL1 syscall dispatcher with user pointer validation"
+
+[dependencies]
+veltrix-abi = { path = "../abi" }
+veltrix-exception = { path = "../exception" }
+veltrix-sched = { path = "../sched" }
+veltrix-timer = { path = "../timer" }
+veltrix-uart = { path = "../uart" }

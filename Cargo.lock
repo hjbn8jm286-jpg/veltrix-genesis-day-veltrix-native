@@ -153,8 +153,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
+name = "veltrix-abi"
+version = "0.0.3"
+
+[[package]]
 name = "veltrix-diag"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "veltrix-exception",
  "veltrix-heap",
@@ -164,29 +168,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "veltrix-elf"
+version = "0.0.3"
+
+[[package]]
 name = "veltrix-exception"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "veltrix-uart",
 ]
 
 [[package]]
 name = "veltrix-gic"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "veltrix-uart",
 ]
 
 [[package]]
 name = "veltrix-hal"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "veltrix-uart",
 ]
 
 [[package]]
 name = "veltrix-heap"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "veltrix-pmm",
  "veltrix-uart",
@@ -194,15 +202,19 @@ dependencies = [
 
 [[package]]
 name = "veltrix-kernel"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "uefi",
+ "veltrix-abi",
  "veltrix-diag",
+ "veltrix-elf",
  "veltrix-exception",
  "veltrix-gic",
  "veltrix-hal",
  "veltrix-heap",
  "veltrix-pmm",
+ "veltrix-sched",
+ "veltrix-syscall",
  "veltrix-timer",
  "veltrix-uart",
  "veltrix-vmm",
@@ -210,25 +222,49 @@ dependencies = [
 
 [[package]]
 name = "veltrix-pmm"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "veltrix-uart",
 ]
 
 [[package]]
+name = "veltrix-sched"
+version = "0.0.3"
+dependencies = [
+ "veltrix-abi",
+ "veltrix-elf",
+ "veltrix-exception",
+ "veltrix-pmm",
+ "veltrix-timer",
+ "veltrix-uart",
+ "veltrix-vmm",
+]
+
+[[package]]
+name = "veltrix-syscall"
+version = "0.0.3"
+dependencies = [
+ "veltrix-abi",
+ "veltrix-exception",
+ "veltrix-sched",
+ "veltrix-timer",
+ "veltrix-uart",
+]
+
+[[package]]
 name = "veltrix-timer"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "veltrix-uart",
 ]
 
 [[package]]
 name = "veltrix-uart"
-version = "0.0.2"
+version = "0.0.3"
 
 [[package]]
 name = "veltrix-vmm"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "veltrix-pmm",
  "veltrix-uart",

@@ -1,0 +1,41 @@
+[package]
+name = "veltrix-user-apps"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Veltrix Native Life 0.0.3 real EL0 ELF64 user programs"
+
+[dependencies]
+libveltrix = { path = "../libveltrix" }
+
+[[bin]]
+name = "u_worker_a"
+path = "src/u_worker_a.rs"
+
+[[bin]]
+name = "u_worker_b"
+path = "src/u_worker_b.rs"
+
+[[bin]]
+name = "u_fault_kread"
+path = "src/u_fault_kread.rs"
+
+[[bin]]
+name = "u_fault_kwrite"
+path = "src/u_fault_kwrite.rs"
+
+[[bin]]
+name = "u_fault_priv"
+path = "src/u_fault_priv.rs"
+
+[[bin]]
+name = "u_fault_null"
+path = "src/u_fault_null.rs"
+
+[[bin]]
+name = "u_fault_wx"
+path = "src/u_fault_wx.rs"
+
+[[bin]]
+name = "u_fault_badptr"
+path = "src/u_fault_badptr.rs"

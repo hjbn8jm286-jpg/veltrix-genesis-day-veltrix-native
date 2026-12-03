@@ -1,0 +1,15 @@
+[package]
+name = "veltrix-sched"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Veltrix Native Life 0.0.3 kernel threads, PCB, ARM64 context switch, preemptive scheduler, and ELF64 EL0 loader"
+
+[dependencies]
+veltrix-abi = { path = "../abi" }
+veltrix-elf = { path = "../elf" }
+veltrix-exception = { path = "../exception" }
+veltrix-pmm = { path = "../pmm" }
+veltrix-timer = { path = "../timer" }
+veltrix-uart = { path = "../uart" }
+veltrix-vmm = { path = "../vmm" }

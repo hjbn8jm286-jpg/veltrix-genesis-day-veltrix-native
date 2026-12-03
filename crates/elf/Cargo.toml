@@ -1,0 +1,6 @@
+[package]
+name = "veltrix-elf"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Strict no_std ELF64 AArch64 executable parser and validator"
