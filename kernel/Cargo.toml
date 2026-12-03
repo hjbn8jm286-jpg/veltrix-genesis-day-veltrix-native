@@ -3,14 +3,14 @@ name = "veltrix-kernel"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Veltrix Kernel Nexus 0.0.4 — ARM64 microkernel with IPC, capabilities, userspace services, and fault isolation"
+description = "Veltrix Kernel Foundation 0.0.5 — ARM64 microkernel with VirtIO-blk, V-FS, V-Loader, V-Init, V-SHM, V-Shell & persistence"
 
 [[bin]]
 name = "veltrix-kernel"
 path = "src/main.rs"
 
 [features]
-default = ["nexus"]
+default = ["foundation"]
 # Genesis 0.0.1 Hello-only path (no ExitBootServices).
 genesis = []
 # Pulse 0.0.2 EL1 bring-up only.
@@ -19,6 +19,12 @@ pulse = []
 life = ["pulse"]
 # Nexus 0.0.4 native IPC, capabilities, userspace system services, fault isolation.
 nexus = ["life"]
+# Foundation 0.0.5 VirtIO-blk, V-FS, V-Loader, V-Init, V-SHM, V-Shell, persistence, security hardening.
+foundation = ["nexus"]
+# Long-running 1-hour comprehensive stability stress loop (runs after FOUNDATION_READY).
+stability_1h = ["foundation"]
+# Interactive shell mode: skips auto-exit and leaves live V-Shell running on serial console.
+interactive = ["foundation"]
 force_panic = []
 
 [dependencies]
@@ -37,3 +43,4 @@ veltrix-elf = { path = "../crates/elf" }
 veltrix-sched = { path = "../crates/sched" }
 veltrix-syscall = { path = "../crates/syscall" }
 veltrix-nexus = { path = "../crates/nexus" }
+veltrix-virtio = { path = "../crates/virtio" }

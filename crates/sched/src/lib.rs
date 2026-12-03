@@ -395,6 +395,141 @@ pub fn with_current_address_space<R, F: FnOnce(&AddressSpace) -> R>(f: F) -> Opt
     res
 }
 
+/// Safely run a closure with mutable access to the current process's AddressSpace.
+pub fn with_current_address_space_mut<R, F: FnOnce(&mut AddressSpace) -> R>(f: F) -> Option<R> {
+    let daif = irq_save();
+    let res = unsafe {
+        let s = &mut *addr_of_mut!(SCHED);
+        let pslot = s.threads[s.current_slot].proc_slot;
+        let proc = &mut s.procs[pslot];
+        if proc.is_kernel || proc.space.l0_pa == 0 {
+            None
+        } else {
+            Some(f(&mut proc.space))
+        }
+    };
+    irq_restore(daif);
+    res
+}
+
+/// Safely run a closure with mutable access to a specific process's AddressSpace by PID.
+pub fn with_process_address_space_mut<R, F: FnOnce(&mut AddressSpace) -> R>(
+    pid: u32,
+    f: F,
+) -> Option<R> {
+    let daif = irq_save();
+    let res = unsafe {
+        let s = &mut *addr_of_mut!(SCHED);
+        let mut out = None;
+        for i in 1..MAX_PROCS {
+            if s.procs[i].pid == pid
+                && s.procs[i].state != ProcessState::Empty
+                && !s.procs[i].resources_freed
+                && s.procs[i].space.l0_pa != 0
+            {
+                out = Some(f(&mut s.procs[i].space));
+                break;
+            }
+        }
+        out
+    };
+    irq_restore(daif);
+    res
+}
+
+/// Non-blocking poll for a process exit/fault state. Reaps dead resources if terminated.
+pub fn poll_process_exit(pid: u32) -> Option<ProcessExit> {
+    let st = process_state(pid)?;
+    match st {
+        ProcessState::Exited(code) => {
+            reap_dead();
+            Some(ProcessExit {
+                pid,
+                exit_code: code,
+                faulted: false,
+                fault: None,
+            })
+        }
+        ProcessState::Faulted(info) => {
+            reap_dead();
+            Some(ProcessExit {
+                pid,
+                exit_code: -1,
+                faulted: true,
+                fault: Some(info),
+            })
+        }
+        ProcessState::Alive | ProcessState::Empty => None,
+    }
+}
+
+/// Snapshot live PCB metadata at table slot `slot` (0..MAX_PROCS) for `SYS_SYSINFO`.
+pub fn proc_info(slot: usize) -> Option<veltrix_abi::ProcInfo> {
+    if slot >= MAX_PROCS {
+        return None;
+    }
+    let daif = irq_save();
+    let res = unsafe {
+        let s = &*addr_of!(SCHED);
+        let p = &s.procs[slot];
+        if p.state == ProcessState::Empty {
+            None
+        } else {
+            let (st_code, exit_code) = match p.state {
+                ProcessState::Empty => (0u32, 0i32),
+                ProcessState::Alive => (1u32, 0i32),
+                ProcessState::Exited(c) => (2u32, c),
+                ProcessState::Faulted(_) => (3u32, -1i32),
+            };
+            let mut ticks = 0u64;
+            for t in 0..MAX_THREADS {
+                if s.threads[t].proc_slot == slot && s.threads[t].state != ThreadState::Empty {
+                    ticks = ticks.saturating_add(s.threads[t].run_ticks);
+                }
+            }
+            Some(veltrix_abi::ProcInfo {
+                pid: p.pid,
+                state: st_code,
+                is_kernel: p.is_kernel as u32,
+                exit_code,
+                run_ticks: ticks,
+                name: p.name,
+            })
+        }
+    };
+    irq_restore(daif);
+    res
+}
+
+/// Return `(alive_procs, alive_threads)` from real scheduler state.
+pub fn active_counts() -> (u32, u32) {
+    let daif = irq_save();
+    let res = unsafe {
+        let s = &*addr_of!(SCHED);
+        let mut procs = 0u32;
+        let mut threads = 0u32;
+        for i in 0..MAX_PROCS {
+            if s.procs[i].state == ProcessState::Alive {
+                procs += 1;
+            }
+        }
+        for i in 0..MAX_THREADS {
+            if matches!(
+                s.threads[i].state,
+                ThreadState::Ready
+                    | ThreadState::Running
+                    | ThreadState::Sleeping(_)
+                    | ThreadState::Blocked
+            ) {
+                threads += 1;
+            }
+        }
+        (procs, threads)
+    };
+    irq_restore(daif);
+    res
+}
+
 fn find_free_thread_slot(s: &Scheduler) -> Option<usize> {
     for i in 1..MAX_THREADS {
         if s.threads[i].state == ThreadState::Empty {

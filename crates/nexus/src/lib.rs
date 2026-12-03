@@ -1,20 +1,29 @@
 #![no_std]
 
-//! Veltrix Native — Nexus 0.0.4
+//! Veltrix Native — Nexus 0.0.4 + Foundation 0.0.5
 //! - Native kernel IPC endpoints (SEND / RECV / synchronous CALL / one-shot REPLY + cap transfer)
-//! - Per-process Capability Table (CSpace) with strict monotonic attenuation
-//! - Capability-gated Service Registration & Discovery
-//! - Automatic process fault cleanup (endpoint teardown, caller E_PIPE wakeup, stale service removal)
+//! - Generation-hardened per-process Capability Table (CSpace) with strict monotonic attenuation
+//! - F05 V-SHM shared memory objects, RO/RW capability-gated mapping, zero-copy transfer & crash cleanup
+//! - F01 Capability-gated VirtIO Block syscalls
+//! - F03/F04 Capability-gated external ELF64 spawn-from-SHM, process wait/kill & live telemetry
+//! - F06 Capability-gated UART console input (`SYS_CONSOLE_READ`)
+//! - Automatic process fault cleanup (endpoints, replies, services, SHM mappings/handles, CSpace)
 
 use core::mem::size_of;
-use core::ptr::addr_of_mut;
+use core::ptr::{addr_of, addr_of_mut};
 use core::sync::atomic::{AtomicU64, Ordering};
 use veltrix_abi::*;
 use veltrix_exception::{irq_restore, irq_save, TrapFrame};
+use veltrix_pmm::{PhysAllocator, PAGE_SIZE};
 use veltrix_sched::{
-    block_current_locked, current_pid, current_tid, wake_thread, with_current_address_space,
+    active_counts, block_current_locked, current_pid, current_tid, kill_process, poll_process_exit,
+    proc_info, process_state, reap_dead, sleep_ticks, spawn_user_elf, wake_thread,
+    with_current_address_space, with_current_address_space_mut, with_process_address_space_mut,
+    SpawnError,
 };
 use veltrix_uart;
+use veltrix_virtio::{self, BlkError, SECTOR_SIZE};
+use veltrix_vmm::{is_user_range, PageFlags};
 
 pub const MAX_CSPACES: usize = 32;
 pub const MAX_CAPS_PER_PROC: usize = 32; // Handle 0 reserved; valid handles 1..31
@@ -22,6 +31,10 @@ pub const MAX_ENDPOINTS: usize = 32;
 pub const EP_QUEUE_CAP: usize = 8;
 pub const MAX_PENDING_REPLIES: usize = 32;
 pub const MAX_SERVICES: usize = 16;
+
+pub const MAX_SHM_OBJS: usize = 32;
+pub const MAX_SHM_PAGES: usize = 64; // Up to 256 KiB per SHM object
+pub const MAX_SHM_MAPS: usize = 64;
 
 pub static IPC_SENDS: AtomicU64 = AtomicU64::new(0);
 pub static IPC_RECVS: AtomicU64 = AtomicU64::new(0);
@@ -31,13 +44,20 @@ pub static CAP_DENIES: AtomicU64 = AtomicU64::new(0);
 pub static SVC_REGISTERS: AtomicU64 = AtomicU64::new(0);
 pub static SVC_LOOKUPS: AtomicU64 = AtomicU64::new(0);
 pub static FAULT_CLEANUPS: AtomicU64 = AtomicU64::new(0);
+pub static SHM_CREATED: AtomicU64 = AtomicU64::new(0);
+pub static SHM_RECLAIMED: AtomicU64 = AtomicU64::new(0);
+pub static EXT_PROCS_SPAWNED: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum KernelObject {
     Empty,
-    Endpoint(usize),
+    Endpoint { id: usize, gen: u32 },
     Reply { slot: usize, gen: u32 },
     ServiceAuthority,
+    Shm { id: usize, gen: u32 },
+    BlockDev { id: usize, gen: u32 },
+    ProcAuthority,
+    ConsoleAuthority,
 }
 
 #[derive(Clone, Copy)]
@@ -72,7 +92,6 @@ impl CSpace {
     }
 
     fn alloc_cap(&mut self, obj: KernelObject, rights: u32) -> Option<u32> {
-        // Reserve handle 0 so > 0 unambiguously indicates a valid handle.
         for h in 1..MAX_CAPS_PER_PROC {
             if self.caps[h].obj == KernelObject::Empty {
                 self.caps[h] = CapEntry { obj, rights };
@@ -118,6 +137,17 @@ impl CSpace {
         }
         false
     }
+
+    fn has_console_right(&self) -> bool {
+        for h in 1..MAX_CAPS_PER_PROC {
+            if self.caps[h].obj == KernelObject::ConsoleAuthority
+                && (self.caps[h].rights & RIGHT_CONSOLE) == RIGHT_CONSOLE
+            {
+                return true;
+            }
+        }
+        false
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -140,6 +170,7 @@ impl QueuedMsg {
 struct Endpoint {
     used: bool,
     alive: bool,
+    gen: u32,
     owner_pid: u32,
     head: usize,
     tail: usize,
@@ -154,6 +185,7 @@ impl Endpoint {
         Self {
             used: false,
             alive: false,
+            gen: 0,
             owner_pid: 0,
             head: 0,
             tail: 0,
@@ -161,6 +193,10 @@ impl Endpoint {
             queue: [QM; EP_QUEUE_CAP],
             wait_recv_tid: None,
         }
+    }
+
+    fn is_live(&self, gen: u32) -> bool {
+        self.used && self.alive && self.gen == gen
     }
 
     fn push(&mut self, qm: QueuedMsg) -> bool {
@@ -218,6 +254,7 @@ struct ServiceEntry {
     name: [u8; 32],
     name_len: usize,
     ep_id: usize,
+    ep_gen: u32,
     owner_pid: u32,
 }
 
@@ -228,6 +265,7 @@ impl ServiceEntry {
             name: [0; 32],
             name_len: 0,
             ep_id: 0,
+            ep_gen: 0,
             owner_pid: 0,
         }
     }
@@ -237,12 +275,68 @@ impl ServiceEntry {
     }
 }
 
+struct ShmObj {
+    used: bool,
+    gen: u32,
+    size_bytes: usize,
+    num_pages: usize,
+    pages: [usize; MAX_SHM_PAGES],
+    handle_refs: u32,
+    map_refs: u32,
+}
+
+impl ShmObj {
+    const fn empty() -> Self {
+        Self {
+            used: false,
+            gen: 0,
+            size_bytes: 0,
+            num_pages: 0,
+            pages: [0; MAX_SHM_PAGES],
+            handle_refs: 0,
+            map_refs: 0,
+        }
+    }
+
+    fn matches(&self, gen: u32) -> bool {
+        self.used && self.gen == gen
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ShmMapping {
+    used: bool,
+    pid: u32,
+    shm_id: usize,
+    shm_gen: u32,
+    va: usize,
+    num_pages: usize,
+    _writable: bool,
+}
+
+impl ShmMapping {
+    const fn empty() -> Self {
+        Self {
+            used: false,
+            pid: 0,
+            shm_id: 0,
+            shm_gen: 0,
+            va: 0,
+            num_pages: 0,
+            _writable: false,
+        }
+    }
+}
+
 struct NexusState {
     cspaces: [CSpace; MAX_CSPACES],
     endpoints: [Endpoint; MAX_ENDPOINTS],
     replies: [PendingReply; MAX_PENDING_REPLIES],
     services: [ServiceEntry; MAX_SERVICES],
+    shms: [ShmObj; MAX_SHM_OBJS],
+    shm_maps: [ShmMapping; MAX_SHM_MAPS],
     next_gen: u32,
+    version_info: VersionInfo,
 }
 
 impl NexusState {
@@ -251,13 +345,24 @@ impl NexusState {
         const EP: Endpoint = Endpoint::empty();
         const PR: PendingReply = PendingReply::empty();
         const SV: ServiceEntry = ServiceEntry::empty();
+        const SH: ShmObj = ShmObj::empty();
+        const SM: ShmMapping = ShmMapping::empty();
         Self {
             cspaces: [CS; MAX_CSPACES],
             endpoints: [EP; MAX_ENDPOINTS],
             replies: [PR; MAX_PENDING_REPLIES],
             services: [SV; MAX_SERVICES],
+            shms: [SH; MAX_SHM_OBJS],
+            shm_maps: [SM; MAX_SHM_MAPS],
             next_gen: 1,
+            version_info: VersionInfo::empty(),
         }
+    }
+
+    fn alloc_gen(&mut self) -> u32 {
+        let g = self.next_gen;
+        self.next_gen = self.next_gen.wrapping_add(1).max(1);
+        g
     }
 
     fn get_or_create_cspace(&mut self, pid: u32) -> Option<&mut CSpace> {
@@ -285,17 +390,93 @@ impl NexusState {
         }
         None
     }
+
+    fn inc_obj_ref(&mut self, obj: KernelObject) {
+        if let KernelObject::Shm { id, gen } = obj {
+            if id < MAX_SHM_OBJS && self.shms[id].matches(gen) {
+                self.shms[id].handle_refs = self.shms[id].handle_refs.saturating_add(1);
+            }
+        }
+    }
+
+    fn dec_obj_ref(&mut self, obj: KernelObject) {
+        if let KernelObject::Shm { id, gen } = obj {
+            if id < MAX_SHM_OBJS && self.shms[id].matches(gen) {
+                self.shms[id].handle_refs = self.shms[id].handle_refs.saturating_sub(1);
+                self.try_reclaim_shm(id);
+            }
+        }
+    }
+
+    fn try_reclaim_shm(&mut self, id: usize) {
+        if id >= MAX_SHM_OBJS {
+            return;
+        }
+        if self.shms[id].used && self.shms[id].handle_refs == 0 && self.shms[id].map_refs == 0 {
+            for p in 0..self.shms[id].num_pages {
+                let pa = self.shms[id].pages[p];
+                if pa != 0 {
+                    let _ = PhysAllocator::free(pa);
+                    self.shms[id].pages[p] = 0;
+                }
+            }
+            self.shms[id].used = false;
+            self.shms[id].size_bytes = 0;
+            self.shms[id].num_pages = 0;
+            SHM_RECLAIMED.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    fn shm_stats(&self) -> (u32, u32) {
+        let mut objs = 0u32;
+        let mut pages = 0u32;
+        for i in 0..MAX_SHM_OBJS {
+            if self.shms[i].used {
+                objs += 1;
+                pages += self.shms[i].num_pages as u32;
+            }
+        }
+        (objs, pages)
+    }
 }
 
 static mut NEXUS: NexusState = NexusState::new();
+
+fn copy_fixed_str<const N: usize>(dst: &mut [u8; N], src: &str) {
+    *dst = [0; N];
+    let b = src.as_bytes();
+    let n = b.len().min(N - 1);
+    dst[..n].copy_from_slice(&b[..n]);
+}
 
 pub fn init() {
     let daif = irq_save();
     unsafe {
         *addr_of_mut!(NEXUS) = NexusState::new();
+        let nx = &mut *addr_of_mut!(NEXUS);
+        copy_fixed_str(&mut nx.version_info.version, "0.0.5");
+        copy_fixed_str(&mut nx.version_info.codename, "Foundation");
+        copy_fixed_str(&mut nx.version_info.arch, "aarch64");
     }
-    veltrix_uart::print("[nexus] IPC + Capability + ServiceRegistry initialized\r\n");
+    veltrix_uart::print("[nexus] IPC + Capabilities + V-SHM + ServiceRegistry initialized\r\n");
     irq_restore(daif);
+}
+
+pub fn set_version_info(version: &str, codename: &str) {
+    let daif = irq_save();
+    unsafe {
+        let nx = &mut *addr_of_mut!(NEXUS);
+        copy_fixed_str(&mut nx.version_info.version, version);
+        copy_fixed_str(&mut nx.version_info.codename, codename);
+    }
+    irq_restore(daif);
+}
+
+pub fn shm_live_counts() -> (u32, u32) {
+    let daif = irq_save();
+    let res = unsafe { (*addr_of!(NEXUS)).shm_stats() };
+    irq_restore(daif);
+    res
 }
 
 /// Grant a process a `ServiceAuthority` capability with specified rights (least privilege).
@@ -310,10 +491,55 @@ pub fn grant_service_authority(pid: u32, rights: u32) -> Option<u32> {
     res
 }
 
+/// Grant a process a `BlockDev` capability for VirtIO block device `dev_id`.
+pub fn grant_block_device(pid: u32, dev_id: usize, rights: u32) -> Option<u32> {
+    let info = veltrix_virtio::device_info(dev_id)?;
+    let eff_rights = if info.read_only {
+        rights & !RIGHT_BLK_WRITE
+    } else {
+        rights
+    };
+    let daif = irq_save();
+    let res = unsafe {
+        let nx = &mut *addr_of_mut!(NEXUS);
+        nx.get_or_create_cspace(pid)
+            .and_then(|cs| cs.alloc_cap(KernelObject::BlockDev { id: dev_id, gen: 1 }, eff_rights))
+    };
+    irq_restore(daif);
+    res
+}
+
+/// Grant a process a `ProcAuthority` capability (held by `v_init`).
+pub fn grant_proc_authority(pid: u32, rights: u32) -> Option<u32> {
+    let daif = irq_save();
+    let res = unsafe {
+        let nx = &mut *addr_of_mut!(NEXUS);
+        nx.get_or_create_cspace(pid)
+            .and_then(|cs| cs.alloc_cap(KernelObject::ProcAuthority, rights))
+    };
+    irq_restore(daif);
+    res
+}
+
+/// Grant a process `ConsoleAuthority` for interactive UART reading (`v_shell`).
+pub fn grant_console_authority(pid: u32) -> Option<u32> {
+    let daif = irq_save();
+    let res = unsafe {
+        let nx = &mut *addr_of_mut!(NEXUS);
+        nx.get_or_create_cspace(pid)
+            .and_then(|cs| cs.alloc_cap(KernelObject::ConsoleAuthority, RIGHT_CONSOLE | RIGHT_GRANT))
+    };
+    irq_restore(daif);
+    res
+}
+
 /// Automatic fault & exit cleanup hook registered with `veltrix-sched`.
-/// Tears down all endpoints owned by `dead_pid`, removes its registered services,
-/// and wakes every blocked IPC caller/receiver with `E_PIPE` so nobody hangs or crashes!
+/// Tears down endpoints, replies, services, SHM mappings & SHM handle refs, and CSpace.
 pub fn on_process_terminate(dead_pid: u32, faulted: bool) {
+    // Step 0: Collect SHM mappings belonging to dead_pid and unmap them BEFORE AddressSpace::destroy().
+    let mut unmap_list: [(usize, usize, usize); MAX_SHM_MAPS] = [(0, 0, 0); MAX_SHM_MAPS];
+    let mut unmap_count = 0usize;
+
     let daif = irq_save();
     let mut wake_list = [0u32; MAX_PENDING_REPLIES + MAX_ENDPOINTS];
     let mut wake_count = 0usize;
@@ -321,7 +547,46 @@ pub fn on_process_terminate(dead_pid: u32, faulted: bool) {
     unsafe {
         let nx = &mut *addr_of_mut!(NEXUS);
 
-        // 1. Mark all endpoints owned by dead_pid as dead & collect waiting receivers.
+        // 1. Record & remove SHM mappings owned by dead_pid.
+        for i in 0..MAX_SHM_MAPS {
+            if nx.shm_maps[i].used && nx.shm_maps[i].pid == dead_pid {
+                let m = nx.shm_maps[i];
+                if unmap_count < unmap_list.len() {
+                    unmap_list[unmap_count] = (m.va, m.num_pages, m.shm_id);
+                    unmap_count += 1;
+                }
+                nx.shm_maps[i] = ShmMapping::empty();
+            }
+        }
+    }
+    irq_restore(daif);
+
+    // Perform page-table unmapping outside NEXUS lock (safe against nested locks).
+    if unmap_count > 0 {
+        let _ = with_process_address_space_mut(dead_pid, |sp| {
+            for i in 0..unmap_count {
+                let (va, npages, _) = unmap_list[i];
+                for p in 0..npages {
+                    let _ = sp.unmap_user_page(va + p * PAGE_SIZE);
+                }
+            }
+        });
+    }
+
+    let daif2 = irq_save();
+    unsafe {
+        let nx = &mut *addr_of_mut!(NEXUS);
+
+        // Decrement map_refs for unmapped SHMs
+        for i in 0..unmap_count {
+            let shm_id = unmap_list[i].2;
+            if shm_id < MAX_SHM_OBJS && nx.shms[shm_id].used {
+                nx.shms[shm_id].map_refs = nx.shms[shm_id].map_refs.saturating_sub(1);
+                nx.try_reclaim_shm(shm_id);
+            }
+        }
+
+        // 2. Mark all endpoints owned by dead_pid as dead & wake waiting receivers/callers.
         for ep_id in 0..MAX_ENDPOINTS {
             if nx.endpoints[ep_id].used && nx.endpoints[ep_id].owner_pid == dead_pid {
                 nx.endpoints[ep_id].alive = false;
@@ -331,8 +596,10 @@ pub fn on_process_terminate(dead_pid: u32, faulted: bool) {
                         wake_count += 1;
                     }
                 }
-                // Wake any queued callers waiting on this endpoint
                 while let Some(qm) = nx.endpoints[ep_id].pop() {
+                    if let Some((obj, _)) = qm.transferred {
+                        nx.dec_obj_ref(obj);
+                    }
                     if let Some((slot, gen)) = qm.reply_slot {
                         if nx.replies[slot].state == ReplyState::Waiting
                             && nx.replies[slot].gen == gen
@@ -349,11 +616,14 @@ pub fn on_process_terminate(dead_pid: u32, faulted: bool) {
             }
         }
 
-        // 2. Wake any callers whose pending reply was held by dead_pid (e.g., server crashed mid-request!).
+        // 3. Wake callers whose pending reply was held by dead_pid (e.g., server crashed mid-request).
         for slot in 0..MAX_PENDING_REPLIES {
             if nx.replies[slot].state == ReplyState::Waiting
                 && nx.replies[slot].server_pid == dead_pid
             {
+                if let Some((obj, _)) = nx.replies[slot].transferred.take() {
+                    nx.dec_obj_ref(obj);
+                }
                 nx.replies[slot].state = ReplyState::Done(E_PIPE);
                 if wake_count < wake_list.len() {
                     wake_list[wake_count] = nx.replies[slot].caller_tid;
@@ -362,15 +632,22 @@ pub fn on_process_terminate(dead_pid: u32, faulted: bool) {
             }
         }
 
-        // 3. Unregister all services owned by dead_pid so dead services cannot be discovered.
+        // 4. Unregister all services owned by dead_pid.
         for i in 0..MAX_SERVICES {
             if nx.services[i].used && nx.services[i].owner_pid == dead_pid {
                 nx.services[i] = ServiceEntry::empty();
             }
         }
 
-        // 4. Destroy dead_pid's CSpace.
+        // 5. Release all capability refs in dead_pid's CSpace and destroy CSpace.
         if let Some(ci) = nx.find_cspace(dead_pid) {
+            for h in 1..MAX_CAPS_PER_PROC {
+                let obj = nx.cspaces[ci].caps[h].obj;
+                if obj != KernelObject::Empty {
+                    nx.cspaces[ci].caps[h] = CapEntry::empty();
+                    nx.dec_obj_ref(obj);
+                }
+            }
             nx.cspaces[ci] = CSpace::empty();
         }
     }
@@ -379,9 +656,8 @@ pub fn on_process_terminate(dead_pid: u32, faulted: bool) {
         FAULT_CLEANUPS.fetch_add(1, Ordering::Relaxed);
     }
 
-    irq_restore(daif);
+    irq_restore(daif2);
 
-    // Wake all affected IPC waiters with E_PIPE outside the lock.
     for i in 0..wake_count {
         let _ = wake_thread(wake_list[i], E_PIPE);
     }
@@ -390,6 +666,9 @@ pub fn on_process_terminate(dead_pid: u32, faulted: bool) {
 /// Extended syscall handler plugged into `veltrix_syscall::set_ext_handler`.
 pub fn handle_syscall(nr: u64, frame: &mut TrapFrame) -> Option<i64> {
     let res = match nr {
+        SYS_CONSOLE_READ => {
+            sys_console_read(frame.x[0] as usize, frame.x[1] as usize, frame.x[2] != 0)
+        }
         SYS_EP_CREATE => sys_ep_create(),
         SYS_IPC_SEND => sys_ipc_send(frame.x[0] as u32, frame.x[1] as usize),
         SYS_IPC_RECV => sys_ipc_recv(frame.x[0] as u32, frame.x[1] as usize),
@@ -403,24 +682,56 @@ pub fn handle_syscall(nr: u64, frame: &mut TrapFrame) -> Option<i64> {
             sys_svc_register(frame.x[0] as usize, frame.x[1] as usize, frame.x[2] as u32)
         }
         SYS_SVC_LOOKUP => sys_svc_lookup(frame.x[0] as usize, frame.x[1] as usize),
+        SYS_SHM_CREATE => sys_shm_create(frame.x[0] as usize),
+        SYS_SHM_MAP => sys_shm_map(frame.x[0] as u32, frame.x[1] as usize, frame.x[2] as u32),
+        SYS_SHM_UNMAP => sys_shm_unmap(frame.x[0] as usize),
+        SYS_SHM_INFO => sys_shm_info(frame.x[0] as u32, frame.x[1] as usize),
+        SYS_BLK_INFO => sys_blk_info(frame.x[0] as u32, frame.x[1] as usize),
+        SYS_BLK_READ => sys_blk_io(
+            false,
+            frame.x[0] as u32,
+            frame.x[1],
+            frame.x[2] as usize,
+            frame.x[3] as usize,
+        ),
+        SYS_BLK_WRITE => sys_blk_io(
+            true,
+            frame.x[0] as u32,
+            frame.x[1],
+            frame.x[2] as usize,
+            frame.x[3] as usize,
+        ),
+        SYS_PROC_SPAWN_SHM => sys_proc_spawn_shm(
+            frame.x[0] as u32,
+            frame.x[1] as usize,
+            frame.x[2] as usize,
+            frame.x[3] as u32,
+            frame.x[4] as usize,
+            frame.x[5],
+        ),
+        SYS_PROC_WAIT => sys_proc_wait(frame.x[0] as u32, frame.x[1] as u32, frame.x[2] != 0),
+        SYS_PROC_KILL => sys_proc_kill(frame.x[0] as u32, frame.x[1] as u32),
+        SYS_SYSINFO => sys_sysinfo(frame.x[0], frame.x[1] as usize, frame.x[2] as usize),
         _ => return None,
     };
     Some(res)
 }
 
-fn copy_msg_from_user(ptr: usize) -> Result<IpcMsg, i64> {
-    let mut raw = [0u8; size_of::<IpcMsg>()];
-    let ok = with_current_address_space(|sp| sp.copy_from_user(ptr, &mut raw));
+fn copy_struct_from_user<T: Copy>(ptr: usize) -> Result<T, i64> {
+    let mut raw = [0u8; 256];
+    let sz = size_of::<T>();
+    if sz > raw.len() {
+        return Err(E_INVAL);
+    }
+    let ok = with_current_address_space(|sp| sp.copy_from_user(ptr, &mut raw[..sz]));
     match ok {
-        Some(Ok(())) => Ok(unsafe { core::ptr::read_unaligned(raw.as_ptr() as *const IpcMsg) }),
+        Some(Ok(())) => Ok(unsafe { core::ptr::read_unaligned(raw.as_ptr() as *const T) }),
         _ => Err(E_FAULT),
     }
 }
 
-fn copy_msg_to_user(ptr: usize, msg: &IpcMsg) -> Result<(), i64> {
-    let raw = unsafe {
-        core::slice::from_raw_parts(msg as *const IpcMsg as *const u8, size_of::<IpcMsg>())
-    };
+fn copy_struct_to_user<T: Copy>(ptr: usize, val: &T) -> Result<(), i64> {
+    let raw = unsafe { core::slice::from_raw_parts(val as *const T as *const u8, size_of::<T>()) };
     let ok = with_current_address_space(|sp| sp.copy_to_user(ptr, raw));
     match ok {
         Some(Ok(())) => Ok(()),
@@ -439,6 +750,60 @@ fn copy_name_from_user(ptr: usize, len: usize, out: &mut [u8; 32]) -> Result<usi
     }
 }
 
+// ---- Console input syscall (F06) ----
+
+fn sys_console_read(buf_ptr: usize, max_len: usize, blocking: bool) -> i64 {
+    if max_len == 0 || max_len > 256 {
+        return E_INVAL;
+    }
+    let pid = current_pid();
+    let allowed = {
+        let daif = irq_save();
+        let ok = unsafe {
+            let nx = &*addr_of!(NEXUS);
+            nx.find_cspace(pid)
+                .map(|ci| nx.cspaces[ci].has_console_right())
+                .unwrap_or(false)
+        };
+        irq_restore(daif);
+        ok
+    };
+    if !allowed {
+        CAP_DENIES.fetch_add(1, Ordering::Relaxed);
+        return E_PERM;
+    }
+
+    let mut kbuf = [0u8; 256];
+    let mut n = 0usize;
+    loop {
+        while n < max_len {
+            if let Some(b) = veltrix_uart::try_read_byte() {
+                kbuf[n] = b;
+                n += 1;
+                if b == b'\n' || b == b'\r' {
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+        if n > 0 {
+            break;
+        }
+        if !blocking {
+            return E_AGAIN;
+        }
+        sleep_ticks(1);
+    }
+    let ok = with_current_address_space(|sp| sp.copy_to_user(buf_ptr, &kbuf[..n]));
+    match ok {
+        Some(Ok(())) => n as i64,
+        _ => E_FAULT,
+    }
+}
+
+// ---- Nexus 0.0.4 IPC & Capabilities (generation-hardened) ----
+
 fn sys_ep_create() -> i64 {
     let pid = current_pid();
     let daif = irq_save();
@@ -447,15 +812,17 @@ fn sys_ep_create() -> i64 {
         let mut ep_slot = None;
         for i in 0..MAX_ENDPOINTS {
             if !nx.endpoints[i].used {
+                let gen = nx.alloc_gen();
                 nx.endpoints[i] = Endpoint::empty();
                 nx.endpoints[i].used = true;
                 nx.endpoints[i].alive = true;
+                nx.endpoints[i].gen = gen;
                 nx.endpoints[i].owner_pid = pid;
-                ep_slot = Some(i);
+                ep_slot = Some((i, gen));
                 break;
             }
         }
-        let Some(ep_id) = ep_slot else {
+        let Some((ep_id, ep_gen)) = ep_slot else {
             irq_restore(daif);
             return E_NOMEM;
         };
@@ -465,7 +832,10 @@ fn sys_ep_create() -> i64 {
             return E_NOMEM;
         };
         match cs.alloc_cap(
-            KernelObject::Endpoint(ep_id),
+            KernelObject::Endpoint {
+                id: ep_id,
+                gen: ep_gen,
+            },
             RIGHT_SEND | RIGHT_RECV | RIGHT_GRANT,
         ) {
             Some(h) => h as i64,
@@ -499,7 +869,10 @@ fn sys_cap_derive(src_cap: u32, new_rights: u32) -> i64 {
             return E_PERM;
         }
         match nx.cspaces[ci].alloc_cap(entry.obj, new_rights) {
-            Some(h) => h as i64,
+            Some(h) => {
+                nx.inc_obj_ref(entry.obj);
+                h as i64
+            }
             None => E_NOMEM,
         }
     };
@@ -513,7 +886,8 @@ fn sys_cap_close(cap: u32) -> i64 {
     let res = unsafe {
         let nx = &mut *addr_of_mut!(NEXUS);
         if let Some(ci) = nx.find_cspace(pid) {
-            if nx.cspaces[ci].remove(cap).is_some() {
+            if let Some(entry) = nx.cspaces[ci].remove(cap) {
+                nx.dec_obj_ref(entry.obj);
                 E_OK
             } else {
                 E_BADCAP
@@ -526,7 +900,11 @@ fn sys_cap_close(cap: u32) -> i64 {
     res
 }
 
-fn extract_transfer_cap(nx: &NexusState, pid: u32, cap: u32) -> Result<Option<(KernelObject, u32)>, i64> {
+fn extract_transfer_cap(
+    nx: &mut NexusState,
+    pid: u32,
+    cap: u32,
+) -> Result<Option<(KernelObject, u32)>, i64> {
     if cap == CAP_NONE {
         return Ok(None);
     }
@@ -540,11 +918,12 @@ fn extract_transfer_cap(nx: &NexusState, pid: u32, cap: u32) -> Result<Option<(K
         CAP_DENIES.fetch_add(1, Ordering::Relaxed);
         return Err(E_PERM);
     }
+    nx.inc_obj_ref(entry.obj);
     Ok(Some((entry.obj, entry.rights)))
 }
 
 fn sys_ipc_send(ep_cap: u32, msg_ptr: usize) -> i64 {
-    let mut msg = match copy_msg_from_user(msg_ptr) {
+    let mut msg: IpcMsg = match copy_struct_from_user(msg_ptr) {
         Ok(m) => m,
         Err(e) => return e,
     };
@@ -565,7 +944,11 @@ fn sys_ipc_send(ep_cap: u32, msg_ptr: usize) -> i64 {
             irq_restore(daif);
             return E_BADCAP;
         };
-        let KernelObject::Endpoint(ep_id) = entry.obj else {
+        let KernelObject::Endpoint {
+            id: ep_id,
+            gen: ep_gen,
+        } = entry.obj
+        else {
             irq_restore(daif);
             return E_BADCAP;
         };
@@ -574,7 +957,7 @@ fn sys_ipc_send(ep_cap: u32, msg_ptr: usize) -> i64 {
             irq_restore(daif);
             return E_PERM;
         }
-        if !nx.endpoints[ep_id].used || !nx.endpoints[ep_id].alive {
+        if !nx.endpoints[ep_id].is_live(ep_gen) {
             irq_restore(daif);
             return E_PIPE;
         }
@@ -591,6 +974,9 @@ fn sys_ipc_send(ep_cap: u32, msg_ptr: usize) -> i64 {
             reply_slot: None,
         };
         if !nx.endpoints[ep_id].push(qm) {
+            if let Some((obj, _)) = transferred {
+                nx.dec_obj_ref(obj);
+            }
             irq_restore(daif);
             return E_AGAIN;
         }
@@ -610,6 +996,26 @@ fn sys_ipc_recv(ep_cap: u32, out_ptr: usize) -> i64 {
     let pid = current_pid();
     let tid = current_tid();
 
+    // Validate output buffer is writable before blocking/consuming message
+    let valid_out = with_current_address_space(|sp| {
+        if !is_user_range(out_ptr, size_of::<IpcMsg>()) {
+            return false;
+        }
+        let mut off = 0usize;
+        while off < size_of::<IpcMsg>() {
+            match sp.translate_user(out_ptr + off) {
+                Some((_, f)) if f.write => {}
+                _ => return false,
+            }
+            let page_rem = PAGE_SIZE - ((out_ptr + off) & (PAGE_SIZE - 1));
+            off += (size_of::<IpcMsg>() - off).min(page_rem);
+        }
+        true
+    });
+    if valid_out != Some(true) {
+        return E_FAULT;
+    }
+
     loop {
         let daif = irq_save();
         let outcome = unsafe {
@@ -622,7 +1028,11 @@ fn sys_ipc_recv(ep_cap: u32, out_ptr: usize) -> i64 {
                 irq_restore(daif);
                 return E_BADCAP;
             };
-            let KernelObject::Endpoint(ep_id) = entry.obj else {
+            let KernelObject::Endpoint {
+                id: ep_id,
+                gen: ep_gen,
+            } = entry.obj
+            else {
                 irq_restore(daif);
                 return E_BADCAP;
             };
@@ -631,23 +1041,25 @@ fn sys_ipc_recv(ep_cap: u32, out_ptr: usize) -> i64 {
                 irq_restore(daif);
                 return E_PERM;
             }
+            if !nx.endpoints[ep_id].is_live(ep_gen) {
+                irq_restore(daif);
+                return E_PIPE;
+            }
             if let Some(mut qm) = nx.endpoints[ep_id].pop() {
-                // Install transferred capability into receiver's CSpace if present.
                 if let Some((obj, rights)) = qm.transferred {
                     if let Some(h) = nx.cspaces[ci].alloc_cap(obj, rights) {
                         qm.msg.cap = h;
                     } else {
+                        nx.dec_obj_ref(obj);
                         qm.msg.cap = CAP_NONE;
                     }
                 } else {
                     qm.msg.cap = CAP_NONE;
                 }
-                // Mint one-shot ReplyCap if this was a synchronous CALL.
                 let reply_handle = if let Some((slot, gen)) = qm.reply_slot {
                     match nx.cspaces[ci].alloc_cap(KernelObject::Reply { slot, gen }, RIGHT_SEND) {
                         Some(h) => h as i64,
                         None => {
-                            // Fail the caller cleanly if server CSpace is full
                             if nx.replies[slot].state == ReplyState::Waiting
                                 && nx.replies[slot].gen == gen
                             {
@@ -665,9 +1077,6 @@ fn sys_ipc_recv(ep_cap: u32, out_ptr: usize) -> i64 {
                 };
                 IPC_RECVS.fetch_add(1, Ordering::Relaxed);
                 Some((qm.msg, reply_handle))
-            } else if !nx.endpoints[ep_id].used || !nx.endpoints[ep_id].alive {
-                irq_restore(daif);
-                return E_PIPE;
             } else {
                 nx.endpoints[ep_id].wait_recv_tid = Some(tid);
                 None
@@ -675,12 +1084,11 @@ fn sys_ipc_recv(ep_cap: u32, out_ptr: usize) -> i64 {
         };
         if let Some((msg, reply_handle)) = outcome {
             irq_restore(daif);
-            if let Err(e) = copy_msg_to_user(out_ptr, &msg) {
+            if let Err(e) = copy_struct_to_user(out_ptr, &msg) {
                 return e;
             }
             return reply_handle;
         }
-        // Atomically block while IRQs are still masked (zero lost-wakeup window).
         let wake_res = block_current_locked(daif);
         if wake_res == E_PIPE {
             return E_PIPE;
@@ -689,7 +1097,7 @@ fn sys_ipc_recv(ep_cap: u32, out_ptr: usize) -> i64 {
 }
 
 fn sys_ipc_call(ep_cap: u32, req_ptr: usize, reply_ptr: usize) -> i64 {
-    let mut msg = match copy_msg_from_user(req_ptr) {
+    let mut msg: IpcMsg = match copy_struct_from_user(req_ptr) {
         Ok(m) => m,
         Err(e) => return e,
     };
@@ -710,7 +1118,11 @@ fn sys_ipc_call(ep_cap: u32, req_ptr: usize, reply_ptr: usize) -> i64 {
             irq_restore(daif);
             return E_BADCAP;
         };
-        let KernelObject::Endpoint(ep_id) = entry.obj else {
+        let KernelObject::Endpoint {
+            id: ep_id,
+            gen: ep_gen,
+        } = entry.obj
+        else {
             irq_restore(daif);
             return E_BADCAP;
         };
@@ -719,7 +1131,7 @@ fn sys_ipc_call(ep_cap: u32, req_ptr: usize, reply_ptr: usize) -> i64 {
             irq_restore(daif);
             return E_PERM;
         }
-        if !nx.endpoints[ep_id].used || !nx.endpoints[ep_id].alive {
+        if !nx.endpoints[ep_id].is_live(ep_gen) {
             irq_restore(daif);
             return E_PIPE;
         }
@@ -733,8 +1145,7 @@ fn sys_ipc_call(ep_cap: u32, req_ptr: usize, reply_ptr: usize) -> i64 {
         let mut rslot = None;
         for i in 0..MAX_PENDING_REPLIES {
             if nx.replies[i].state == ReplyState::Empty {
-                let g = nx.next_gen;
-                nx.next_gen = nx.next_gen.wrapping_add(1).max(1);
+                let g = nx.alloc_gen();
                 nx.replies[i] = PendingReply {
                     state: ReplyState::Waiting,
                     gen: g,
@@ -748,6 +1159,9 @@ fn sys_ipc_call(ep_cap: u32, req_ptr: usize, reply_ptr: usize) -> i64 {
             }
         }
         let Some((slot, gen)) = rslot else {
+            if let Some((obj, _)) = transferred {
+                nx.dec_obj_ref(obj);
+            }
             irq_restore(daif);
             return E_NOMEM;
         };
@@ -758,6 +1172,9 @@ fn sys_ipc_call(ep_cap: u32, req_ptr: usize, reply_ptr: usize) -> i64 {
         };
         if !nx.endpoints[ep_id].push(qm) {
             nx.replies[slot] = PendingReply::empty();
+            if let Some((obj, _)) = transferred {
+                nx.dec_obj_ref(obj);
+            }
             irq_restore(daif);
             return E_AGAIN;
         }
@@ -771,7 +1188,6 @@ fn sys_ipc_call(ep_cap: u32, req_ptr: usize, reply_ptr: usize) -> i64 {
         let _ = wake_thread(rtid, E_OK);
     }
 
-    // Wait until server replies OR server crashes/exits (E_PIPE).
     loop {
         let daif2 = irq_save();
         let done = unsafe {
@@ -781,13 +1197,23 @@ fn sys_ipc_call(ep_cap: u32, req_ptr: usize, reply_ptr: usize) -> i64 {
             } else if let ReplyState::Done(status) = nx.replies[slot].state {
                 let mut rmsg = nx.replies[slot].reply_msg;
                 if status == E_OK {
-                    if let Some((obj, rights)) = nx.replies[slot].transferred {
+                    if let Some((obj, rights)) = nx.replies[slot].transferred.take() {
                         if let Some(ci) = nx.find_cspace(pid) {
-                            rmsg.cap = nx.cspaces[ci].alloc_cap(obj, rights).unwrap_or(CAP_NONE);
+                            if let Some(h) = nx.cspaces[ci].alloc_cap(obj, rights) {
+                                rmsg.cap = h;
+                            } else {
+                                nx.dec_obj_ref(obj);
+                                rmsg.cap = CAP_NONE;
+                            }
+                        } else {
+                            nx.dec_obj_ref(obj);
+                            rmsg.cap = CAP_NONE;
                         }
                     } else {
                         rmsg.cap = CAP_NONE;
                     }
+                } else if let Some((obj, _)) = nx.replies[slot].transferred.take() {
+                    nx.dec_obj_ref(obj);
                 }
                 nx.replies[slot] = PendingReply::empty();
                 Some((status, rmsg))
@@ -798,7 +1224,7 @@ fn sys_ipc_call(ep_cap: u32, req_ptr: usize, reply_ptr: usize) -> i64 {
         if let Some((status, rmsg)) = done {
             irq_restore(daif2);
             if status == E_OK {
-                if let Err(e) = copy_msg_to_user(reply_ptr, &rmsg) {
+                if let Err(e) = copy_struct_to_user(reply_ptr, &rmsg) {
                     return e;
                 }
             }
@@ -809,7 +1235,7 @@ fn sys_ipc_call(ep_cap: u32, req_ptr: usize, reply_ptr: usize) -> i64 {
 }
 
 fn sys_ipc_reply(reply_cap: u32, reply_ptr: usize) -> i64 {
-    let mut rmsg = match copy_msg_from_user(reply_ptr) {
+    let mut rmsg: IpcMsg = match copy_struct_from_user(reply_ptr) {
         Ok(m) => m,
         Err(e) => return e,
     };
@@ -841,7 +1267,7 @@ fn sys_ipc_reply(reply_cap: u32, reply_ptr: usize) -> i64 {
                 return e;
             }
         };
-        // Consume one-shot reply capability.
+        // Consume one-shot reply capability strictly on first use.
         let _ = nx.cspaces[ci].remove(reply_cap);
 
         if nx.replies[slot].state == ReplyState::Waiting && nx.replies[slot].gen == gen {
@@ -852,6 +1278,9 @@ fn sys_ipc_reply(reply_cap: u32, reply_ptr: usize) -> i64 {
             IPC_REPLIES.fetch_add(1, Ordering::Relaxed);
             E_OK
         } else {
+            if let Some((obj, _)) = transferred {
+                nx.dec_obj_ref(obj);
+            }
             E_PIPE
         }
     };
@@ -887,7 +1316,11 @@ fn sys_svc_register(name_ptr: usize, name_len: usize, ep_cap: u32) -> i64 {
             irq_restore(daif);
             return E_BADCAP;
         };
-        let KernelObject::Endpoint(ep_id) = entry.obj else {
+        let KernelObject::Endpoint {
+            id: ep_id,
+            gen: ep_gen,
+        } = entry.obj
+        else {
             irq_restore(daif);
             return E_BADCAP;
         };
@@ -896,7 +1329,7 @@ fn sys_svc_register(name_ptr: usize, name_len: usize, ep_cap: u32) -> i64 {
             irq_restore(daif);
             return E_PERM;
         }
-        if !nx.endpoints[ep_id].used || !nx.endpoints[ep_id].alive {
+        if !nx.endpoints[ep_id].is_live(ep_gen) {
             irq_restore(daif);
             return E_PIPE;
         }
@@ -914,6 +1347,7 @@ fn sys_svc_register(name_ptr: usize, name_len: usize, ep_cap: u32) -> i64 {
                     name: name_buf,
                     name_len: nlen,
                     ep_id,
+                    ep_gen,
                     owner_pid: pid,
                 };
                 SVC_REGISTERS.fetch_add(1, Ordering::Relaxed);
@@ -951,18 +1385,24 @@ fn sys_svc_lookup(name_ptr: usize, name_len: usize) -> i64 {
         for i in 0..MAX_SERVICES {
             if nx.services[i].matches(&name_buf[..nlen]) {
                 let ep_id = nx.services[i].ep_id;
-                if nx.endpoints[ep_id].used && nx.endpoints[ep_id].alive {
-                    found_ep = Some(ep_id);
+                let ep_gen = nx.services[i].ep_gen;
+                if nx.endpoints[ep_id].is_live(ep_gen) {
+                    found_ep = Some((ep_id, ep_gen));
                 }
                 break;
             }
         }
-        let Some(ep_id) = found_ep else {
+        let Some((ep_id, ep_gen)) = found_ep else {
             irq_restore(daif);
             return E_NOTFOUND;
         };
-        // Strictly attenuated: clients receive RIGHT_SEND ONLY (never RIGHT_RECV or RIGHT_GRANT)!
-        match nx.cspaces[ci].alloc_cap(KernelObject::Endpoint(ep_id), RIGHT_SEND) {
+        match nx.cspaces[ci].alloc_cap(
+            KernelObject::Endpoint {
+                id: ep_id,
+                gen: ep_gen,
+            },
+            RIGHT_SEND,
+        ) {
             Some(h) => {
                 SVC_LOOKUPS.fetch_add(1, Ordering::Relaxed);
                 h as i64
@@ -972,4 +1412,683 @@ fn sys_svc_lookup(name_ptr: usize, name_len: usize) -> i64 {
     };
     irq_restore(daif);
     res
+}
+
+// ---- Foundation F05: V-SHM Shared Memory ----
+
+fn sys_shm_create(size_bytes: usize) -> i64 {
+    if size_bytes == 0 || size_bytes > MAX_SHM_PAGES * PAGE_SIZE {
+        return E_INVAL;
+    }
+    let num_pages = (size_bytes + PAGE_SIZE - 1) / PAGE_SIZE;
+    let mut pages = [0usize; MAX_SHM_PAGES];
+    for i in 0..num_pages {
+        let Some(pa) = PhysAllocator::alloc() else {
+            for k in 0..i {
+                let _ = PhysAllocator::free(pages[k]);
+            }
+            return E_NOMEM;
+        };
+        unsafe {
+            core::ptr::write_bytes(pa as *mut u8, 0, PAGE_SIZE);
+        }
+        pages[i] = pa;
+    }
+
+    let pid = current_pid();
+    let daif = irq_save();
+    let res = unsafe {
+        let nx = &mut *addr_of_mut!(NEXUS);
+        let mut slot = None;
+        for i in 0..MAX_SHM_OBJS {
+            if !nx.shms[i].used {
+                slot = Some(i);
+                break;
+            }
+        }
+        let Some(shm_id) = slot else {
+            irq_restore(daif);
+            for k in 0..num_pages {
+                let _ = PhysAllocator::free(pages[k]);
+            }
+            return E_NOMEM;
+        };
+        let gen = nx.alloc_gen();
+        nx.shms[shm_id] = ShmObj {
+            used: true,
+            gen,
+            size_bytes,
+            num_pages,
+            pages,
+            handle_refs: 1,
+            map_refs: 0,
+        };
+        let Some(cs) = nx.get_or_create_cspace(pid) else {
+            nx.shms[shm_id].handle_refs = 0;
+            nx.try_reclaim_shm(shm_id);
+            irq_restore(daif);
+            return E_NOMEM;
+        };
+        match cs.alloc_cap(
+            KernelObject::Shm { id: shm_id, gen },
+            RIGHT_SHM_READ | RIGHT_SHM_WRITE | RIGHT_GRANT,
+        ) {
+            Some(h) => {
+                SHM_CREATED.fetch_add(1, Ordering::Relaxed);
+                h as i64
+            }
+            None => {
+                nx.shms[shm_id].handle_refs = 0;
+                nx.try_reclaim_shm(shm_id);
+                E_NOMEM
+            }
+        }
+    };
+    irq_restore(daif);
+    res
+}
+
+fn sys_shm_map(shm_cap: u32, va_hint: usize, map_flags: u32) -> i64 {
+    if (map_flags & !(SHM_MAP_READ | SHM_MAP_WRITE)) != 0 || (map_flags & SHM_MAP_READ) == 0 {
+        return E_INVAL;
+    }
+    let want_write = (map_flags & SHM_MAP_WRITE) != 0;
+    let pid = current_pid();
+
+    // 1. Validate capability & snapshot physical page list + pin map_refs tentatively
+    let (shm_id, shm_gen, num_pages, pages, map_slot) = {
+        let daif = irq_save();
+        let res = unsafe {
+            let nx = &mut *addr_of_mut!(NEXUS);
+            let Some(ci) = nx.find_cspace(pid) else {
+                irq_restore(daif);
+                return E_BADCAP;
+            };
+            let Some(entry) = nx.cspaces[ci].get(shm_cap) else {
+                irq_restore(daif);
+                return E_BADCAP;
+            };
+            let KernelObject::Shm { id, gen } = entry.obj else {
+                irq_restore(daif);
+                return E_BADCAP;
+            };
+            if (entry.rights & RIGHT_SHM_READ) == 0 {
+                CAP_DENIES.fetch_add(1, Ordering::Relaxed);
+                irq_restore(daif);
+                return E_PERM;
+            }
+            if want_write && (entry.rights & RIGHT_SHM_WRITE) == 0 {
+                CAP_DENIES.fetch_add(1, Ordering::Relaxed);
+                irq_restore(daif);
+                return E_PERM;
+            }
+            if id >= MAX_SHM_OBJS || !nx.shms[id].matches(gen) {
+                irq_restore(daif);
+                return E_BADCAP;
+            }
+            let mut mslot = None;
+            for i in 0..MAX_SHM_MAPS {
+                if !nx.shm_maps[i].used {
+                    mslot = Some(i);
+                    break;
+                }
+            }
+            let Some(mslot) = mslot else {
+                irq_restore(daif);
+                return E_NOMEM;
+            };
+            nx.shms[id].map_refs = nx.shms[id].map_refs.saturating_add(1);
+            nx.shm_maps[mslot] = ShmMapping {
+                used: true,
+                pid,
+                shm_id: id,
+                shm_gen: gen,
+                va: 0,
+                num_pages: nx.shms[id].num_pages,
+                _writable: want_write,
+            };
+            (id, gen, nx.shms[id].num_pages, nx.shms[id].pages, mslot)
+        };
+        irq_restore(daif);
+        res
+    };
+
+    // 2. Map into current AddressSpace (strict W^X: never executable, UXN=1, PXN=1)
+    let page_flags = if want_write {
+        PageFlags::USER_RW
+    } else {
+        PageFlags::USER_RO
+    };
+    let mapped_va = with_current_address_space_mut(|sp| {
+        let base_va = if va_hint == 0 {
+            sp.find_free_shm_va(num_pages).ok_or(E_NOMEM)?
+        } else {
+            if va_hint % PAGE_SIZE != 0 || !is_user_range(va_hint, num_pages * PAGE_SIZE) {
+                return Err(E_INVAL);
+            }
+            va_hint
+        };
+        for i in 0..num_pages {
+            if sp
+                .map_user_page(base_va + i * PAGE_SIZE, pages[i], page_flags, false)
+                .is_err()
+            {
+                for k in 0..i {
+                    let _ = sp.unmap_user_page(base_va + k * PAGE_SIZE);
+                }
+                return Err(E_EXISTS);
+            }
+        }
+        Ok(base_va)
+    });
+
+    match mapped_va {
+        Some(Ok(va)) => {
+            let daif = irq_save();
+            unsafe {
+                let nx = &mut *addr_of_mut!(NEXUS);
+                nx.shm_maps[map_slot].va = va;
+            }
+            irq_restore(daif);
+            va as i64
+        }
+        other => {
+            let err = match other {
+                Some(Err(e)) => e,
+                _ => E_FAULT,
+            };
+            let daif = irq_save();
+            unsafe {
+                let nx = &mut *addr_of_mut!(NEXUS);
+                nx.shm_maps[map_slot] = ShmMapping::empty();
+                if nx.shms[shm_id].matches(shm_gen) {
+                    nx.shms[shm_id].map_refs = nx.shms[shm_id].map_refs.saturating_sub(1);
+                    nx.try_reclaim_shm(shm_id);
+                }
+            }
+            irq_restore(daif);
+            err
+        }
+    }
+}
+
+fn sys_shm_unmap(va: usize) -> i64 {
+    if va == 0 || va % PAGE_SIZE != 0 {
+        return E_INVAL;
+    }
+    let pid = current_pid();
+    let found = {
+        let daif = irq_save();
+        let mut res = None;
+        unsafe {
+            let nx = &mut *addr_of_mut!(NEXUS);
+            for i in 0..MAX_SHM_MAPS {
+                if nx.shm_maps[i].used && nx.shm_maps[i].pid == pid && nx.shm_maps[i].va == va {
+                    let m = nx.shm_maps[i];
+                    nx.shm_maps[i] = ShmMapping::empty();
+                    res = Some((m.shm_id, m.shm_gen, m.num_pages));
+                    break;
+                }
+            }
+        }
+        irq_restore(daif);
+        res
+    };
+
+    let Some((shm_id, shm_gen, num_pages)) = found else {
+        return E_NOTFOUND;
+    };
+
+    let _ = with_current_address_space_mut(|sp| {
+        for i in 0..num_pages {
+            let _ = sp.unmap_user_page(va + i * PAGE_SIZE);
+        }
+    });
+
+    let daif = irq_save();
+    unsafe {
+        let nx = &mut *addr_of_mut!(NEXUS);
+        if shm_id < MAX_SHM_OBJS && nx.shms[shm_id].matches(shm_gen) {
+            nx.shms[shm_id].map_refs = nx.shms[shm_id].map_refs.saturating_sub(1);
+            nx.try_reclaim_shm(shm_id);
+        }
+    }
+    irq_restore(daif);
+    E_OK
+}
+
+fn sys_shm_info(shm_cap: u32, out_ptr: usize) -> i64 {
+    let pid = current_pid();
+    let info = {
+        let daif = irq_save();
+        let res = unsafe {
+            let nx = &*addr_of!(NEXUS);
+            let Some(ci) = nx.find_cspace(pid) else {
+                irq_restore(daif);
+                return E_BADCAP;
+            };
+            let Some(entry) = nx.cspaces[ci].get(shm_cap) else {
+                irq_restore(daif);
+                return E_BADCAP;
+            };
+            let KernelObject::Shm { id, gen } = entry.obj else {
+                irq_restore(daif);
+                return E_BADCAP;
+            };
+            if id >= MAX_SHM_OBJS || !nx.shms[id].matches(gen) {
+                irq_restore(daif);
+                return E_BADCAP;
+            }
+            let s = &nx.shms[id];
+            ShmInfo {
+                size_bytes: s.size_bytes as u64,
+                num_pages: s.num_pages as u32,
+                rights: entry.rights,
+                map_count: s.map_refs,
+                handle_refs: s.handle_refs,
+            }
+        };
+        irq_restore(daif);
+        res
+    };
+    match copy_struct_to_user(out_ptr, &info) {
+        Ok(()) => E_OK,
+        Err(e) => e,
+    }
+}
+
+// ---- Foundation F01: Capability-gated VirtIO Block syscalls ----
+
+fn lookup_blk_cap(pid: u32, blk_cap: u32, need_right: u32) -> Result<usize, i64> {
+    let daif = irq_save();
+    let res = unsafe {
+        let nx = &*addr_of!(NEXUS);
+        let Some(ci) = nx.find_cspace(pid) else {
+            return Err(E_BADCAP);
+        };
+        let Some(entry) = nx.cspaces[ci].get(blk_cap) else {
+            return Err(E_BADCAP);
+        };
+        let KernelObject::BlockDev { id, .. } = entry.obj else {
+            return Err(E_BADCAP);
+        };
+        if (entry.rights & need_right) != need_right {
+            CAP_DENIES.fetch_add(1, Ordering::Relaxed);
+            return Err(E_PERM);
+        }
+        Ok(id)
+    };
+    irq_restore(daif);
+    res
+}
+
+fn sys_blk_info(blk_cap: u32, out_ptr: usize) -> i64 {
+    let dev_id = match lookup_blk_cap(current_pid(), blk_cap, RIGHT_BLK_READ) {
+        Ok(id) => id,
+        Err(e) => return e,
+    };
+    let Some(info) = veltrix_virtio::device_info(dev_id) else {
+        return E_NOTFOUND;
+    };
+    let out = BlkInfo {
+        capacity_sectors: info.capacity_sectors,
+        sector_size: info.sector_size,
+        read_only: info.read_only as u32,
+        device_id: info.id as u32,
+        _pad: 0,
+    };
+    match copy_struct_to_user(out_ptr, &out) {
+        Ok(()) => E_OK,
+        Err(e) => e,
+    }
+}
+
+fn map_blk_err(e: BlkError) -> i64 {
+    match e {
+        BlkError::NoDevice => E_NOTFOUND,
+        BlkError::OutOfBounds => E_INVAL,
+        BlkError::ReadOnly => E_PERM,
+        BlkError::BadBuffer => E_INVAL,
+        BlkError::IoError | BlkError::Unsupported => E_IO,
+        BlkError::Timeout => E_TIMEOUT,
+        BlkError::Busy => E_BUSY,
+    }
+}
+
+fn sys_blk_io(write: bool, blk_cap: u32, lba: u64, count: usize, user_buf: usize) -> i64 {
+    if count == 0 || count > 64 {
+        return E_INVAL;
+    }
+    let need = if write {
+        RIGHT_BLK_WRITE
+    } else {
+        RIGHT_BLK_READ
+    };
+    let dev_id = match lookup_blk_cap(current_pid(), blk_cap, need) {
+        Ok(id) => id,
+        Err(e) => return e,
+    };
+    let total_bytes = count * SECTOR_SIZE;
+    // Validate full user range accessibility upfront (including cross-page boundary checks!).
+    let range_ok = with_current_address_space(|sp| {
+        if !is_user_range(user_buf, total_bytes) {
+            return false;
+        }
+        let mut off = 0usize;
+        while off < total_bytes {
+            match sp.translate_user(user_buf + off) {
+                Some((_, f)) if (write && f.read) || (!write && f.write) => {}
+                _ => return false,
+            }
+            let rem = PAGE_SIZE - ((user_buf + off) & (PAGE_SIZE - 1));
+            off += (total_bytes - off).min(rem);
+        }
+        true
+    });
+    if range_ok != Some(true) {
+        return E_FAULT;
+    }
+
+    // Stream in 4-sector (2 KiB) chunks to keep kernel stack usage compact.
+    let mut kbuf = [0u8; 4 * SECTOR_SIZE];
+    let mut done_sectors = 0usize;
+    while done_sectors < count {
+        let chunk_secs = (count - done_sectors).min(4);
+        let chunk_bytes = chunk_secs * SECTOR_SIZE;
+        let cur_va = user_buf + done_sectors * SECTOR_SIZE;
+        let cur_lba = lba + done_sectors as u64;
+        if write {
+            let copied = with_current_address_space(|sp| {
+                sp.copy_from_user(cur_va, &mut kbuf[..chunk_bytes])
+            });
+            if copied != Some(Ok(())) {
+                return E_FAULT;
+            }
+            if let Err(e) = veltrix_virtio::write_sectors(dev_id, cur_lba, &kbuf[..chunk_bytes]) {
+                return map_blk_err(e);
+            }
+        } else {
+            if let Err(e) =
+                veltrix_virtio::read_sectors(dev_id, cur_lba, &mut kbuf[..chunk_bytes])
+            {
+                return map_blk_err(e);
+            }
+            let copied = with_current_address_space(|sp| {
+                sp.copy_to_user(cur_va, &kbuf[..chunk_bytes])
+            });
+            if copied != Some(Ok(())) {
+                return E_FAULT;
+            }
+        }
+        done_sectors += chunk_secs;
+    }
+    total_bytes as i64
+}
+
+// ---- Foundation F03/F04: Process Spawn from SHM, Wait, Kill ----
+
+fn check_proc_auth(pid: u32, cap: u32, right: u32) -> Result<(), i64> {
+    let daif = irq_save();
+    let res = unsafe {
+        let nx = &*addr_of!(NEXUS);
+        let Some(ci) = nx.find_cspace(pid) else {
+            return Err(E_BADCAP);
+        };
+        let Some(entry) = nx.cspaces[ci].get(cap) else {
+            return Err(E_BADCAP);
+        };
+        if entry.obj != KernelObject::ProcAuthority {
+            return Err(E_BADCAP);
+        }
+        if (entry.rights & right) != right {
+            CAP_DENIES.fetch_add(1, Ordering::Relaxed);
+            return Err(E_PERM);
+        }
+        Ok(())
+    };
+    irq_restore(daif);
+    res
+}
+
+fn sys_proc_spawn_shm(
+    proc_auth_cap: u32,
+    name_ptr: usize,
+    name_len: usize,
+    shm_cap: u32,
+    elf_len: usize,
+    grant_flags: u64,
+) -> i64 {
+    let caller_pid = current_pid();
+    if let Err(e) = check_proc_auth(caller_pid, proc_auth_cap, RIGHT_PROC_SPAWN) {
+        return e;
+    }
+    let mut name_buf = [0u8; 32];
+    let nlen = match copy_name_from_user(name_ptr, name_len, &mut name_buf) {
+        Ok(n) => n,
+        Err(e) => return e,
+    };
+    let name_str = core::str::from_utf8(&name_buf[..nlen]).unwrap_or("ext");
+
+    // Snapshot SHM pages under lock (pinning map_refs temporarily so pages cannot vanish while loading!)
+    let (shm_id, shm_gen, num_pages, pages) = {
+        let daif = irq_save();
+        let res = unsafe {
+            let nx = &mut *addr_of_mut!(NEXUS);
+            let Some(ci) = nx.find_cspace(caller_pid) else {
+                irq_restore(daif);
+                return E_BADCAP;
+            };
+            let Some(entry) = nx.cspaces[ci].get(shm_cap) else {
+                irq_restore(daif);
+                return E_BADCAP;
+            };
+            let KernelObject::Shm { id, gen } = entry.obj else {
+                irq_restore(daif);
+                return E_BADCAP;
+            };
+            if (entry.rights & RIGHT_SHM_READ) == 0 {
+                CAP_DENIES.fetch_add(1, Ordering::Relaxed);
+                irq_restore(daif);
+                return E_PERM;
+            }
+            if id >= MAX_SHM_OBJS || !nx.shms[id].matches(gen) {
+                irq_restore(daif);
+                return E_BADCAP;
+            }
+            if elf_len == 0 || elf_len > nx.shms[id].size_bytes {
+                irq_restore(daif);
+                return E_INVAL;
+            }
+            nx.shms[id].map_refs = nx.shms[id].map_refs.saturating_add(1);
+            (id, gen, nx.shms[id].num_pages, nx.shms[id].pages)
+        };
+        irq_restore(daif);
+        res
+    };
+
+    // Assemble contiguous ELF slice temporarily from SHM pages so strict ELF64 parser can validate it
+    let need_pages = (elf_len + PAGE_SIZE - 1) / PAGE_SIZE;
+    let Some(tmp_pa) = PhysAllocator::alloc_contiguous(need_pages) else {
+        unpin_shm(shm_id, shm_gen);
+        return E_NOMEM;
+    };
+    let mut copied = 0usize;
+    for i in 0..num_pages {
+        if copied >= elf_len {
+            break;
+        }
+        let chunk = (elf_len - copied).min(PAGE_SIZE);
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                pages[i] as *const u8,
+                (tmp_pa + copied) as *mut u8,
+                chunk,
+            );
+        }
+        copied += chunk;
+    }
+
+    let elf_slice = unsafe { core::slice::from_raw_parts(tmp_pa as *const u8, elf_len) };
+    let spawn_res = spawn_user_elf(name_str, elf_slice, 0, 0);
+
+    let _ = PhysAllocator::free_contiguous(tmp_pa, need_pages);
+    unpin_shm(shm_id, shm_gen);
+
+    match spawn_res {
+        Ok((child_pid, _tid)) => {
+            // Apply least-privilege initial capabilities to child
+            let mut svc_rights = 0u32;
+            if (grant_flags & SPAWN_GRANT_SVC_LOOKUP) != 0 {
+                svc_rights |= RIGHT_SVC_LOOKUP;
+            }
+            if (grant_flags & SPAWN_GRANT_SVC_REGISTER) != 0 {
+                svc_rights |= RIGHT_SVC_REGISTER;
+            }
+            if svc_rights != 0 {
+                let _ = grant_service_authority(child_pid, svc_rights);
+            }
+            if (grant_flags & SPAWN_GRANT_CONSOLE) != 0 {
+                let _ = grant_console_authority(child_pid);
+            }
+            if (grant_flags & SPAWN_GRANT_BLK0_RO) != 0 {
+                let _ = grant_block_device(child_pid, 0, RIGHT_BLK_READ);
+            }
+            if (grant_flags & SPAWN_GRANT_BLK1_RW) != 0 {
+                let _ = grant_block_device(child_pid, 1, RIGHT_BLK_READ | RIGHT_BLK_WRITE);
+            }
+            EXT_PROCS_SPAWNED.fetch_add(1, Ordering::Relaxed);
+            child_pid as i64
+        }
+        Err(SpawnError::Elf(_)) => E_INVAL,
+        Err(SpawnError::NoMemory) => E_NOMEM,
+        Err(SpawnError::NoSlot) => E_AGAIN,
+        Err(_) => E_FAULT,
+    }
+}
+
+fn unpin_shm(shm_id: usize, shm_gen: u32) {
+    let daif = irq_save();
+    unsafe {
+        let nx = &mut *addr_of_mut!(NEXUS);
+        if shm_id < MAX_SHM_OBJS && nx.shms[shm_id].matches(shm_gen) {
+            nx.shms[shm_id].map_refs = nx.shms[shm_id].map_refs.saturating_sub(1);
+            nx.try_reclaim_shm(shm_id);
+        }
+    }
+    irq_restore(daif);
+}
+
+fn sys_proc_wait(proc_auth_cap: u32, target_pid: u32, nonblock: bool) -> i64 {
+    if target_pid == 0 {
+        return E_INVAL;
+    }
+    if let Err(e) = check_proc_auth(current_pid(), proc_auth_cap, RIGHT_PROC_MANAGE) {
+        return e;
+    }
+    loop {
+        if process_state(target_pid).is_none() {
+            return E_NOTFOUND;
+        }
+        if let Some(ex) = poll_process_exit(target_pid) {
+            let packed = ((ex.faulted as u64) << 32) | ((ex.exit_code as u32) as u64);
+            return packed as i64;
+        }
+        if nonblock {
+            return E_AGAIN;
+        }
+        sleep_ticks(1);
+    }
+}
+
+fn sys_proc_kill(proc_auth_cap: u32, target_pid: u32) -> i64 {
+    if target_pid == 0 {
+        return E_PERM;
+    }
+    if let Err(e) = check_proc_auth(current_pid(), proc_auth_cap, RIGHT_PROC_MANAGE) {
+        return e;
+    }
+    if kill_process(target_pid) {
+        E_OK
+    } else {
+        E_NOTFOUND
+    }
+}
+
+// ---- Foundation F06: Real live kernel telemetry (`SYS_SYSINFO`) ----
+
+fn sys_sysinfo(kind: u64, idx: usize, out_ptr: usize) -> i64 {
+    match kind {
+        SYSINFO_MEM => {
+            reap_dead();
+            let (shm_objs, shm_pages) = shm_live_counts();
+            let (active_procs, active_threads) = active_counts();
+            let info = MemInfo {
+                total_pages: PhysAllocator::total_pages() as u64,
+                free_pages: PhysAllocator::free_pages() as u64,
+                page_size: PAGE_SIZE as u64,
+                shm_objects: shm_objs,
+                shm_pages,
+                active_procs,
+                active_threads,
+            };
+            match copy_struct_to_user(out_ptr, &info) {
+                Ok(()) => E_OK,
+                Err(e) => e,
+            }
+        }
+        SYSINFO_PROC => {
+            let Some(info) = proc_info(idx) else {
+                return E_NOTFOUND;
+            };
+            match copy_struct_to_user(out_ptr, &info) {
+                Ok(()) => E_OK,
+                Err(e) => e,
+            }
+        }
+        SYSINFO_SERVICE => {
+            if idx >= MAX_SERVICES {
+                return E_NOTFOUND;
+            }
+            let info = {
+                let daif = irq_save();
+                let res = unsafe {
+                    let nx = &*addr_of!(NEXUS);
+                    let sv = &nx.services[idx];
+                    if !sv.used {
+                        None
+                    } else {
+                        Some(SvcInfo {
+                            used: 1,
+                            owner_pid: sv.owner_pid,
+                            name_len: sv.name_len as u32,
+                            _pad: 0,
+                            name: sv.name,
+                        })
+                    }
+                };
+                irq_restore(daif);
+                res
+            };
+            let Some(info) = info else {
+                return E_NOTFOUND;
+            };
+            match copy_struct_to_user(out_ptr, &info) {
+                Ok(()) => E_OK,
+                Err(e) => e,
+            }
+        }
+        SYSINFO_VERSION => {
+            let info = {
+                let daif = irq_save();
+                let v = unsafe { (*addr_of!(NEXUS)).version_info };
+                irq_restore(daif);
+                v
+            };
+            match copy_struct_to_user(out_ptr, &info) {
+                Ok(()) => E_OK,
+                Err(e) => e,
+            }
+        }
+        _ => E_INVAL,
+    }
 }

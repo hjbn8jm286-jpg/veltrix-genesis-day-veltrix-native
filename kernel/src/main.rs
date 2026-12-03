@@ -1,9 +1,11 @@
 #![no_main]
 #![no_std]
 
-//! Veltrix Kernel — Nexus **0.0.4** (native IPC, capabilities, userspace system services, fault isolation).
-//! Preserves Genesis 0.0.1 (`genesis`), Pulse 0.0.2 (`pulse`), and Life 0.0.3 (`life`) feature paths.
+//! Veltrix Kernel — Foundation **0.0.5** (VirtIO-blk, V-FS, V-Loader, V-Init, V-SHM, V-Shell, persistence).
+//! Preserves Genesis 0.0.1 (`genesis`), Pulse 0.0.2 (`pulse`), Life 0.0.3 (`life`), and Nexus 0.0.4 (`nexus`).
 
+#[cfg(feature = "foundation")]
+mod foundation_tests;
 #[cfg(feature = "life")]
 mod life_tests;
 #[cfg(feature = "nexus")]
@@ -18,9 +20,14 @@ use veltrix_hal::{Platform, VirtAarch64};
 use veltrix_pmm::{PhysAllocator, Region, PAGE_SIZE};
 use veltrix_uart;
 
-#[cfg(feature = "nexus")]
+#[cfg(feature = "foundation")]
+const VERSION: &str = "0.0.5";
+#[cfg(feature = "foundation")]
+const CODENAME: &str = "Foundation";
+
+#[cfg(all(feature = "nexus", not(feature = "foundation")))]
 const VERSION: &str = "0.0.4";
-#[cfg(feature = "nexus")]
+#[cfg(all(feature = "nexus", not(feature = "foundation")))]
 const CODENAME: &str = "Nexus";
 
 #[cfg(all(feature = "life", not(feature = "nexus")))]
@@ -173,11 +180,13 @@ fn kernel_takeover() -> ! {
         halt();
     }
 
+    // Reserve UEFI boot stack region generously (256 KiB below SP + 64 KiB above SP)
+    // and verify runtime memory ownership below.
     let cur_sp: usize;
     unsafe {
         core::arch::asm!("mov {0}, sp", out(reg) cur_sp, options(nostack, preserves_flags));
     }
-    PhysAllocator::reserve(cur_sp.saturating_sub(128 * 1024), 256 * 1024);
+    PhysAllocator::reserve(cur_sp.saturating_sub(256 * 1024), 320 * 1024);
 
     if unsafe { veltrix_exception::init() }.is_err() {
         veltrix_uart::print("[pulse] FATAL: need EL1 for vectors\r\n");
@@ -208,16 +217,28 @@ fn kernel_takeover() -> ! {
     #[cfg(feature = "nexus")]
     {
         veltrix_nexus::init();
+        veltrix_nexus::set_version_info(VERSION, CODENAME);
         veltrix_syscall::set_ext_handler(veltrix_nexus::handle_syscall);
         veltrix_sched::set_on_process_terminate(veltrix_nexus::on_process_terminate);
     }
 
     unsafe {
         veltrix_gic::init();
+        veltrix_gic::enable(veltrix_uart::PL011_IRQ);
+        veltrix_uart::enable_rx_interrupts();
         veltrix_timer::init(100); // 100 Hz
         veltrix_timer::rearm();
         veltrix_exception::enable_irq();
     }
+
+    #[cfg(feature = "foundation")]
+    {
+        let nblk = veltrix_virtio::init();
+        veltrix_uart::print("[foundation] VirtIO block devices ready count=");
+        print_u64(nblk as u64);
+        veltrix_uart::print("\r\n");
+    }
+
     veltrix_uart::print("[pulse] IRQs enabled — timer should fire\r\n");
     veltrix_uart::print("[boot] Genesis milestone: independent start OK\r\n");
     veltrix_uart::print("[pulse] PULSE_READY\r\n");
@@ -236,6 +257,24 @@ fn kernel_takeover() -> ! {
         if nexus_ok {
             veltrix_uart::print("[nexus] NEXUS_READY\r\n");
         }
+    }
+
+    #[cfg(feature = "foundation")]
+    {
+        let f_ok = foundation_tests::run_foundation_suite(cur_sp);
+        if f_ok {
+            veltrix_uart::print("[foundation] FOUNDATION_READY\r\n");
+        }
+    }
+
+    #[cfg(feature = "stability_1h")]
+    {
+        foundation_tests::run_stability_loop();
+    }
+
+    #[cfg(all(feature = "interactive", not(feature = "stability_1h")))]
+    {
+        foundation_tests::launch_interactive_shell();
     }
 
     let mut last_report = 0u64;
@@ -276,6 +315,13 @@ fn kernel_takeover() -> ! {
 fn irq_bottom_half(id: u32) {
     if id == veltrix_gic::IRQ_VIRT_TIMER {
         veltrix_timer::on_interrupt();
+    } else if id == veltrix_uart::PL011_IRQ {
+        veltrix_uart::on_irq();
+    } else {
+        #[cfg(feature = "foundation")]
+        {
+            let _ = veltrix_virtio::on_irq(id);
+        }
     }
 }
 

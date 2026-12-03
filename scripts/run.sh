@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Boot Veltrix Kernel under QEMU aarch64 virt + UEFI (interactive).
+# Boot Veltrix Kernel under QEMU aarch64 virt + UEFI + VirtIO-MMIO disks (interactive).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=env.sh
@@ -9,6 +9,16 @@ ESP="$ROOT/esp"
 if [[ ! -f "$ESP/EFI/BOOT/BOOTAA64.EFI" ]]; then
   echo "ERROR: ESP missing BOOTAA64.EFI — run scripts/build.sh first" >&2
   exit 1
+fi
+
+BOOTFS="${VELTRIX_BOOTFS:-$ROOT/target/disks/bootfs.img}"
+DATAFS="${VELTRIX_DATAFS:-$ROOT/target/disks/data.img}"
+if [[ ! -f "$BOOTFS" ]]; then
+  python3 "$ROOT/scripts/mkbootfs.py" "$BOOTFS"
+fi
+if [[ ! -f "$DATAFS" ]]; then
+  mkdir -p "$(dirname "$DATAFS")"
+  dd if=/dev/zero of="$DATAFS" bs=512 count=4096 status=none
 fi
 
 WORKDIR="${VELTRIX_QEMU_WORKDIR:-$ROOT/target/qemu-run}"
@@ -32,7 +42,12 @@ exec "$VELTRIX_QEMU" \
   "${ACCEL[@]}" \
   -nographic \
   -serial mon:stdio \
+  -global virtio-mmio.force-legacy=false \
   -drive if=pflash,format=raw,readonly=on,file="$VELTRIX_EFI" \
   -drive if=pflash,format=raw,file="$VARS_RW" \
   -drive file="fat:rw:$ESP",format=raw,if=virtio \
+  -drive if=none,id=bootdisk,format=raw,readonly=on,file="$BOOTFS" \
+  -device virtio-blk-device,drive=bootdisk \
+  -drive if=none,id=datadisk,format=raw,file="$DATAFS" \
+  -device virtio-blk-device,drive=datadisk \
   "$@"

@@ -3,7 +3,7 @@ name = "veltrix-user-apps"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Veltrix Native Life 0.0.3 & Nexus 0.0.4 real EL0 ELF64 user programs and system services"
+description = "Veltrix Native Life 0.0.3, Nexus 0.0.4 & Foundation 0.0.5 real EL0 ELF64 user programs and system services"
 
 [dependencies]
 libveltrix = { path = "../libveltrix" }
@@ -63,3 +63,48 @@ path = "src/u_nexus_unpriv.rs"
 [[bin]]
 name = "u_nexus_recovery"
 path = "src/u_nexus_recovery.rs"
+
+# ---- Foundation 0.0.5 userspace services & external ELF64 programs ----
+[[bin]]
+name = "svc_vfs"
+path = "src/svc_vfs.rs"
+
+[[bin]]
+name = "v_init"
+path = "src/v_init.rs"
+
+[[bin]]
+name = "v_shell"
+path = "src/v_shell.rs"
+
+[[bin]]
+name = "u_ext_hello"
+path = "src/u_ext_hello.rs"
+
+[[bin]]
+name = "u_ext_calc"
+path = "src/u_ext_calc.rs"
+
+[[bin]]
+name = "u_ext_crash"
+path = "src/u_ext_crash.rs"
+
+[[bin]]
+name = "u_shm_server"
+path = "src/u_shm_server.rs"
+
+[[bin]]
+name = "u_shm_client"
+path = "src/u_shm_client.rs"
+
+[[bin]]
+name = "u_sec_peer"
+path = "src/u_sec_peer.rs"
+
+[[bin]]
+name = "u_sec_hardening"
+path = "src/u_sec_hardening.rs"
+
+[[bin]]
+name = "u_vfs_test"
+path = "src/u_vfs_test.rs"

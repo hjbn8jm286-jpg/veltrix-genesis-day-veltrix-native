@@ -3,10 +3,14 @@ name = "veltrix-nexus"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Veltrix Native Nexus 0.0.4 — native IPC, capability-based access control, service registry, and fault isolation"
+description = "Veltrix Native Nexus 0.0.4 + Foundation 0.0.5 — IPC, capabilities, V-SHM, block caps, process spawn, service registry, fault isolation"
 
 [dependencies]
 veltrix-abi = { path = "../abi" }
 veltrix-exception = { path = "../exception" }
+veltrix-pmm = { path = "../pmm" }
 veltrix-sched = { path = "../sched" }
+veltrix-timer = { path = "../timer" }
 veltrix-uart = { path = "../uart" }
+veltrix-virtio = { path = "../virtio" }
+veltrix-vmm = { path = "../vmm" }

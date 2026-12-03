@@ -298,6 +298,30 @@ impl PhysAllocator {
         unsafe { (*addr_of!(PMM)).as_ref().map(|p| p.pages).unwrap_or(0) }
     }
 
+    /// Runtime memory-ownership audit helper: returns true iff `addr`'s 4 KiB page is currently free in PMM.
+    pub fn is_free(addr: usize) -> bool {
+        let daif = irq_save();
+        let res = unsafe {
+            if let Some(pmm) = (*addr_of!(PMM)).as_ref() {
+                let page = addr & !(PAGE_SIZE - 1);
+                if page < pmm.base {
+                    false
+                } else {
+                    let idx = (page - pmm.base) / PAGE_SIZE;
+                    if idx >= pmm.pages {
+                        false
+                    } else {
+                        Self::is_bit_free(pmm.bits, idx)
+                    }
+                }
+            } else {
+                false
+            }
+        };
+        irq_restore(daif);
+        res
+    }
+
     pub fn reserve(addr: usize, len: usize) {
         let daif = irq_save();
         unsafe {

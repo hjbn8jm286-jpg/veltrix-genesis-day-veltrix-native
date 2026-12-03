@@ -293,4 +293,70 @@ mod tests {
         img[0] = 0;
         assert_eq!(parse_elf64(&img).unwrap_err(), ElfError::BadMagic);
     }
+
+    #[test]
+    fn rejects_wrong_arch_x86_64() {
+        let mut img = build_minimal_elf(0x0040_0000, 0x0040_0000, PF_R | PF_X);
+        img[18..20].copy_from_slice(&62u16.to_le_bytes()); // EM_X86_64
+        assert_eq!(parse_elf64(&img).unwrap_err(), ElfError::UnsupportedMachine);
+    }
+
+    #[test]
+    fn rejects_truncated_segment_and_filesz_gt_memsz() {
+        let mut img = build_minimal_elf(0x0040_0000, 0x0040_0000, PF_R | PF_X);
+        img[96..104].copy_from_slice(&4096u64.to_le_bytes()); // p_filesz > file len
+        img[104..112].copy_from_slice(&4096u64.to_le_bytes());
+        assert_eq!(parse_elf64(&img).unwrap_err(), ElfError::SegmentOutOfBounds);
+
+        let mut img2 = build_minimal_elf(0x0040_0000, 0x0040_0000, PF_R | PF_X);
+        img2[96..104].copy_from_slice(&32u64.to_le_bytes()); // filesz > memsz
+        img2[104..112].copy_from_slice(&16u64.to_le_bytes());
+        assert_eq!(parse_elf64(&img2).unwrap_err(), ElfError::SegmentFileszGtMemsz);
+    }
+
+    #[test]
+    fn fuzz_50000_adversarial_inputs_no_panic_strict_invariants() {
+        let base = build_minimal_elf(0x0040_0000, 0x0040_0000, PF_R | PF_X);
+        let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
+        let next_rng = |s: &mut u64| -> u64 {
+            *s ^= *s << 13;
+            *s ^= *s >> 7;
+            *s ^= *s << 17;
+            *s
+        };
+
+        let mut accepted = 0usize;
+        for iter in 0..50_000usize {
+            let mut buf = base;
+            let len = match iter % 5 {
+                0 => (next_rng(&mut state) as usize) % 256,
+                _ => 256,
+            };
+            // Mutate 1..8 random bytes
+            let mutations = 1 + ((next_rng(&mut state) as usize) % 8);
+            for _ in 0..mutations {
+                let idx = (next_rng(&mut state) as usize) % 256;
+                let val = (next_rng(&mut state) & 0xff) as u8;
+                buf[idx] = val;
+            }
+            if let Ok(parsed) = parse_elf64(&buf[..len]) {
+                accepted += 1;
+                // Every accepted ELF MUST strictly obey W^X, user VA bounds, and entry inside RX seg!
+                assert!(parsed.num_segments >= 1 && parsed.num_segments <= MAX_LOAD_SEGMENTS);
+                let mut entry_ok = false;
+                for seg in parsed.segments() {
+                    assert!(!(seg.is_writable() && seg.is_executable()), "W^X violated");
+                    assert!(seg.filesz <= seg.memsz);
+                    let end = seg.vaddr.checked_add(seg.memsz).unwrap();
+                    assert!(is_valid_user_range(seg.vaddr & !0xfff, (end + 0xfff) & !0xfff));
+                    if parsed.entry >= seg.vaddr && parsed.entry < end && seg.is_executable() {
+                        entry_ok = true;
+                    }
+                }
+                assert!(entry_ok, "entry outside executable segment");
+            }
+        }
+        // Sanity: fuzzer exercised both valid & rejected inputs without any panic
+        assert!(accepted > 0);
+    }
 }

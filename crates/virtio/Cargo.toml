@@ -1,0 +1,12 @@
+[package]
+name = "veltrix-virtio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Veltrix Native self-developed VirtIO 1.0 MMIO block driver (Foundation 0.0.5)"
+
+[dependencies]
+veltrix-pmm = { path = "../pmm" }
+veltrix-uart = { path = "../uart" }
+veltrix-gic = { path = "../gic" }
+veltrix-timer = { path = "../timer" }

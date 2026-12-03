@@ -1,6 +1,6 @@
 #![no_std]
 
-//! Veltrix Native kernel <-> userspace ABI (Life 0.0.3 & Nexus 0.0.4).
+//! Veltrix Native kernel <-> userspace ABI (Life 0.0.3, Nexus 0.0.4, Foundation 0.0.5).
 
 // ---- Life 0.0.3 core syscalls ----
 pub const SYS_WRITE: u64 = 1;
@@ -10,6 +10,7 @@ pub const SYS_SLEEP_MS: u64 = 4;
 pub const SYS_GETPID: u64 = 5;
 pub const SYS_GETTID: u64 = 6;
 pub const SYS_UPTIME_MS: u64 = 7;
+pub const SYS_CONSOLE_READ: u64 = 8;
 
 // ---- Nexus 0.0.4 IPC, capability, and service syscalls ----
 pub const SYS_EP_CREATE: u64 = 16;
@@ -21,6 +22,23 @@ pub const SYS_CAP_DERIVE: u64 = 21;
 pub const SYS_CAP_CLOSE: u64 = 22;
 pub const SYS_SVC_REGISTER: u64 = 24;
 pub const SYS_SVC_LOOKUP: u64 = 25;
+
+// ---- Foundation 0.0.5 V-SHM syscalls ----
+pub const SYS_SHM_CREATE: u64 = 32;
+pub const SYS_SHM_MAP: u64 = 33;
+pub const SYS_SHM_UNMAP: u64 = 34;
+pub const SYS_SHM_INFO: u64 = 35;
+
+// ---- Foundation 0.0.5 VirtIO Block syscalls ----
+pub const SYS_BLK_INFO: u64 = 40;
+pub const SYS_BLK_READ: u64 = 41;
+pub const SYS_BLK_WRITE: u64 = 42;
+
+// ---- Foundation 0.0.5 Process / Loader / Telemetry syscalls ----
+pub const SYS_PROC_SPAWN_SHM: u64 = 48;
+pub const SYS_PROC_WAIT: u64 = 49;
+pub const SYS_PROC_KILL: u64 = 50;
+pub const SYS_SYSINFO: u64 = 51;
 
 // ---- Standard negative errno values ----
 pub const E_OK: i64 = 0;
@@ -35,18 +53,56 @@ pub const E_PIPE: i64 = -8;
 pub const E_EXISTS: i64 = -9;
 pub const E_BADCAP: i64 = -10;
 pub const E_TIMEOUT: i64 = -11;
+pub const E_IO: i64 = -12;
+pub const E_NOSPC: i64 = -13;
+pub const E_BUSY: i64 = -14;
+pub const E_OVERFLOW: i64 = -15;
 
-// ---- Capability rights bitmask (Nexus 0.0.4) ----
+// ---- Capability rights bitmask ----
 pub const RIGHT_SEND: u32 = 1 << 0;
 pub const RIGHT_RECV: u32 = 1 << 1;
 pub const RIGHT_GRANT: u32 = 1 << 2;
 pub const RIGHT_CONSOLE: u32 = 1 << 3;
 pub const RIGHT_SVC_REGISTER: u32 = 1 << 4;
 pub const RIGHT_SVC_LOOKUP: u32 = 1 << 5;
-pub const RIGHT_ALL: u32 =
-    RIGHT_SEND | RIGHT_RECV | RIGHT_GRANT | RIGHT_CONSOLE | RIGHT_SVC_REGISTER | RIGHT_SVC_LOOKUP;
+pub const RIGHT_SHM_READ: u32 = 1 << 6;
+pub const RIGHT_SHM_WRITE: u32 = 1 << 7;
+pub const RIGHT_BLK_READ: u32 = 1 << 8;
+pub const RIGHT_BLK_WRITE: u32 = 1 << 9;
+pub const RIGHT_PROC_SPAWN: u32 = 1 << 10;
+pub const RIGHT_PROC_MANAGE: u32 = 1 << 11;
+
+pub const RIGHT_ALL: u32 = RIGHT_SEND
+    | RIGHT_RECV
+    | RIGHT_GRANT
+    | RIGHT_CONSOLE
+    | RIGHT_SVC_REGISTER
+    | RIGHT_SVC_LOOKUP
+    | RIGHT_SHM_READ
+    | RIGHT_SHM_WRITE
+    | RIGHT_BLK_READ
+    | RIGHT_BLK_WRITE
+    | RIGHT_PROC_SPAWN
+    | RIGHT_PROC_MANAGE;
 
 pub const CAP_NONE: u32 = u32::MAX;
+
+// ---- SHM map flags ----
+pub const SHM_MAP_READ: u32 = 1 << 0;
+pub const SHM_MAP_WRITE: u32 = 1 << 1;
+
+// ---- Child grant bitmask for SYS_PROC_SPAWN_SHM ----
+pub const SPAWN_GRANT_SVC_LOOKUP: u64 = 1 << 0;
+pub const SPAWN_GRANT_SVC_REGISTER: u64 = 1 << 1;
+pub const SPAWN_GRANT_CONSOLE: u64 = 1 << 2;
+pub const SPAWN_GRANT_BLK0_RO: u64 = 1 << 3;
+pub const SPAWN_GRANT_BLK1_RW: u64 = 1 << 4;
+
+// ---- SYS_SYSINFO kinds ----
+pub const SYSINFO_MEM: u64 = 1;
+pub const SYSINFO_PROC: u64 = 2;
+pub const SYSINFO_SERVICE: u64 = 3;
+pub const SYSINFO_VERSION: u64 = 4;
 
 /// Fixed-size zero-allocation IPC message envelope passed across EL0 <-> EL1.
 #[repr(C)]
@@ -95,4 +151,189 @@ impl IpcMsg {
         let n = (self.len as usize).min(self.data.len());
         &self.data[..n]
     }
+}
+
+/// Shared memory object metadata returned by `SYS_SHM_INFO`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct ShmInfo {
+    pub size_bytes: u64,
+    pub num_pages: u32,
+    pub rights: u32,
+    pub map_count: u32,
+    pub handle_refs: u32,
+}
+
+impl ShmInfo {
+    pub const fn empty() -> Self {
+        Self {
+            size_bytes: 0,
+            num_pages: 0,
+            rights: 0,
+            map_count: 0,
+            handle_refs: 0,
+        }
+    }
+}
+
+/// Block device metadata returned by `SYS_BLK_INFO`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct BlkInfo {
+    pub capacity_sectors: u64,
+    pub sector_size: u32,
+    pub read_only: u32,
+    pub device_id: u32,
+    pub _pad: u32,
+}
+
+impl BlkInfo {
+    pub const fn empty() -> Self {
+        Self {
+            capacity_sectors: 0,
+            sector_size: 512,
+            read_only: 0,
+            device_id: 0,
+            _pad: 0,
+        }
+    }
+}
+
+/// Live kernel memory statistics returned by `SYS_SYSINFO(SYSINFO_MEM, ...)`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct MemInfo {
+    pub total_pages: u64,
+    pub free_pages: u64,
+    pub page_size: u64,
+    pub shm_objects: u32,
+    pub shm_pages: u32,
+    pub active_procs: u32,
+    pub active_threads: u32,
+}
+
+impl MemInfo {
+    pub const fn empty() -> Self {
+        Self {
+            total_pages: 0,
+            free_pages: 0,
+            page_size: 4096,
+            shm_objects: 0,
+            shm_pages: 0,
+            active_procs: 0,
+            active_threads: 0,
+        }
+    }
+}
+
+/// Live process descriptor returned by `SYS_SYSINFO(SYSINFO_PROC, slot, ...)`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct ProcInfo {
+    pub pid: u32,
+    pub state: u32, // 0=Empty, 1=Alive, 2=Exited, 3=Faulted
+    pub is_kernel: u32,
+    pub exit_code: i32,
+    pub run_ticks: u64,
+    pub name: [u8; 32],
+}
+
+impl ProcInfo {
+    pub const fn empty() -> Self {
+        Self {
+            pid: 0,
+            state: 0,
+            is_kernel: 0,
+            exit_code: 0,
+            run_ticks: 0,
+            name: [0; 32],
+        }
+    }
+}
+
+/// Live service descriptor returned by `SYS_SYSINFO(SYSINFO_SERVICE, slot, ...)`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct SvcInfo {
+    pub used: u32,
+    pub owner_pid: u32,
+    pub name_len: u32,
+    pub _pad: u32,
+    pub name: [u8; 32],
+}
+
+impl SvcInfo {
+    pub const fn empty() -> Self {
+        Self {
+            used: 0,
+            owner_pid: 0,
+            name_len: 0,
+            _pad: 0,
+            name: [0; 32],
+        }
+    }
+}
+
+/// Kernel version descriptor returned by `SYS_SYSINFO(SYSINFO_VERSION, ...)`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct VersionInfo {
+    pub version: [u8; 16],
+    pub codename: [u8; 16],
+    pub arch: [u8; 16],
+}
+
+impl VersionInfo {
+    pub const fn empty() -> Self {
+        Self {
+            version: [0; 16],
+            codename: [0; 16],
+            arch: [0; 16],
+        }
+    }
+}
+
+// ---- V-FS IPC protocol opcodes (userspace service "veltrix.vfs") ----
+pub const VFS_OP_OPEN: u64 = 1;
+pub const VFS_OP_READ_SHM: u64 = 2;
+pub const VFS_OP_WRITE_SHM: u64 = 3;
+pub const VFS_OP_SEEK: u64 = 4;
+pub const VFS_OP_CLOSE: u64 = 5;
+pub const VFS_OP_LISTDIR: u64 = 6;
+pub const VFS_OP_CREATE: u64 = 7;
+pub const VFS_OP_UNLINK: u64 = 8;
+pub const VFS_OP_MKDIR: u64 = 9;
+pub const VFS_OP_STAT: u64 = 10;
+pub const VFS_OP_SYNC: u64 = 11;
+pub const VFS_OP_VOLUME_INFO: u64 = 12;
+
+pub const VFS_FLAG_FILE: u32 = 1 << 0;
+pub const VFS_FLAG_DIR: u32 = 1 << 1;
+pub const VFS_FLAG_EXEC: u32 = 1 << 2;
+pub const VFS_FLAG_READONLY: u32 = 1 << 3;
+
+// ---- V-Init IPC protocol opcodes (userspace service "veltrix.init") ----
+pub const INIT_OP_STATUS: u64 = 1;
+pub const INIT_OP_RUN_ELF: u64 = 2;
+pub const INIT_OP_SVC_STATE: u64 = 3;
+pub const INIT_OP_PING: u64 = 4;
+
+/// Deterministic CRC32 (IEEE 802.3 polynomial 0xEDB88320) shared by host tools & V-FS.
+pub fn crc32(data: &[u8]) -> u32 {
+    let mut crc: u32 = 0xFFFF_FFFF;
+    let mut i = 0;
+    while i < data.len() {
+        crc ^= data[i] as u32;
+        let mut b = 0;
+        while b < 8 {
+            if (crc & 1) != 0 {
+                crc = (crc >> 1) ^ 0xEDB8_8320;
+            } else {
+                crc >>= 1;
+            }
+            b += 1;
+        }
+        i += 1;
+    }
+    !crc
 }

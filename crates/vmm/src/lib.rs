@@ -1,10 +1,11 @@
 #![no_std]
 
-//! ARM64 4K translation (TTBR0_EL1) with EL1 kernel identity map + per-process EL0 AddressSpace.
+//! ARM64 4K translation (TTBR0_EL1) with EL1 kernel identity map + per-process EL0 AddressSpace,
+//! VirtIO-MMIO EL1-only device mapping, shared-memory page mapping/unmapping, and ASID wrap TLB flush.
 
 use core::arch::asm;
 use core::ptr::{read_volatile, write_volatile};
-use core::sync::atomic::{AtomicU16, Ordering};
+use core::sync::atomic::{AtomicU16, AtomicU64, Ordering};
 use veltrix_pmm::{PhysAllocator, PAGE_SIZE};
 use veltrix_uart;
 
@@ -24,17 +25,22 @@ const PTE_UXN: u64 = 1 << 54; // Unprivileged (EL0) Execute Never
 const BLOCK_2M: usize = 2 * 1024 * 1024;
 const ADDR_MASK_4K: u64 = 0x0000_FFFF_FFFF_F000;
 
-/// User virtual address windows (strictly disjoint from MMIO 0x0800_0000..0x0A00_0000 and DRAM >= 0x4000_0000).
+/// User virtual address windows (strictly disjoint from MMIO 0x0800_0000..0x0A20_0000 and DRAM >= 0x4000_0000).
 pub const USER_VA_MIN: usize = 0x0000_0000_0001_0000;
 pub const USER_VA_LOW_MAX: usize = 0x0000_0000_07FF_0000;
 pub const USER_VA_HIGH_MIN: usize = 0x0000_0000_1000_0000;
 pub const USER_VA_HIGH_MAX: usize = 0x0000_0000_3FFF_0000;
+
+/// Auto-allocation window for V-SHM mappings inside each user AddressSpace.
+pub const USER_SHM_BASE: usize = 0x0000_0000_2000_0000;
+pub const USER_SHM_END: usize = 0x0000_0000_3C00_0000;
 
 static mut ROOT_TABLE: usize = 0;
 static mut KERNEL_L1: usize = 0;
 static mut KERNEL_DEV_L2: usize = 0;
 static mut NOACCESS_VA: usize = 0;
 static NEXT_ASID: AtomicU16 = AtomicU16::new(1);
+pub static ASID_WRAPS: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PageFlags {
@@ -84,10 +90,10 @@ pub unsafe fn init_identity(ram_start: usize, ram_end: usize) -> Result<(), ()> 
     zero_page(l0);
     ROOT_TABLE = l0;
 
-    // Devices: UART + GIC window (0x0800_0000..0x0A00_0000) as EL1-only 2MiB device blocks.
-    veltrix_uart::print("[vmm] map devices\r\n");
+    // Devices: GIC + PL011 UART + VirtIO-MMIO (0x0800_0000..0x0A20_0000) as EL1-only 2MiB device blocks.
+    veltrix_uart::print("[vmm] map devices (GIC+UART+VirtIO-MMIO)\r\n");
     let mut da = 0x0800_0000usize;
-    let dend = 0x0A00_0000usize;
+    let dend = 0x0A20_0000usize;
     while da < dend {
         map_block_2m(l0, da, da, true)?;
         da += BLOCK_2M;
@@ -127,7 +133,7 @@ pub unsafe fn init_identity(ram_start: usize, ram_end: usize) -> Result<(), ()> 
     asm!("msr ttbr0_el1, {0}", in(reg) l0 as u64);
     asm!("msr ttbr1_el1, {0}", in(reg) 0u64);
     asm!("isb");
-    asm!("tlbi vmalle1");
+    asm!("tlbi vmalle1is");
     asm!("dsb sy");
     asm!("isb");
 
@@ -137,7 +143,7 @@ pub unsafe fn init_identity(ram_start: usize, ram_end: usize) -> Result<(), ()> 
     sctlr &= !((1 << 1) | (1 << 19)); // clear A, WXN
     asm!("msr sctlr_el1, {0}", in(reg) sctlr);
     asm!("isb");
-    asm!("tlbi vmalle1");
+    asm!("tlbi vmalle1is");
     asm!("dsb sy");
     asm!("isb");
 
@@ -147,6 +153,29 @@ pub unsafe fn init_identity(ram_start: usize, ram_end: usize) -> Result<(), ()> 
 
 pub fn kernel_ttbr0() -> u64 {
     unsafe { ROOT_TABLE as u64 }
+}
+
+/// Full inner-shareable TLB flush (safe for both UP and SMP).
+#[inline]
+pub fn flush_tlb_all() {
+    unsafe {
+        asm!("dsb ishst", options(nostack, preserves_flags));
+        asm!("tlbi vmalle1is", options(nostack, preserves_flags));
+        asm!("dsb ish", options(nostack, preserves_flags));
+        asm!("isb", options(nostack, preserves_flags));
+    }
+}
+
+/// Flush TLB entries for a specific ASID across the inner-shareable domain.
+#[inline]
+pub fn flush_tlb_asid(asid: u16) {
+    let val = (asid as u64) << 48;
+    unsafe {
+        asm!("dsb ishst", options(nostack, preserves_flags));
+        asm!("tlbi aside1is, {0}", in(reg) val, options(nostack, preserves_flags));
+        asm!("dsb ish", options(nostack, preserves_flags));
+        asm!("isb", options(nostack, preserves_flags));
+    }
 }
 
 /// Switch active TTBR0_EL1 (ASID + L0 PA) with full TLB synchronization.
@@ -160,7 +189,7 @@ pub fn activate_ttbr0(ttbr0: u64) {
         asm!("dsb ish", options(nostack, preserves_flags));
         asm!("msr ttbr0_el1, {0}", in(reg) ttbr0, options(nostack, preserves_flags));
         asm!("isb", options(nostack, preserves_flags));
-        asm!("tlbi vmalle1", options(nostack, preserves_flags));
+        asm!("tlbi vmalle1is", options(nostack, preserves_flags));
         asm!("dsb sy", options(nostack, preserves_flags));
         asm!("isb", options(nostack, preserves_flags));
     }
@@ -182,8 +211,8 @@ pub fn sync_icache_range(pa: usize, len: usize) {
     }
 }
 
-const MAX_PT_PAGES: usize = 32;
-const MAX_USER_PAGES: usize = 64;
+const MAX_PT_PAGES: usize = 48;
+const MAX_USER_PAGES: usize = 256; // Up to 1 MiB per process private image
 
 /// Independent per-process virtual address space (own L0/L1/L2/L3 + ASID).
 pub struct AddressSpace {
@@ -249,8 +278,8 @@ impl AddressSpace {
                 (l1 as *mut u64).add(0),
                 (l2_low as u64) | PTE_VALID | PTE_TABLE,
             );
-            // Copy EL1-only device block entries (0x0800_0000..0x0A00_0000 => L2 indices 0x40..0x50)
-            for i in 0x40..0x50 {
+            // Copy EL1-only device block entries (0x0800_0000..0x0A20_0000 => L2 indices 0x40..0x51)
+            for i in 0x40..0x51 {
                 let ent = read_volatile((KERNEL_DEV_L2 as *const u64).add(i));
                 if ent != 0 {
                     write_volatile((l2_low as *mut u64).add(i), ent);
@@ -258,11 +287,17 @@ impl AddressSpace {
             }
         }
 
-        let mut asid = NEXT_ASID.fetch_add(1, Ordering::Relaxed);
+        let mut asid = NEXT_ASID.fetch_add(1, Ordering::AcqRel);
         if asid == 0 || asid >= 255 {
-            NEXT_ASID.store(1, Ordering::Relaxed);
+            NEXT_ASID.store(1, Ordering::Release);
             asid = 1;
+            ASID_WRAPS.fetch_add(1, Ordering::Relaxed);
+            // Flush TLB globally on ASID wrap so stale translations can never alias.
+            flush_tlb_all();
         }
+        // Always flush the assigned ASID before first use.
+        flush_tlb_asid(asid);
+
         space.l0_pa = l0;
         space.asid = asid;
         space.track_pt(l0)?;
@@ -303,6 +338,7 @@ impl AddressSpace {
     }
 
     /// Map an existing 4 KiB physical page `pa` at `va` in this user address space.
+    /// Fails if `va` is already mapped (prevents silent overwrite of existing mappings).
     pub fn map_user_page(
         &mut self,
         va: usize,
@@ -319,9 +355,6 @@ impl AddressSpace {
         // Strict W^X enforcement.
         if flags.write && flags.exec {
             return Err(());
-        }
-        if owned {
-            self.track_user(pa)?;
         }
 
         let i0 = (va >> 39) & 0x1ff;
@@ -356,6 +389,14 @@ impl AddressSpace {
                 page
             };
 
+            let existing = read_volatile((l3 as *const u64).add(i3));
+            if (existing & PTE_VALID) != 0 {
+                return Err(());
+            }
+            if owned {
+                self.track_user(pa)?;
+            }
+
             // L3 4 KiB page descriptor: VALID | TABLE(=page) | AF | SH_INNER | NG | MEM | PXN
             let mut attr = PTE_VALID
                 | PTE_TABLE
@@ -377,6 +418,69 @@ impl AddressSpace {
             asm!("dsb ishst", options(nostack, preserves_flags));
         }
         Ok(())
+    }
+
+    /// Unmap a 4 KiB user page at `va` (does NOT free the physical page; caller manages SHM ownership).
+    /// Returns the previously mapped physical address on success.
+    pub fn unmap_user_page(&mut self, va: usize) -> Option<usize> {
+        if self.l0_pa == 0 || va % PAGE_SIZE != 0 || !is_user_va(va) {
+            return None;
+        }
+        let i0 = (va >> 39) & 0x1ff;
+        let i1 = (va >> 30) & 0x1ff;
+        let i2 = (va >> 21) & 0x1ff;
+        let i3 = (va >> 12) & 0x1ff;
+        if i0 != 0 || i1 != 0 {
+            return None;
+        }
+        unsafe {
+            let l1_ent = read_volatile((self.l0_pa as *const u64).add(0));
+            if (l1_ent & (PTE_VALID | PTE_TABLE)) != (PTE_VALID | PTE_TABLE) {
+                return None;
+            }
+            let l1 = (l1_ent & ADDR_MASK_4K) as usize;
+            let l2_ent = read_volatile((l1 as *const u64).add(0));
+            if (l2_ent & (PTE_VALID | PTE_TABLE)) != (PTE_VALID | PTE_TABLE) {
+                return None;
+            }
+            let l2 = (l2_ent & ADDR_MASK_4K) as usize;
+            let l3_ent = read_volatile((l2 as *const u64).add(i2));
+            if (l3_ent & (PTE_VALID | PTE_TABLE)) != (PTE_VALID | PTE_TABLE) {
+                return None;
+            }
+            let l3 = (l3_ent & ADDR_MASK_4K) as usize;
+            let pte = read_volatile((l3 as *const u64).add(i3));
+            if (pte & PTE_VALID) == 0 {
+                return None;
+            }
+            write_volatile((l3 as *mut u64).add(i3), 0);
+            flush_tlb_asid(self.asid);
+            Some((pte & ADDR_MASK_4K) as usize)
+        }
+    }
+
+    /// Find a contiguous unmapped VA range of `num_pages` inside `USER_SHM_BASE..USER_SHM_END`.
+    pub fn find_free_shm_va(&self, num_pages: usize) -> Option<usize> {
+        if num_pages == 0 {
+            return None;
+        }
+        let need_bytes = num_pages.checked_mul(PAGE_SIZE)?;
+        let mut base = USER_SHM_BASE;
+        while base + need_bytes <= USER_SHM_END {
+            let mut ok = true;
+            for i in 0..num_pages {
+                if self.translate_user(base + i * PAGE_SIZE).is_some() {
+                    ok = false;
+                    // Jump past this occupied page + 1 guard page
+                    base = base + (i + 2) * PAGE_SIZE;
+                    break;
+                }
+            }
+            if ok {
+                return Some(base);
+            }
+        }
+        None
     }
 
     /// Translate a user virtual address and return `(physical_addr, PageFlags)`.
@@ -477,8 +581,10 @@ impl AddressSpace {
         if self.l0_pa == 0 {
             return;
         }
+        let old_asid = self.asid;
         // Switch away to kernel TTBR0 if this space happens to be active.
         activate_ttbr0(kernel_ttbr0());
+        flush_tlb_asid(old_asid);
         for i in 0..self.user_count {
             let pa = self.user_pages[i];
             if pa != 0 {
