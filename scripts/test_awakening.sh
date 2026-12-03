@@ -130,6 +130,14 @@ sys.exit(0 if done else 1)
     '\[vmail:net\] PASS reject_nonsynth' \
     '\[vmail:net\] PASS nosys' \
     '\[vmail:rx\] PASS synth_recv' \
+    '\[tls:srv\] listening 0.0.0.0:7443' \
+    '\[tls:test\] PASS loopback_tls13_8k' \
+    '\[tls:test\] PASS reject_spoofed_sni' \
+    '\[tls:test\] PASS reject_wrong_ca' \
+    '\[tls:test\] PASS reject_plaintext_downgrade' \
+    '\[tls:test\] PASS zero_heap_leak' \
+    '\[tls:test\] TLS_LOOPBACK_ALL_PASS' \
+    '\[tls:srv\] PASS server_clean_exit' \
     'Veltrix OS 0.1.0 (Awakening)' \
     '\[config\] saved hostname=veltrix-alpha-node1' \
     '\[pkg\] installed hello_app -> /data/apps/hello_app' \

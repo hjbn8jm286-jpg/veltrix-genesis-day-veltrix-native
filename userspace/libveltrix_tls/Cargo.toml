@@ -1,0 +1,10 @@
+[package]
+name = "libveltrix-tls"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Veltrix Native EL0 TLS 1.3 transport adapter over V-SHM TCP and VirtIO-RNG CSPRNG"
+
+[dependencies]
+libveltrix = { path = "../libveltrix" }
+veltrix-tls = { path = "../../crates/tls" }

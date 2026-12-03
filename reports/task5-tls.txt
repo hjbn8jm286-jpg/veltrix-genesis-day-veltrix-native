@@ -1,0 +1,30 @@
+Task 5: TLS 1.3 Secure Transport (no_std rustls + RustCrypto + QEMU Verified)
+Date: 2026-12-04 (UTC+8)
+Branch: net-foundation-0.1
+Environment: QEMU 11.1.3 aarch64 HVF (virt,gic-version=3 + EDK2) — virtualized ARM64 only
+
+1) Host Unit & Cross-Target Checks
+   - cargo test -p veltrix-tls --target aarch64-apple-darwin: 11 passed, 0 failed
+   - cargo check -p veltrix-tls --target aarch64-unknown-none: OK (no_std)
+
+2) ./scripts/test_tls.sh
+   Result: tls_e2e_pass=24 tls_e2e_fail=0 mitm_flipped=1
+   Raw log: reports/tls-e2e-20261204-034115.txt
+   - Suite A (QEMU VOS EL0 <-> Host OpenSSL 4.1.1):
+     * TLS 1.3 interop (HTTP/1.0 200 ok, 4096 B) PASS
+     * Reject Rogue CA / Wrong Hostname / Expired Cert / Plaintext Downgrade / MITM 1-bit tamper PASS
+     * heap_live=0 (peak=20816 B), socks=0 waiters=0
+   - Suite B (Two Independent QEMU VMs over WireRelay):
+     * 8 KiB TLS 1.3 encrypted transfer PASS
+     * Reject Spoofed SNI / Wrong CA / Plaintext Trap / L2 Wire 1-bit MITM (mitm_flipped=1) PASS
+     * Client & Server heap_live=0, both VMs socks=0 waiters=0
+
+3) ./scripts/test_rng_failclosed.sh
+   Result: rng_pass=15 rng_fail=0
+   Raw log: reports/rng-failclosed-20261204-033541.txt
+   - Verified QEMU without -device virtio-rng-device refuses TLS 1.3 handshake (FailedToGetRandomBytes)
+
+4) Full Regression Checks
+   - ./scripts/test_awakening.sh 1: PASS (awakening_pass=1 awakening_fail=0 dist_ok=1, leaked=0)
+   - ./scripts/test_vmail.sh 1: PASS (boot_pass=1 boot_fail=0 persist_ok=1, 56 markers + persistence + tamper)
+   - ./scripts/test_net_two_vm.sh: PASS (net2vm_pass=45 net2vm_fail=0, rst_seen=0)

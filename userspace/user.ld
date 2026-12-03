@@ -18,7 +18,7 @@ SECTIONS {
         *(.rodata .rodata.*)
     } :rodata
 
-    . = 0x00410000;
+    . = MAX(0x00410000, ALIGN(4096));
     .data : ALIGN(4096) {
         *(.data .data.*)
     } :data

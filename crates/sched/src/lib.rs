@@ -23,7 +23,7 @@ use veltrix_vmm::{activate_ttbr0, kernel_ttbr0, sync_icache_range, AddressSpace,
 pub const MAX_PROCS: usize = 32;
 pub const MAX_THREADS: usize = 64;
 pub const KSTACK_PAGES: usize = 4; // 16 KiB per thread
-pub const USER_STACK_PAGES: usize = 4; // 16 KiB per user process
+pub const USER_STACK_PAGES: usize = 16; // 64 KiB per user process (supports TLS 1.3 stacks safely)
 pub const USER_STACK_TOP: usize = 0x0080_0000;
 pub const DEFAULT_TIME_SLICE: u8 = 2; // 2 timer ticks (20ms at 100Hz)
 

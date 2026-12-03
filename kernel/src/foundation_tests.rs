@@ -261,13 +261,49 @@ fn read_bootfs_file(path: &str, out: &mut [u8]) -> Option<usize> {
     None
 }
 
+fn bootfs_file_size(path: &str) -> Option<usize> {
+    let mut sec = [0u8; SECTOR_SIZE];
+    veltrix_virtio::read_sectors(0, 0, &mut sec).ok()?;
+    if &sec[0..8] != b"VFS0VELT" {
+        return None;
+    }
+    let count = u32::from_le_bytes([sec[12], sec[13], sec[14], sec[15]]) as usize;
+    let dir_secs = (count + 7) / 8;
+    for s in 0..dir_secs {
+        veltrix_virtio::read_sectors(0, 1 + s as u64, &mut sec).ok()?;
+        for k in 0..8 {
+            let idx = s * 8 + k;
+            if idx >= count {
+                return None;
+            }
+            let off = k * 64;
+            let nbuf = &sec[off..off + 40];
+            let nlen = nbuf.iter().position(|&b| b == 0).unwrap_or(40);
+            if &nbuf[..nlen] == path.as_bytes() {
+                let size = u32::from_le_bytes([
+                    sec[off + 48],
+                    sec[off + 49],
+                    sec[off + 50],
+                    sec[off + 51],
+                ]) as usize;
+                return Some(size);
+            }
+        }
+    }
+    None
+}
+
 pub(crate) fn spawn_disk_elf(
     path: &str,
     name: &str,
     svc_rights: u32,
     console: bool,
 ) -> Option<u32> {
-    let pages = 32; // 128 KiB scratch buffer from PMM, freed immediately
+    let file_sz = bootfs_file_size(path)?;
+    if file_sz == 0 || file_sz > 640 * 1024 {
+        return None;
+    }
+    let pages = ((file_sz + 4095) / 4096).max(32); // dynamic scratch buffer from PMM, freed immediately
     let pa = PhysAllocator::alloc_contiguous(pages)?;
     let buf = unsafe { core::slice::from_raw_parts_mut(pa as *mut u8, pages * 4096) };
     let res = if let Some(sz) = read_bootfs_file(path, buf) {

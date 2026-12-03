@@ -6,6 +6,9 @@ use core::arch::asm;
 use core::panic::PanicInfo;
 pub use veltrix_abi::*;
 
+pub mod heap;
+pub mod net_io;
+
 #[inline(always)]
 pub fn syscall0(nr: u64) -> i64 {
     let ret: i64;

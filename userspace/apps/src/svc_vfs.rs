@@ -21,7 +21,7 @@ const DATA_BITMAP_START: u64 = 10;
 const DATA_BITMAP_SECTORS: usize = 2; // 1024 bytes = 8192 sectors addressable
 const DATA_BLOCKS_START: u32 = 16;
 const MAX_OPEN_FDS: usize = 32;
-const MAX_FILE_BYTES: usize = 256 * 1024; // 256 KiB
+const MAX_FILE_BYTES: usize = 640 * 1024; // 640 KiB
 
 #[derive(Clone, Copy)]
 struct BootEntry {

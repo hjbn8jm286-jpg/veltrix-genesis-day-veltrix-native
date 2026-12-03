@@ -90,7 +90,7 @@ impl InitState {
     /// F03 V-Loader: Read external ELF64 from V-FS into a V-SHM object and spawn via kernel validator.
     fn load_and_spawn(&mut self, name: &str, path: &str, grants: u64) -> Result<u32, i64> {
         let (fd, size, _flags) = vfs_open(self.vfs_ep, path)?;
-        if size == 0 || size > 256 * 1024 {
+        if size == 0 || size > 640 * 1024 {
             let _ = vfs_close(self.vfs_ep, fd);
             return Err(E_INVAL);
         }

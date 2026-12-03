@@ -33,7 +33,7 @@ pub const MAX_PENDING_REPLIES: usize = 64;
 pub const MAX_SERVICES: usize = 16;
 
 pub const MAX_SHM_OBJS: usize = 32;
-pub const MAX_SHM_PAGES: usize = 64; // Up to 256 KiB per SHM object
+pub const MAX_SHM_PAGES: usize = 160; // Up to 640 KiB per SHM object
 pub const MAX_SHM_MAPS: usize = 64;
 
 pub static IPC_SENDS: AtomicU64 = AtomicU64::new(0);

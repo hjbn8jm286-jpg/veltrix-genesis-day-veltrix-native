@@ -2,7 +2,9 @@
 resolver = "2"
 members = [
   "libveltrix",
+  "libveltrix_tls",
   "apps",
+  "apps_tls",
 ]
 
 [workspace.package]
@@ -16,6 +18,21 @@ lto = true
 panic = "abort"
 codegen-units = 1
 strip = "symbols"
+
+[profile.release.package.veltrix-tls]
+opt-level = "z"
+
+[profile.release.package.veltrix-tls-apps]
+opt-level = "z"
+
+[profile.release.package.rustls]
+opt-level = "z"
+
+[profile.release.package.rustls-webpki]
+opt-level = "z"
+
+[profile.release.package.p256]
+opt-level = "z"
 
 [profile.dev]
 panic = "abort"

@@ -5,6 +5,7 @@ target = "aarch64-unknown-none"
 rustflags = [
   "-C", "link-arg=-Tuser.ld",
   "-C", "link-arg=--build-id=none",
+  "-C", "link-arg=-s",
   "-C", "link-arg=-z",
   "-C", "link-arg=max-page-size=4096",
   "-C", "relocation-model=static",

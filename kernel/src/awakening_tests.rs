@@ -270,6 +270,21 @@ pub fn run_awakening_suite() -> bool {
         } else {
             shell_ok = false;
         }
+        if let Some(tspid) = spawn_disk_elf("/bin/u_tls_srv", "u_tls_srv", RIGHT_SVC_LOOKUP, true) {
+            sleep_ms(500);
+            if let Some(tcpid) = spawn_disk_elf("/bin/u_tls_test", "u_tls_test", RIGHT_SVC_LOOKUP, true) {
+                if !wait_proc(tcpid, 20_000) {
+                    shell_ok = false;
+                }
+            } else {
+                shell_ok = false;
+            }
+            if !wait_proc(tspid, 10_000) {
+                shell_ok = false;
+            }
+        } else {
+            shell_ok = false;
+        }
     }
 
     // 5. Clean teardown & zero-leak check

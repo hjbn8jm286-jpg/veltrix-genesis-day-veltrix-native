@@ -146,6 +146,10 @@ try:
         vm.expect('passphrase', 15); vm.send('SharedRngPass2!\n'); vm.send('SharedRngPass2!\n')
         check('Case B: V-Mail REFUSES sealing without trusted entropy', vm.expect('vmail: ERR no trusted entropy (CSPRNG offline)', 30))
         vm.expect('veltrix> ', 15)
+
+        vm.send('run /bin/u_tls_test\n')
+        check('Case B: TLS 1.3 handshake REFUSED without trusted entropy', vm.expect('[tls:test] NO_RNG_PASS', 25))
+        vm.expect('veltrix> ', 15)
 finally:
     log_off = vm.text()
     vm.kill()
