@@ -436,9 +436,34 @@ pub fn run_foundation_suite(boot_sp: usize) -> bool {
     };
     all_ok &= vfs_ok;
 
+    // 6b. V-Mail native EL0 service integration (local sealed envelopes, ACL isolation, V-SHM, V-FS persistence)
+    let vmail_test = spawn_disk_elf("/bin/u_vmail_test", "u_vmail_test", RIGHT_SVC_LOOKUP, false);
+    let vmail_ok = if let Some(vp) = vmail_test {
+        let vex = wait_process(vp, 15_000);
+        reap_dead();
+        let (live_shm, live_pages) = shm_live_counts();
+        let pass = matches!(vex, Some(ref e) if !e.faulted && e.exit_code == 0)
+            && live_shm == 0
+            && live_pages == 0;
+        if pass {
+            veltrix_uart::print("[foundation] PASS vmail_native_service_and_isolation leaked=0\r\n");
+        } else {
+            veltrix_uart::print("[foundation] FAIL vmail_native_service_and_isolation live_shm=");
+            print_u64(live_shm as u64);
+            veltrix_uart::print(" live_pages=");
+            print_u64(live_pages as u64);
+            veltrix_uart::print("\r\n");
+        }
+        pass
+    } else {
+        veltrix_uart::print("[foundation] FAIL spawn u_vmail_test\r\n");
+        false
+    };
+    all_ok &= vmail_ok;
+
     // 7. F06: Real Userspace Interactive V-Shell loaded from `/bin/v_shell` on VirtIO disk!
-    // Feed real live commands through PL011 RX ring covering all 10 required commands + writable FS.
-    let shell_script = b"help\nversion\nuptime\nmem\nps\nservices\nls /\nls /boot\nls /bin\nls /data\ncat /boot/motd.txt\nwrite /data/shell_note.txt veltrix_shell_live\ncat /data/shell_note.txt\nstat /data/shell_note.txt\nrm /data/shell_note.txt\nrun /bin/u_ext_hello\nclear\nexit\n";
+    // Feed real live commands through PL011 RX ring covering all required commands + writable FS + V-Mail status.
+    let shell_script = b"help\nversion\nuptime\nmem\nps\nservices\nvmail status\nls /\nls /boot\nls /bin\nls /data\ncat /boot/motd.txt\nwrite /data/shell_note.txt veltrix_shell_live\ncat /data/shell_note.txt\nstat /data/shell_note.txt\nrm /data/shell_note.txt\nrun /bin/u_ext_hello\nclear\nexit\n";
     veltrix_uart::inject_rx(shell_script);
     let sh_pid = spawn_disk_elf("/bin/v_shell", "v_shell", RIGHT_SVC_LOOKUP, true);
     let sh_ok = if let Some(sp) = sh_pid {

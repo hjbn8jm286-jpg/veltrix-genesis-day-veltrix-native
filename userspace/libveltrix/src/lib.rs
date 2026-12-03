@@ -524,6 +524,256 @@ pub fn vfs_listdir(vfs_ep: u32, dir: &str, idx: u32, name_out: &mut [u8; 40]) ->
     Ok((nlen, size, flags))
 }
 
+pub fn vfs_sync(vfs_ep: u32) -> i64 {
+    let mut req = IpcMsg::empty();
+    req.tag = VFS_OP_SYNC;
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(vfs_ep, &req, &mut rep);
+    if rc < 0 {
+        rc
+    } else {
+        rep.tag as i64
+    }
+}
+
+// ---- V-Mail client helpers over Nexus IPC + V-SHM ----
+
+pub fn vmail_status(vmail_ep: u32) -> Result<VmailStatus, i64> {
+    let mut req = IpcMsg::empty();
+    req.tag = VMAIL_OP_STATUS;
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(vmail_ep, &req, &mut rep);
+    if rc < 0 {
+        return Err(rc);
+    }
+    if rep.tag != 0 {
+        return Err(rep.tag as i64);
+    }
+    if (rep.len as usize) < VmailStatus::SIZE {
+        return Err(E_IO);
+    }
+    let mut st = VmailStatus::empty();
+    unsafe {
+        core::ptr::copy_nonoverlapping(
+            rep.data.as_ptr(),
+            (&mut st as *mut VmailStatus) as *mut u8,
+            VmailStatus::SIZE,
+        );
+    }
+    Ok(st)
+}
+
+fn vmail_auth_call(vmail_ep: u32, op: u64, mailbox: &str, token: &[u8; 32]) -> i64 {
+    let mb = mailbox.as_bytes();
+    if mb.is_empty() || mb.len() > VMAIL_MAX_ID_LEN {
+        return E_INVAL;
+    }
+    let shm = shm_create(VmailAuthPayload::SIZE);
+    if shm < 0 {
+        return shm;
+    }
+    let shm_cap = shm as u32;
+    let va = shm_map(shm_cap, 0, SHM_MAP_READ | SHM_MAP_WRITE);
+    if va < 0 {
+        let _ = cap_close(shm_cap);
+        return va;
+    }
+    let mut payload = VmailAuthPayload::empty();
+    payload.mailbox[..mb.len()].copy_from_slice(mb);
+    payload.mailbox_len = mb.len() as u32;
+    payload.token = *token;
+    unsafe {
+        core::ptr::copy_nonoverlapping(
+            (&payload as *const VmailAuthPayload) as *const u8,
+            va as *mut u8,
+            VmailAuthPayload::SIZE,
+        );
+    }
+    let _ = shm_unmap(va as usize);
+
+    let ro_cap = cap_derive(shm_cap, RIGHT_SHM_READ | RIGHT_GRANT);
+    let _ = cap_close(shm_cap);
+    if ro_cap < 0 {
+        return ro_cap;
+    }
+    let ro_u32 = ro_cap as u32;
+
+    let mut req = IpcMsg::empty();
+    req.tag = op;
+    req.cap = ro_u32;
+    req.len = 4;
+    req.data[0..4].copy_from_slice(&(VmailAuthPayload::SIZE as u32).to_le_bytes());
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(vmail_ep, &req, &mut rep);
+    let _ = cap_close(ro_u32);
+    if rc < 0 {
+        rc
+    } else {
+        rep.tag as i64
+    }
+}
+
+pub fn vmail_register_box(vmail_ep: u32, mailbox: &str, verifier: &[u8; 32]) -> i64 {
+    vmail_auth_call(vmail_ep, VMAIL_OP_REGISTER_BOX, mailbox, verifier)
+}
+
+pub fn vmail_auth_box(vmail_ep: u32, mailbox: &str, secret: &[u8; 32]) -> i64 {
+    vmail_auth_call(vmail_ep, VMAIL_OP_AUTH_BOX, mailbox, secret)
+}
+
+pub fn vmail_logout(vmail_ep: u32) -> i64 {
+    let mut req = IpcMsg::empty();
+    req.tag = VMAIL_OP_LOGOUT;
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(vmail_ep, &req, &mut rep);
+    if rc < 0 {
+        rc
+    } else {
+        rep.tag as i64
+    }
+}
+
+pub fn vmail_send_envelope(vmail_ep: u32, envelope: &[u8]) -> Result<u32, i64> {
+    if envelope.len() < VmailEnvelopeHeader::SIZE || envelope.len() > VMAIL_MAX_ENVELOPE_LEN {
+        return Err(E_INVAL);
+    }
+    let shm = shm_create(envelope.len());
+    if shm < 0 {
+        return Err(shm);
+    }
+    let shm_cap = shm as u32;
+    let va = shm_map(shm_cap, 0, SHM_MAP_READ | SHM_MAP_WRITE);
+    if va < 0 {
+        let _ = cap_close(shm_cap);
+        return Err(va);
+    }
+    unsafe {
+        core::ptr::copy_nonoverlapping(envelope.as_ptr(), va as *mut u8, envelope.len());
+    }
+    let _ = shm_unmap(va as usize);
+
+    // Principle of least privilege: hand `svc_vmail` a READ-ONLY SHM capability.
+    let ro_cap = cap_derive(shm_cap, RIGHT_SHM_READ | RIGHT_GRANT);
+    let _ = cap_close(shm_cap);
+    if ro_cap < 0 {
+        return Err(ro_cap);
+    }
+    let ro_u32 = ro_cap as u32;
+
+    let mut req = IpcMsg::empty();
+    req.tag = VMAIL_OP_SEND_SHM;
+    req.cap = ro_u32;
+    req.len = 4;
+    req.data[0..4].copy_from_slice(&(envelope.len() as u32).to_le_bytes());
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(vmail_ep, &req, &mut rep);
+    let _ = cap_close(ro_u32);
+    if rc < 0 {
+        return Err(rc);
+    }
+    if rep.tag != 0 {
+        return Err(rep.tag as i64);
+    }
+    let msg_id = u32::from_le_bytes([rep.data[0], rep.data[1], rep.data[2], rep.data[3]]);
+    Ok(msg_id)
+}
+
+pub fn vmail_list(
+    vmail_ep: u32,
+    idx: u32,
+) -> Result<(u32, u64, u32, u32, [u8; VMAIL_MAX_ID_LEN]), i64> {
+    let mut req = IpcMsg::empty();
+    req.tag = VMAIL_OP_LIST;
+    req.len = 4;
+    req.data[0..4].copy_from_slice(&idx.to_le_bytes());
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(vmail_ep, &req, &mut rep);
+    if rc < 0 {
+        return Err(rc);
+    }
+    if rep.tag != 0 {
+        return Err(rep.tag as i64);
+    }
+    if rep.len < 44 {
+        return Err(E_IO);
+    }
+    let msg_id = u32::from_le_bytes([rep.data[0], rep.data[1], rep.data[2], rep.data[3]]);
+    let ts_ms = u64::from_le_bytes([
+        rep.data[4],
+        rep.data[5],
+        rep.data[6],
+        rep.data[7],
+        rep.data[8],
+        rep.data[9],
+        rep.data[10],
+        rep.data[11],
+    ]);
+    let cipher_len = u32::from_le_bytes([rep.data[12], rep.data[13], rep.data[14], rep.data[15]]);
+    let mode = u32::from_le_bytes([rep.data[16], rep.data[17], rep.data[18], rep.data[19]]);
+    let mut sender = [0u8; VMAIL_MAX_ID_LEN];
+    sender.copy_from_slice(&rep.data[20..44]);
+    Ok((msg_id, ts_ms, cipher_len, mode, sender))
+}
+
+pub fn vmail_read_envelope(vmail_ep: u32, msg_id: u32, out_buf: &mut [u8]) -> Result<usize, i64> {
+    let cap_bytes = out_buf.len().min(VMAIL_MAX_ENVELOPE_LEN);
+    if cap_bytes < VmailEnvelopeHeader::SIZE {
+        return Err(E_INVAL);
+    }
+    let shm = shm_create(cap_bytes);
+    if shm < 0 {
+        return Err(shm);
+    }
+    let shm_cap = shm as u32;
+
+    let mut req = IpcMsg::empty();
+    req.tag = VMAIL_OP_READ_SHM;
+    req.cap = shm_cap;
+    req.len = 8;
+    req.data[0..4].copy_from_slice(&msg_id.to_le_bytes());
+    req.data[4..8].copy_from_slice(&(cap_bytes as u32).to_le_bytes());
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(vmail_ep, &req, &mut rep);
+    if rc < 0 {
+        let _ = cap_close(shm_cap);
+        return Err(rc);
+    }
+    if rep.tag != 0 {
+        let _ = cap_close(shm_cap);
+        return Err(rep.tag as i64);
+    }
+    let got = u32::from_le_bytes([rep.data[0], rep.data[1], rep.data[2], rep.data[3]]) as usize;
+    if got > cap_bytes {
+        let _ = cap_close(shm_cap);
+        return Err(E_IO);
+    }
+    let va = shm_map(shm_cap, 0, SHM_MAP_READ);
+    if va < 0 {
+        let _ = cap_close(shm_cap);
+        return Err(va);
+    }
+    unsafe {
+        core::ptr::copy_nonoverlapping(va as *const u8, out_buf.as_mut_ptr(), got);
+    }
+    let _ = shm_unmap(va as usize);
+    let _ = cap_close(shm_cap);
+    Ok(got)
+}
+
+pub fn vmail_delete(vmail_ep: u32, msg_id: u32) -> i64 {
+    let mut req = IpcMsg::empty();
+    req.tag = VMAIL_OP_DELETE;
+    req.len = 4;
+    req.data[0..4].copy_from_slice(&msg_id.to_le_bytes());
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(vmail_ep, &req, &mut rep);
+    if rc < 0 {
+        rc
+    } else {
+        rep.tag as i64
+    }
+}
+
 #[panic_handler]
 fn panic(_info: &PanicInfo) -> ! {
     print("[user] PANIC\n");

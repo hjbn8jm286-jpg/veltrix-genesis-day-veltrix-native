@@ -495,11 +495,52 @@ impl VfsState {
     fn strip_data_prefix<'a>(path: &'a [u8]) -> Option<&'a [u8]> {
         if path.len() > 6 && &path[0..6] == b"/data/" {
             let rel = &path[6..];
-            if !rel.is_empty() && rel.len() <= 35 && !rel.contains(&0) {
-                return Some(rel);
+            if rel.is_empty() || rel.len() > 35 || rel[0] == b'/' || rel[rel.len() - 1] == b'/' {
+                return None;
             }
+            // Reject control bytes, NUL, `..` traversal, and `//`.
+            for i in 0..rel.len() {
+                let c = rel[i];
+                if c < 0x20 || c >= 0x7f {
+                    return None;
+                }
+                if i + 1 < rel.len() {
+                    if c == b'.' && rel[i + 1] == b'.' {
+                        return None;
+                    }
+                    if c == b'/' && rel[i + 1] == b'/' {
+                        return None;
+                    }
+                }
+            }
+            return Some(rel);
         }
         None
+    }
+
+    /// True when `path` targets the V-Mail private storage namespace (`/data/vmail` or `/data/vmail/...`).
+    fn is_vmail_private_path(path: &[u8]) -> bool {
+        path == b"/data/vmail"
+            || (path.len() > 12 && &path[0..12] == b"/data/vmail/")
+    }
+
+    /// Query kernel-verified live owner PID of `"veltrix.vmail"` via `SYS_SYSINFO`.
+    /// Because only `v_init`-spawned trusted services hold `RIGHT_SVC_REGISTER`,
+    /// unprivileged apps can never impersonate `"veltrix.vmail"` or access `/data/vmail/*`.
+    fn check_namespace_acl(sender_pid: u32, path: &[u8]) -> bool {
+        if !Self::is_vmail_private_path(path) {
+            return true;
+        }
+        for slot in 0..16usize {
+            let mut si = SvcInfo::empty();
+            if sysinfo_service(slot, &mut si) == E_OK && si.used != 0 {
+                let nlen = (si.name_len as usize).min(si.name.len());
+                if &si.name[..nlen] == b"veltrix.vmail" {
+                    return si.owner_pid == sender_pid;
+                }
+            }
+        }
+        false
     }
 
     fn find_boot_entry(&self, path: &[u8]) -> Option<usize> {
@@ -543,6 +584,9 @@ impl VfsState {
     }
 
     fn handle_open(&mut self, pid: u32, path: &[u8]) -> Result<(u32, u32, u32), i64> {
+        if !Self::check_namespace_acl(pid, path) {
+            return Err(E_PERM);
+        }
         if let Some(rel) = Self::strip_data_prefix(path) {
             if self.data_corrupt {
                 return Err(E_IO);
@@ -789,7 +833,10 @@ impl VfsState {
         Ok(write_len as u32)
     }
 
-    fn handle_create(&mut self, path: &[u8], is_dir: bool) -> i64 {
+    fn handle_create(&mut self, pid: u32, path: &[u8], is_dir: bool) -> i64 {
+        if !Self::check_namespace_acl(pid, path) {
+            return E_PERM;
+        }
         let Some(rel) = Self::strip_data_prefix(path) else {
             return E_PERM; // Cannot create outside `/data/`
         };
@@ -824,7 +871,10 @@ impl VfsState {
         }
     }
 
-    fn handle_unlink(&mut self, path: &[u8]) -> i64 {
+    fn handle_unlink(&mut self, pid: u32, path: &[u8]) -> i64 {
+        if !Self::check_namespace_acl(pid, path) {
+            return E_PERM;
+        }
         let Some(rel) = Self::strip_data_prefix(path) else {
             return E_PERM;
         };
@@ -852,7 +902,10 @@ impl VfsState {
         }
     }
 
-    fn handle_listdir(&self, dir: &[u8], req_idx: u32, out_msg: &mut IpcMsg) -> i64 {
+    fn handle_listdir(&self, pid: u32, dir: &[u8], req_idx: u32, out_msg: &mut IpcMsg) -> i64 {
+        if !Self::check_namespace_acl(pid, dir) {
+            return E_PERM;
+        }
         // Root listing "/" -> virtual mount points
         if dir == b"/" || dir.is_empty() {
             let roots: [&[u8]; 3] = [b"boot", b"bin", b"data"];
@@ -872,11 +925,16 @@ impl VfsState {
             if self.data_corrupt {
                 return E_IO;
             }
+            let is_vmail_owner = Self::check_namespace_acl(pid, b"/data/vmail");
             let mut seen = 0u32;
             for i in 0..MAX_DATA_INODES {
                 if self.data_inodes[i].used {
+                    let n = self.data_inodes[i].name_bytes();
+                    // Hide private `/data/vmail/*` files from non-vmail callers.
+                    if !is_vmail_owner && n.len() >= 6 && &n[0..6] == b"vmail/" {
+                        continue;
+                    }
                     if seen == req_idx {
-                        let n = self.data_inodes[i].name_bytes();
                         let nlen = n.len().min(36);
                         wr_u32(&mut out_msg.data, 0, self.data_inodes[i].size_bytes);
                         wr_u32(&mut out_msg.data, 4, self.data_inodes[i].flags);
@@ -885,6 +943,31 @@ impl VfsState {
                         return E_OK;
                     }
                     seen += 1;
+                }
+            }
+            return E_NOTFOUND;
+        }
+
+        if dir == b"/data/vmail" || dir == b"/data/vmail/" {
+            if self.data_corrupt {
+                return E_IO;
+            }
+            let mut seen = 0u32;
+            for i in 0..MAX_DATA_INODES {
+                if self.data_inodes[i].used {
+                    let n = self.data_inodes[i].name_bytes();
+                    if n.len() > 6 && &n[0..6] == b"vmail/" {
+                        if seen == req_idx {
+                            let short = &n[6..];
+                            let nlen = short.len().min(36);
+                            wr_u32(&mut out_msg.data, 0, self.data_inodes[i].size_bytes);
+                            wr_u32(&mut out_msg.data, 4, self.data_inodes[i].flags);
+                            out_msg.data[8..8 + nlen].copy_from_slice(&short[..nlen]);
+                            out_msg.len = (8 + nlen) as u32;
+                            return E_OK;
+                        }
+                        seen += 1;
+                    }
                 }
             }
             return E_NOTFOUND;
@@ -922,7 +1005,10 @@ impl VfsState {
         E_NOTFOUND
     }
 
-    fn handle_stat(&self, path: &[u8], out_msg: &mut IpcMsg) -> i64 {
+    fn handle_stat(&self, pid: u32, path: &[u8], out_msg: &mut IpcMsg) -> i64 {
+        if !Self::check_namespace_acl(pid, path) {
+            return E_PERM;
+        }
         if let Some(rel) = Self::strip_data_prefix(path) {
             if self.data_corrupt {
                 return E_IO;
@@ -1044,23 +1130,23 @@ pub extern "C" fn _start() -> ! {
                 let idx = rd_u32(&req.data, 0);
                 let dlen = (req.len as usize).saturating_sub(4);
                 let dir = &req.data[4..4 + dlen];
-                let rc = vfs.handle_listdir(dir, idx, &mut rep);
+                let rc = vfs.handle_listdir(req.sender_pid, dir, idx, &mut rep);
                 rep.tag = rc as u64;
             }
             VFS_OP_CREATE => {
-                let rc = vfs.handle_create(req.as_bytes(), false);
+                let rc = vfs.handle_create(req.sender_pid, req.as_bytes(), false);
                 rep.tag = rc as u64;
             }
             VFS_OP_MKDIR => {
-                let rc = vfs.handle_create(req.as_bytes(), true);
+                let rc = vfs.handle_create(req.sender_pid, req.as_bytes(), true);
                 rep.tag = rc as u64;
             }
             VFS_OP_UNLINK => {
-                let rc = vfs.handle_unlink(req.as_bytes());
+                let rc = vfs.handle_unlink(req.sender_pid, req.as_bytes());
                 rep.tag = rc as u64;
             }
             VFS_OP_STAT => {
-                let rc = vfs.handle_stat(req.as_bytes(), &mut rep);
+                let rc = vfs.handle_stat(req.sender_pid, req.as_bytes(), &mut rep);
                 rep.tag = rc as u64;
             }
             VFS_OP_SYNC => {

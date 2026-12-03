@@ -243,21 +243,28 @@ pub extern "C" fn _start() -> ! {
         "/bin/svc_echo",
         SPAWN_GRANT_SVC_REGISTER | SPAWN_GRANT_SVC_LOOKUP,
     );
+    st.svcs[2].set(
+        "svc_vmail",
+        "/bin/svc_vmail",
+        SPAWN_GRANT_SVC_REGISTER | SPAWN_GRANT_SVC_LOOKUP,
+    );
     st.start_service(0);
     st.start_service(1);
+    st.start_service(2);
 
-    // Wait for kv & echo to register before announcing init online
+    // Wait for kv, echo & vmail to register before announcing init online
     let _ = wait_for_service("veltrix.kv", 2000).map(|c| cap_close(c));
     let _ = wait_for_service("veltrix.echo", 2000).map(|c| cap_close(c));
+    let _ = wait_for_service("veltrix.vmail", 2000).map(|c| cap_close(c));
 
     // Also launch bounded-restart test target `/bin/u_ext_crash` (crashes -> restarts 3x -> capped!)
-    st.svcs[2].set("svc_crash_demo", "/bin/u_ext_crash", 0);
-    st.start_service(2);
+    st.svcs[3].set("svc_crash_demo", "/bin/u_ext_crash", 0);
+    st.start_service(3);
 
     // Run supervision loop briefly until svc_crash_demo hits restart cap (fast: ~150ms)
     for _ in 0..80 {
         st.supervise_once();
-        if st.svcs[2].state == SvcState::RestartCapped {
+        if st.svcs[3].state == SvcState::RestartCapped {
             break;
         }
         sleep_ms(10);

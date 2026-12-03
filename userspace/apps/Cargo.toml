@@ -108,3 +108,12 @@ path = "src/u_sec_hardening.rs"
 [[bin]]
 name = "u_vfs_test"
 path = "src/u_vfs_test.rs"
+
+# ---- V-Mail native EL0 service & acceptance client ----
+[[bin]]
+name = "svc_vmail"
+path = "src/svc_vmail.rs"
+
+[[bin]]
+name = "u_vmail_test"
+path = "src/u_vmail_test.rs"

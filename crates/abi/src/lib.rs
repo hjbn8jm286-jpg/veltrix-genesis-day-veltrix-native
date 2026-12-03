@@ -318,6 +318,131 @@ pub const INIT_OP_RUN_ELF: u64 = 2;
 pub const INIT_OP_SVC_STATE: u64 = 3;
 pub const INIT_OP_PING: u64 = 4;
 
+// ---- V-Mail native EL0 service protocol (userspace service "veltrix.vmail") ----
+pub mod vmail_crypto;
+
+pub const VMAIL_MAGIC: [u8; 4] = *b"VML1";
+pub const VMAIL_VERSION: u32 = 1;
+
+/// Explicit security/transport mode tags (never conflate local sealed envelopes with network TLS/HPKE).
+pub const VMAIL_MODE_LOCAL_SEALED: u32 = 1; // Client-side Encrypt-then-MAC (SHA256-CTR + HMAC-SHA256), blind daemon
+pub const VMAIL_MODE_TREATY_HPKE_MLS: u32 = 2; // Reserved (awaits VirtIO-Net + TCP/IP + CSPRNG + no_std HPKE/MLS)
+pub const VMAIL_MODE_SMTP_TRANSPORT: u32 = 3; // Reserved (awaits VirtIO-Net + TCP/IP + TLS)
+
+pub const VMAIL_OP_STATUS: u64 = 1;
+pub const VMAIL_OP_REGISTER_BOX: u64 = 2;
+pub const VMAIL_OP_AUTH_BOX: u64 = 3;
+pub const VMAIL_OP_SEND_SHM: u64 = 4;
+pub const VMAIL_OP_LIST: u64 = 5;
+pub const VMAIL_OP_READ_SHM: u64 = 6;
+pub const VMAIL_OP_DELETE: u64 = 7;
+pub const VMAIL_OP_LOGOUT: u64 = 8;
+
+pub const VMAIL_FLAG_SEALED: u32 = 1 << 0;
+pub const VMAIL_FLAG_OFFLINE_LOCAL: u32 = 1 << 1;
+
+pub const VMAIL_MAX_ID_LEN: usize = 24;
+pub const VMAIL_MAX_SUBJECT_LEN: usize = 64;
+pub const VMAIL_MAX_BODY_LEN: usize = 2048;
+pub const VMAIL_MAX_CIPHER_LEN: usize = 2 + VMAIL_MAX_SUBJECT_LEN + VMAIL_MAX_BODY_LEN;
+pub const VMAIL_MAX_ENVELOPE_LEN: usize = VmailEnvelopeHeader::SIZE + VMAIL_MAX_CIPHER_LEN;
+
+/// Fixed 136-byte sealed V-Mail envelope header (stored on VFS `/data/vmail/m_XXXX.vml`).
+/// `svc_vmail` routes strictly on `sender`/`recipient` and NEVER possesses decryption keys.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VmailEnvelopeHeader {
+    pub magic: [u8; 4],
+    pub version: u32,
+    pub msg_id: u32,
+    pub security_mode: u32,
+    pub timestamp_ms: u64,
+    pub sender: [u8; VMAIL_MAX_ID_LEN],
+    pub recipient: [u8; VMAIL_MAX_ID_LEN],
+    pub cipher_len: u32,
+    pub flags: u32,
+    pub nonce: [u8; 16],
+    pub auth_tag: [u8; 32],
+    pub envelope_crc32: u32,
+    pub _pad: u32,
+}
+
+impl VmailEnvelopeHeader {
+    pub const SIZE: usize = core::mem::size_of::<Self>();
+
+    pub const fn empty() -> Self {
+        Self {
+            magic: VMAIL_MAGIC,
+            version: VMAIL_VERSION,
+            msg_id: 0,
+            security_mode: VMAIL_MODE_LOCAL_SEALED,
+            timestamp_ms: 0,
+            sender: [0; VMAIL_MAX_ID_LEN],
+            recipient: [0; VMAIL_MAX_ID_LEN],
+            cipher_len: 0,
+            flags: VMAIL_FLAG_SEALED | VMAIL_FLAG_OFFLINE_LOCAL,
+            nonce: [0; 16],
+            auth_tag: [0; 32],
+            envelope_crc32: 0,
+            _pad: 0,
+        }
+    }
+}
+
+/// Auth / mailbox registration payload transferred via V-SHM to `"veltrix.vmail"`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VmailAuthPayload {
+    pub mailbox: [u8; VMAIL_MAX_ID_LEN],
+    pub mailbox_len: u32,
+    pub _pad: u32,
+    pub token: [u8; 32], // auth_verifier (for REGISTER_BOX) or auth_secret (for AUTH_BOX)
+}
+
+impl VmailAuthPayload {
+    pub const SIZE: usize = core::mem::size_of::<Self>();
+
+    pub const fn empty() -> Self {
+        Self {
+            mailbox: [0; VMAIL_MAX_ID_LEN],
+            mailbox_len: 0,
+            _pad: 0,
+            token: [0; 32],
+        }
+    }
+}
+
+/// Live status summary returned inline by `VMAIL_OP_STATUS` (32 bytes, fits in `IpcMsg.data`).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VmailStatus {
+    pub msg_count: u32,
+    pub box_count: u32,
+    pub next_msg_id: u32,
+    pub security_mode: u32,
+    pub storage_ok: u32,
+    pub network_online: u32, // Always 0 on Foundation 0.0.5 (honest local-only boundary)
+    pub owner_pid: u32,
+    pub _pad: u32,
+}
+
+impl VmailStatus {
+    pub const SIZE: usize = core::mem::size_of::<Self>();
+
+    pub const fn empty() -> Self {
+        Self {
+            msg_count: 0,
+            box_count: 0,
+            next_msg_id: 1,
+            security_mode: VMAIL_MODE_LOCAL_SEALED,
+            storage_ok: 0,
+            network_online: 0,
+            owner_pid: 0,
+            _pad: 0,
+        }
+    }
+}
+
 /// Deterministic CRC32 (IEEE 802.3 polynomial 0xEDB88320) shared by host tools & V-FS.
 pub fn crc32(data: &[u8]) -> u32 {
     let mut crc: u32 = 0xFFFF_FFFF;

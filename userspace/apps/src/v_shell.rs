@@ -46,6 +46,7 @@ fn cmd_help() {
     print("  mem                  live PMM, SHM & task counters\n");
     print("  uptime               live kernel uptime (ms)\n");
     print("  services             list registered Nexus services\n");
+    print("  vmail [status]       query live V-Mail native service status\n");
     print("  run <path>           load & execute external ELF64 via V-Loader\n");
     print("  clear                clear terminal\n");
     print("  exit                 exit shell\n");
@@ -391,6 +392,45 @@ fn cmd_run(init_ep: u32, arg: &[u8]) {
     print("\n");
 }
 
+fn cmd_vmail(_arg: &[u8]) {
+    let cap = svc_lookup("veltrix.vmail");
+    if cap <= 0 {
+        print("vmail: service veltrix.vmail unavailable\n");
+        return;
+    }
+    let vmail_ep = cap as u32;
+    match vmail_status(vmail_ep) {
+        Ok(st) => {
+            print("vmail: mode=");
+            match st.security_mode {
+                VMAIL_MODE_LOCAL_SEALED => print("LOCAL_SEALED"),
+                VMAIL_MODE_TREATY_HPKE_MLS => print("TREATY_HPKE_MLS(reserved)"),
+                VMAIL_MODE_SMTP_TRANSPORT => print("SMTP_TRANSPORT(reserved)"),
+                _ => print("UNKNOWN"),
+            }
+            print(" boxes=");
+            print_u64(st.box_count as u64);
+            print(" msgs=");
+            print_u64(st.msg_count as u64);
+            print(" next_id=");
+            print_u64(st.next_msg_id as u64);
+            print(" storage_ok=");
+            print_u64(st.storage_ok as u64);
+            print(" net_online=");
+            print_u64(st.network_online as u64);
+            print(" pid=");
+            print_u64(st.owner_pid as u64);
+            print("\n");
+        }
+        Err(e) => {
+            print("vmail: status failed err=");
+            print_i64(e);
+            print("\n");
+        }
+    }
+    let _ = cap_close(vmail_ep);
+}
+
 fn execute_line(vfs_ep: u32, init_ep: u32, line: &[u8]) -> bool {
     let (cmd, arg) = split_first(line);
     if cmd.is_empty() {
@@ -403,6 +443,7 @@ fn execute_line(vfs_ep: u32, init_ep: u32, line: &[u8]) -> bool {
         b"mem" => cmd_mem(),
         b"ps" => cmd_ps(),
         b"services" => cmd_services(),
+        b"vmail" => cmd_vmail(arg),
         b"ls" => cmd_ls(vfs_ep, arg),
         b"cat" => cmd_cat(vfs_ep, arg),
         b"write" => cmd_write(vfs_ep, arg),
