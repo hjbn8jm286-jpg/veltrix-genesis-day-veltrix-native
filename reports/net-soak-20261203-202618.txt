@@ -1,0 +1,4 @@
+VOS network soak. Virtual QEMU virt/HVF only, not physical ARM64.
+elapsed_s=1810 requested_s=1800
+udp_ok=505 udp_fail=0 tcp_ok=97 tcp_fail=0 panic_markers=0
+Payloads are synthetic (soak_ab / soak_tcp). Not mail, not TLS.

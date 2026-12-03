@@ -98,6 +98,8 @@ pub extern "C" fn _start(_a0: u64, _a1: u64) -> ! {
     print("\n");
 
     let mut req = IpcMsg::empty();
+    let mut burst_sec = u64::MAX;
+    let mut burst = 0u32;
     loop {
         let r = ipc_recv(ep_cap, &mut req);
         if r < 0 {
@@ -116,6 +118,28 @@ pub extern "C" fn _start(_a0: u64, _a1: u64) -> ! {
                     let tlen = ((req.len as usize) - 1).min(47);
                     let mut text = [0u8; 48];
                     text[..tlen].copy_from_slice(&req.data[1..1 + tlen]);
+                    // Terminal escapes, newlines, and other controls become '?'.
+                    // The ring itself is the retention cap; a burst above 20/s is dropped.
+                    let mut i = 0;
+                    while i < tlen {
+                        let b = text[i];
+                        if b < 0x20 || b == 0x7f {
+                            text[i] = b'?';
+                        }
+                        i += 1;
+                    }
+                    let sec = uptime_ms() / 1000;
+                    if sec == burst_sec {
+                        burst += 1;
+                        if burst > 20 {
+                            rep.tag = E_AGAIN as u64;
+                            let _ = ipc_reply(reply_cap, &rep);
+                            continue;
+                        }
+                    } else {
+                        burst_sec = sec;
+                        burst = 1;
+                    }
                     ring[head % RING_CAP] = LogEntry {
                         valid: true,
                         uptime_ms: uptime_ms(),

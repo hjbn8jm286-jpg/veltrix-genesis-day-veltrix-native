@@ -35,7 +35,8 @@ exec "$QEMU" \
   -drive "if=none,id=datablk,format=raw,file=$DIR/data.img" \
   -device virtio-blk-device,drive=datablk \
   -netdev user,id=net0 \
-  -device virtio-net-device,netdev=net0
+  -device virtio-net-device,netdev=net0 \
+  -device virtio-rng-device
 EOF
 chmod +x "$DIST/run-alpha.sh"
 

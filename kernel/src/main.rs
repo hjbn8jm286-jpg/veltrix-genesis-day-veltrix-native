@@ -252,6 +252,27 @@ fn kernel_takeover() -> ! {
         veltrix_uart::print("[awakening] VirtIO network ready=");
         print_u64(has_net as u64);
         veltrix_uart::print("\r\n");
+
+        let has_vrng = veltrix_virtio::rng::init_rng();
+        let vsrc: Option<veltrix_rng::EntropySourceFn> = if has_vrng {
+            Some(veltrix_virtio::rng::read_entropy)
+        } else {
+            None
+        };
+        match veltrix_rng::init_global(vsrc) {
+            Ok(srcs) => {
+                veltrix_uart::print("[rng] CSPRNG online hw_sources=0x");
+                print_hex_u64(srcs as u64);
+                veltrix_uart::print(" (arm64_rndr=");
+                print_u64(((srcs & veltrix_abi::RNG_SRC_ARM64_RNDR) != 0) as u64);
+                veltrix_uart::print(" virtio_rng=");
+                print_u64(((srcs & veltrix_abi::RNG_SRC_VIRTIO_RNG) != 0) as u64);
+                veltrix_uart::print(")\r\n");
+            }
+            Err(_) => {
+                veltrix_uart::print("[rng] CSPRNG FAIL-CLOSED: no trusted hardware entropy source\r\n");
+            }
+        }
     }
 
     veltrix_uart::print("[pulse] IRQs enabled — timer should fire\r\n");

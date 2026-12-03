@@ -1031,6 +1031,18 @@ impl VmailState {
         }
         let mut pbuf = [0u8; 24];
         let path = format_msg_path(msg_id, &mut pbuf);
+        // Overwrite the stored envelope with zeros, then unlink. This is not a
+        // physical secure erase: free sectors and older copies can still hold ciphertext.
+        let wipe_len = (self.messages[mi].cipher_len as usize)
+            .saturating_add(256)
+            .min(VMAIL_MAX_ENVELOPE_LEN);
+        if wipe_len > 0 {
+            let work = unsafe { &mut *addr_of_mut!(WORK_BUF) };
+            for b in work.iter_mut().take(wipe_len) {
+                *b = 0;
+            }
+            let _ = vfs_write_file(self.vfs_ep, path, &work[..wipe_len]);
+        }
         let rc = vfs_unlink(self.vfs_ep, path);
         if rc != E_OK && rc != E_NOTFOUND {
             return rc;
@@ -1038,6 +1050,140 @@ impl VmailState {
         let _ = vfs_sync(self.vfs_ep);
         self.messages[mi] = MsgIndex::empty();
         E_OK
+    }
+
+    fn synth_magic_ok(buf: &[u8]) -> bool {
+        buf.len() >= 8 && buf[..8] == VMAIL_SYNTH_MAGIC
+    }
+
+    fn synth_send(&mut self, req: &IpcMsg) -> i64 {
+        if req.len < 1 {
+            if req.cap != CAP_NONE {
+                let _ = cap_close(req.cap);
+            }
+            return E_INVAL;
+        }
+        let transport = req.data[0];
+        if transport == VMAIL_TRANSPORT_TLS || transport == VMAIL_TRANSPORT_FEDERATION {
+            if req.cap != CAP_NONE {
+                let _ = cap_close(req.cap);
+            }
+            return E_NOSYS;
+        }
+        if req.len < 11 || req.cap == CAP_NONE {
+            if req.cap != CAP_NONE {
+                let _ = cap_close(req.cap);
+            }
+            return E_INVAL;
+        }
+        if transport != VMAIL_TRANSPORT_EXP_UDP && transport != VMAIL_TRANSPORT_EXP_TCP {
+            let _ = cap_close(req.cap);
+            return E_NOSYS;
+        }
+        let ip = [req.data[1], req.data[2], req.data[3], req.data[4]];
+        let port = u16::from_be_bytes([req.data[5], req.data[6]]);
+        let len = u32::from_le_bytes([req.data[7], req.data[8], req.data[9], req.data[10]]);
+        if len < 8 || (len as usize) > 256 {
+            let _ = cap_close(req.cap);
+            return E_INVAL;
+        }
+        let va = shm_map(req.cap, 0, SHM_MAP_READ);
+        if va <= 0 {
+            let _ = cap_close(req.cap);
+            return if va == 0 { E_PERM } else { va };
+        }
+        let mut tmp = [0u8; 8];
+        unsafe {
+            core::ptr::copy_nonoverlapping(va as *const u8, tmp.as_mut_ptr(), 8);
+        }
+        let _ = shm_unmap(va as usize);
+        if !Self::synth_magic_ok(&tmp) {
+            let _ = cap_close(req.cap);
+            return E_PERM;
+        }
+        let Some(net) = wait_for_service("veltrix.net", 1000) else {
+            let _ = cap_close(req.cap);
+            return E_NOTFOUND;
+        };
+        let proto = if transport == VMAIL_TRANSPORT_EXP_TCP { NET_PROTO_TCP } else { NET_PROTO_UDP };
+        let Ok(sock) = net_sock_create(net, proto) else {
+            let _ = cap_close(req.cap);
+            return E_IO;
+        };
+        if net_sock_bind(net, sock, [0, 0, 0, 0], 0).is_err() {
+            let _ = net_sock_close(net, sock);
+            let _ = cap_close(req.cap);
+            return E_IO;
+        }
+        let rc = if transport == VMAIL_TRANSPORT_EXP_UDP {
+            net_udp_send_shm(net, sock, ip, port, req.cap, 0, len).map(|_| ())
+        } else if net_tcp_connect(net, sock, ip, port, 2000) != E_OK {
+            Err(E_IO)
+        } else {
+            net_tcp_send_shm(net, sock, req.cap, 0, len, 2000).map(|_| ())
+        };
+        let _ = net_sock_close(net, sock);
+        let _ = cap_close(req.cap);
+        match rc {
+            Ok(()) => E_OK,
+            Err(e) => e,
+        }
+    }
+
+    fn synth_recv(&mut self, req: &IpcMsg) -> Result<u32, i64> {
+        if req.len < 5 || req.cap == CAP_NONE {
+            if req.cap != CAP_NONE {
+                let _ = cap_close(req.cap);
+            }
+            return Err(E_INVAL);
+        }
+        let transport = req.data[0];
+        if transport == VMAIL_TRANSPORT_TLS || transport == VMAIL_TRANSPORT_FEDERATION {
+            let _ = cap_close(req.cap);
+            return Err(E_NOSYS);
+        }
+        if transport != VMAIL_TRANSPORT_EXP_UDP {
+            let _ = cap_close(req.cap);
+            return Err(E_NOSYS);
+        }
+        let port = u16::from_be_bytes([req.data[1], req.data[2]]);
+        let tmo = u16::from_le_bytes([req.data[3], req.data[4]]);
+        let Some(net) = wait_for_service("veltrix.net", 1000) else {
+            let _ = cap_close(req.cap);
+            return Err(E_NOTFOUND);
+        };
+        let sock = match net_sock_create(net, NET_PROTO_UDP) {
+            Ok(h) => h,
+            Err(e) => {
+                let _ = cap_close(req.cap);
+                return Err(e);
+            }
+        };
+        if let Err(e) = net_sock_bind(net, sock, [0, 0, 0, 0], port) {
+            let _ = net_sock_close(net, sock);
+            let _ = cap_close(req.cap);
+            return Err(e);
+        }
+        let got = net_udp_recv_shm(net, sock, req.cap, 0, 256, tmo);
+        let _ = net_sock_close(net, sock);
+        let (_ip, _port, n, _orig) = match got {
+            Ok(v) => v,
+            Err(e) => {
+                let _ = cap_close(req.cap);
+                return Err(e);
+            }
+        };
+        let va = shm_map(req.cap, 0, SHM_MAP_READ);
+        let mut tmp = [0u8; 8];
+        if va > 0 && n >= 8 {
+            unsafe { core::ptr::copy_nonoverlapping(va as *const u8, tmp.as_mut_ptr(), 8); }
+            let _ = shm_unmap(va as usize);
+        }
+        let _ = cap_close(req.cap);
+        if !Self::synth_magic_ok(&tmp) {
+            return Err(E_PERM);
+        }
+        Ok(n)
     }
 }
 
@@ -1165,6 +1311,32 @@ pub extern "C" fn _start() -> ! {
                     Err(e) => {
                         rep.tag = e as u64;
                     }
+                }
+            }
+            VMAIL_OP_NET_INFO => {
+                if req.cap != CAP_NONE {
+                    let _ = cap_close(req.cap);
+                }
+                // local, experimental udp, experimental tcp, tls (unavailable), federation (unavailable)
+                let words = [1u32, 1, 1, 0, 0, VMAIL_MODE_LOCAL_SEALED];
+                rep.tag = 0;
+                rep.len = 24;
+                for (i, w) in words.iter().enumerate() {
+                    rep.data[i * 4..i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+                }
+            }
+            VMAIL_OP_NET_SYNTH_SEND => {
+                let rc = st.synth_send(&req);
+                rep.tag = rc as u64;
+            }
+            VMAIL_OP_NET_SYNTH_RECV => {
+                match st.synth_recv(&req) {
+                    Ok(n) => {
+                        rep.tag = 0;
+                        rep.data[..4].copy_from_slice(&n.to_le_bytes());
+                        rep.len = 4;
+                    }
+                    Err(e) => rep.tag = e as u64,
                 }
             }
             VMAIL_OP_DELETE => {

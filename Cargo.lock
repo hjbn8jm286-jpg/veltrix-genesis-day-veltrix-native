@@ -214,6 +214,7 @@ dependencies = [
  "veltrix-heap",
  "veltrix-nexus",
  "veltrix-pmm",
+ "veltrix-rng",
  "veltrix-sched",
  "veltrix-syscall",
  "veltrix-timer",
@@ -229,6 +230,7 @@ dependencies = [
  "veltrix-abi",
  "veltrix-exception",
  "veltrix-pmm",
+ "veltrix-rng",
  "veltrix-sched",
  "veltrix-timer",
  "veltrix-uart",
@@ -241,6 +243,13 @@ name = "veltrix-pmm"
 version = "0.0.5"
 dependencies = [
  "veltrix-uart",
+]
+
+[[package]]
+name = "veltrix-rng"
+version = "0.0.5"
+dependencies = [
+ "veltrix-abi",
 ]
 
 [[package]]

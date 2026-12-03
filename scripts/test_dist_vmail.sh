@@ -57,7 +57,8 @@ def boot(n):
            '-device', 'virtio-blk-device,drive=bootblk',
            '-drive', f'if=none,id=datablk,format=raw,file={WORK}/data.img',
            '-device', 'virtio-blk-device,drive=datablk',
-           '-netdev', 'user,id=net0', '-device', 'virtio-net-device,netdev=net0']
+           '-netdev', 'user,id=net0', '-device', 'virtio-net-device,netdev=net0',
+           '-device', 'virtio-rng-device']
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0)
     os.set_blocking(p.stdout.fileno(), False)
     return p

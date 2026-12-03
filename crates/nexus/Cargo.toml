@@ -14,3 +14,4 @@ veltrix-timer = { path = "../timer" }
 veltrix-uart = { path = "../uart" }
 veltrix-virtio = { path = "../virtio" }
 veltrix-vmm = { path = "../vmm" }
+veltrix-rng = { path = "../rng" }

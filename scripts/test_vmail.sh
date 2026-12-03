@@ -147,6 +147,7 @@ run_qemu_once() {
       -device virtio-blk-device,drive=bootdisk \
       -drive if=none,id=datadisk,format=raw,file="$data_img" \
       -device virtio-blk-device,drive=datadisk \
+      -device virtio-rng-device \
       >"$log" 2>&1 &
     qpid=$!
     deadline=$((SECONDS + wait_secs))

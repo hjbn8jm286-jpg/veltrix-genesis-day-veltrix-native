@@ -26,10 +26,10 @@ use veltrix_virtio::{self, BlkError, SECTOR_SIZE};
 use veltrix_vmm::{is_user_range, PageFlags};
 
 pub const MAX_CSPACES: usize = 32;
-pub const MAX_CAPS_PER_PROC: usize = 32; // Handle 0 reserved; valid handles 1..31
+pub const MAX_CAPS_PER_PROC: usize = 64; // Handle 0 reserved; valid handles 1..63
 pub const MAX_ENDPOINTS: usize = 32;
 pub const EP_QUEUE_CAP: usize = 8;
-pub const MAX_PENDING_REPLIES: usize = 32;
+pub const MAX_PENDING_REPLIES: usize = 64;
 pub const MAX_SERVICES: usize = 16;
 
 pub const MAX_SHM_OBJS: usize = 32;
@@ -732,6 +732,7 @@ pub fn handle_syscall(nr: u64, frame: &mut TrapFrame) -> Option<i64> {
         SYS_EP_CREATE => sys_ep_create(),
         SYS_IPC_SEND => sys_ipc_send(frame.x[0] as u32, frame.x[1] as usize),
         SYS_IPC_RECV => sys_ipc_recv(frame.x[0] as u32, frame.x[1] as usize),
+        SYS_IPC_TRY_RECV => sys_ipc_try_recv(frame.x[0] as u32, frame.x[1] as usize),
         SYS_IPC_CALL => {
             sys_ipc_call(frame.x[0] as u32, frame.x[1] as usize, frame.x[2] as usize)
         }
@@ -775,6 +776,9 @@ pub fn handle_syscall(nr: u64, frame: &mut TrapFrame) -> Option<i64> {
         SYS_NET_INFO => sys_net_info(frame.x[0] as u32, frame.x[1] as usize),
         SYS_NET_TX => sys_net_tx(frame.x[0] as u32, frame.x[1] as usize, frame.x[2] as usize),
         SYS_NET_RX => sys_net_rx(frame.x[0] as u32, frame.x[1] as usize, frame.x[2] as usize),
+        SYS_NET_RESET => sys_net_reset(frame.x[0] as u32),
+        SYS_GETRANDOM => sys_getrandom(frame.x[0] as usize, frame.x[1] as usize, frame.x[2]),
+        SYS_RNG_INFO => sys_rng_info(frame.x[0] as usize),
         _ => return None,
     };
     Some(res)
@@ -1214,6 +1218,116 @@ fn sys_ipc_recv(ep_cap: u32, out_ptr: usize) -> i64 {
             return E_PIPE;
         }
     }
+}
+
+/// Non-blocking IPC receive (`SYS_IPC_TRY_RECV`): immediately returns `E_AGAIN` if no message is
+/// queued on the endpoint. Allows event-driven EL0 services (e.g., `svc_net`) to service multiple
+/// clients and poll hardware queues concurrently without blocking the whole daemon.
+fn sys_ipc_try_recv(ep_cap: u32, out_ptr: usize) -> i64 {
+    if let Err(e) = validate_msg_out_ptr(out_ptr) {
+        return e;
+    }
+    let pid = current_pid();
+    let daif = irq_save();
+    let outcome = unsafe {
+        let nx = &mut *addr_of_mut!(NEXUS);
+        let Some(ci) = nx.find_cspace(pid) else {
+            irq_restore(daif);
+            return E_BADCAP;
+        };
+        let Some(entry) = nx.cspaces[ci].get(ep_cap) else {
+            irq_restore(daif);
+            return E_BADCAP;
+        };
+        let KernelObject::Endpoint {
+            id: ep_id,
+            gen: ep_gen,
+        } = entry.obj
+        else {
+            irq_restore(daif);
+            return E_BADCAP;
+        };
+        if (entry.rights & RIGHT_RECV) == 0 {
+            CAP_DENIES.fetch_add(1, Ordering::Relaxed);
+            irq_restore(daif);
+            return E_PERM;
+        }
+        if !nx.endpoints[ep_id].is_live_gen(ep_gen) {
+            irq_restore(daif);
+            return E_PIPE;
+        }
+        if let Some(mut qm) = nx.endpoints[ep_id].pop() {
+            if let Some((obj, rights)) = qm.transferred {
+                if let Some(h) = nx.cspaces[ci].alloc_cap(obj, rights) {
+                    qm.msg.cap = h;
+                } else {
+                    nx.dec_obj_ref(obj);
+                    qm.msg.cap = CAP_NONE;
+                }
+            } else {
+                qm.msg.cap = CAP_NONE;
+            }
+            let reply_handle = if let Some((slot, gen)) = qm.reply_slot {
+                match nx.cspaces[ci].alloc_cap(KernelObject::Reply { slot, gen }, RIGHT_SEND) {
+                    Some(h) => h as i64,
+                    None => {
+                        if nx.replies[slot].state == ReplyState::Waiting
+                            && nx.replies[slot].gen == gen
+                        {
+                            nx.replies[slot].state = ReplyState::Done(E_NOMEM);
+                            let ctid = nx.replies[slot].caller_tid;
+                            irq_restore(daif);
+                            let _ = wake_thread(ctid, E_NOMEM);
+                            return E_NOMEM;
+                        }
+                        0
+                    }
+                }
+            } else {
+                0
+            };
+            IPC_RECVS.fetch_add(1, Ordering::Relaxed);
+            Some((qm.msg, reply_handle))
+        } else {
+            None
+        }
+    };
+    irq_restore(daif);
+    let Some((msg, reply_handle)) = outcome else {
+        return E_AGAIN;
+    };
+    if let Err(e) = copy_struct_to_user(out_ptr, &msg) {
+        let mut wake_caller = None;
+        let daif_rb = irq_save();
+        unsafe {
+            let nx = &mut *addr_of_mut!(NEXUS);
+            if let Some(ci) = nx.find_cspace(pid) {
+                if msg.cap != CAP_NONE {
+                    if let Some(ent) = nx.cspaces[ci].remove(msg.cap) {
+                        nx.dec_obj_ref(ent.obj);
+                    }
+                }
+                if reply_handle > 0 {
+                    if let Some(ent) = nx.cspaces[ci].remove(reply_handle as u32) {
+                        if let KernelObject::Reply { slot, gen } = ent.obj {
+                            if nx.replies[slot].state == ReplyState::Waiting
+                                && nx.replies[slot].gen == gen
+                            {
+                                nx.replies[slot].state = ReplyState::Done(E_PIPE);
+                                wake_caller = Some(nx.replies[slot].caller_tid);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        irq_restore(daif_rb);
+        if let Some(ctid) = wake_caller {
+            let _ = wake_thread(ctid, E_PIPE);
+        }
+        return e;
+    }
+    reply_handle
 }
 
 fn sys_ipc_call(ep_cap: u32, req_ptr: usize, reply_ptr: usize) -> i64 {
@@ -2330,4 +2444,57 @@ fn sys_net_rx(net_cap: u32, out_ptr: usize, max_len: usize) -> i64 {
         return E_FAULT;
     }
     n as i64
+}
+
+fn sys_net_reset(net_cap: u32) -> i64 {
+    if let Err(e) = lookup_net_cap(current_pid(), net_cap, RIGHT_NET_RX | RIGHT_NET_TX) {
+        return e;
+    }
+    if veltrix_virtio::net::reset_net() {
+        E_OK
+    } else {
+        E_IO
+    }
+}
+
+// ---- Network Foundation 0.1.0: Cryptographic CSPRNG syscalls (strict fail-closed) ----
+
+fn sys_getrandom(buf_ptr: usize, len: usize, flags: u64) -> i64 {
+    if flags != 0 || len == 0 || len > 256 {
+        return E_INVAL;
+    }
+    if with_current_address_space(|sp| sp.is_user_range_writable(buf_ptr, len)) != Some(true) {
+        return E_FAULT;
+    }
+    let mut kbuf = [0u8; 256];
+    let daif = irq_save();
+    let res = veltrix_rng::fill_bytes(&mut kbuf[..len]);
+    irq_restore(daif);
+    let n = match res {
+        Ok(n) => n,
+        Err(veltrix_rng::RngError::NoEntropy) => return E_NOTFOUND,
+        Err(veltrix_rng::RngError::HealthCheckFailed) => return E_IO,
+        Err(veltrix_rng::RngError::InvalidLen) => return E_INVAL,
+    };
+    let copy_res = with_current_address_space(|sp| sp.copy_to_user(buf_ptr, &kbuf[..n]));
+    // Zeroize kernel stack bounce buffer unconditionally
+    for b in kbuf[..n].iter_mut() {
+        unsafe {
+            core::ptr::write_volatile(b as *mut u8, 0);
+        }
+    }
+    if copy_res != Some(Ok(())) {
+        return E_FAULT;
+    }
+    n as i64
+}
+
+fn sys_rng_info(out_ptr: usize) -> i64 {
+    let daif = irq_save();
+    let info = veltrix_rng::info();
+    irq_restore(daif);
+    match copy_struct_to_user(out_ptr, &info) {
+        Ok(()) => E_OK,
+        Err(e) => e,
+    }
 }

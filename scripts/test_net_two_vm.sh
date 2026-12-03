@@ -46,7 +46,8 @@ def boot(tag, role, mac):
            '-device', 'virtio-blk-device,drive=bootblk',
            '-drive', f'if=none,id=datablk,format=raw,file={WORK}/data-{tag}.img',
            '-device', 'virtio-blk-device,drive=datablk',
-           '-netdev', link, '-device', f'virtio-net-device,netdev=n0,mac={mac}']
+           '-netdev', link, '-device', f'virtio-net-device,netdev=n0,mac={mac}',
+           '-device', 'virtio-rng-device']
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0)
     os.set_blocking(p.stdout.fileno(), False)
     return p
@@ -127,7 +128,49 @@ try:
         A.send('net info\n'); a_info = A.expect('[net] ip=10.9.0.1', 15)
         B.send('net info\n'); b_info = B.expect('[net] ip=10.9.0.2', 15)
         check('both guests report the static address in net info', a_info and b_info)
-        A.send('net arp\n'); check('A learned B via ARP', A.expect('[net] arp: ', 15))
+        A.send('net arp\n');         check('A learned B via ARP', A.expect('[net] arp: ', 15))
+        A.expect('veltrix> ', 10); B.expect('veltrix> ', 10)
+
+        # TCP byte stream over the same L2 link. Plaintext, not mail.
+        A.send('net nlisten tcp 7401\n')
+        if not check('A tcp listen', A.expect('[net] listen handle=', 15)):
+            pass
+        else:
+            A.pump()
+            line = A.buf[A.pos:A.pos+32].decode('utf-8', 'replace')
+            handle = ''
+            for tok in line.replace('\r',' ').split():
+                if tok.isdigit():
+                    handle = tok
+                    break
+            A.expect('veltrix> ', 10)
+            A.send(f'net naccept {handle} 8000\n')
+            time.sleep(0.4)
+            B.send('net nconnect 10.9.0.1 7401 8000\n')
+            check('B tcp connect to A', B.expect('[net] connected handle=', 20))
+            B.pump()
+            bh = ''
+            for tok in B.buf[B.pos:B.pos+24].decode('utf-8','replace').replace('\r',' ').split():
+                if tok.isdigit():
+                    bh = tok
+                    break
+            check('A tcp accept', A.expect('[net] accept handle=', 15))
+            A.pump()
+            ch = ''
+            for tok in A.buf[A.pos:A.pos+24].decode('utf-8','replace').replace('\r',' ').split():
+                if tok.isdigit():
+                    ch = tok
+                    break
+            B.expect('veltrix> ', 10)
+            B.send(f'net nsend {bh} hello_tcp_ab\n')
+            check('B tcp send', B.expect('[net] tcp sent bytes=12', 15))
+            A.expect('veltrix> ', 10)
+            A.send(f'net nrecv {ch} 3000\n')
+            check('A tcp recv', A.expect('[net] tcp recv data=hello_tcp_ab', 15))
+            A.expect('veltrix> ', 10); B.expect('veltrix> ', 10)
+            A.send(f'net nclose {handle}\n')
+            B.send(f'net nclose {bh}\n')
+            A.send(f'net nclose {ch}\n')
         time.sleep(0.5)
     A.pump(); B.pump()
 finally:

@@ -75,12 +75,13 @@ cmd = [
   '-device', 'virtio-blk-device,drive=datablk',
   '-netdev', 'user,id=net0',
   '-device', 'virtio-net-device,netdev=net0',
+  '-device', 'virtio-rng-device',
 ]
 p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 buf = bytearray()
 t0 = time.time()
 done = False
-while time.time() - t0 < 90:
+while time.time() - t0 < 150:
   chunk = p.stdout.read1(4096) if hasattr(p.stdout, 'read1') else p.stdout.read(256)
   if not chunk:
     if p.poll() is not None: break
@@ -104,6 +105,24 @@ sys.exit(0 if done else 1)
     '\[virtio-net\] dev=0' \
     '\[svc:log\] online' \
     '\[svc:net\] online' \
+    '\[svc:net\] PASS drop_bad_checksum' \
+    '\[rng\] CSPRNG online' \
+    '\[net:hold\] PASS bound' \
+    '\[net:evil\] PASS cross_pid' \
+    '\[net:nf\] PASS rng' \
+    '\[net:nf\] PASS udp_mtu' \
+    '\[net:nf\] PASS tcp_loopback' \
+    '\[net:nf\] PASS quota' \
+    '\[net:nf\] PASS reclaim' \
+    '\[net:nf\] PASS nic_reset' \
+    '\[net:nf\] PASS' \
+    '\[log:inject\] PASS sanitize' \
+    '\[vmail:net\] PASS udp_synth' \
+    '\[vmail:tl\] PASS tcp_recv' \
+    '\[vmail:net\] PASS tcp_synth' \
+    '\[vmail:net\] PASS reject_nonsynth' \
+    '\[vmail:net\] PASS nosys' \
+    '\[vmail:rx\] PASS synth_recv' \
     'Veltrix OS 0.1.0 (Awakening)' \
     '\[config\] saved hostname=veltrix-alpha-node1' \
     '\[pkg\] installed hello_app -> /data/apps/hello_app' \

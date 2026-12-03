@@ -1,0 +1,9 @@
+[package]
+name = "veltrix-rng"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Veltrix Native cryptographic CSPRNG (ChaCha20 fast-key-erasure) backed strictly by hardware/VirtIO entropy"
+
+[dependencies]
+veltrix-abi = { path = "../abi" }

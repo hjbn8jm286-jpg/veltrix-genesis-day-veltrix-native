@@ -130,3 +130,35 @@ path = "src/u_vmail_test.rs"
 [[bin]]
 name = "u_vmail_fuzz"
 path = "src/u_vmail_fuzz.rs"
+
+[[bin]]
+name = "u_net_nf"
+path = "src/u_net_nf.rs"
+
+[[bin]]
+name = "u_net_hold"
+path = "src/u_net_hold.rs"
+
+[[bin]]
+name = "u_net_evil"
+path = "src/u_net_evil.rs"
+
+[[bin]]
+name = "u_log_inject"
+path = "src/u_log_inject.rs"
+
+[[bin]]
+name = "u_vmail_net"
+path = "src/u_vmail_net.rs"
+
+[[bin]]
+name = "u_vmail_rx"
+path = "src/u_vmail_rx.rs"
+
+[[bin]]
+name = "u_vmail_poke"
+path = "src/u_vmail_poke.rs"
+
+[[bin]]
+name = "u_vmail_tl"
+path = "src/u_vmail_tl.rs"

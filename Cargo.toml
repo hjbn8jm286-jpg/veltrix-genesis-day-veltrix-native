@@ -17,6 +17,7 @@ members = [
   "crates/syscall",
   "crates/nexus",
   "crates/virtio",
+  "crates/rng",
 ]
 exclude = ["userspace"]
 default-members = ["kernel"]

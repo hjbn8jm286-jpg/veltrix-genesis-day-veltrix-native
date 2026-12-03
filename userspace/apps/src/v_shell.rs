@@ -512,6 +512,20 @@ fn parse_ipv4(s: &[u8]) -> Option<[u8; 4]> {
     Some(out)
 }
 
+fn parse_u64(s: &[u8]) -> Option<u64> {
+    if s.is_empty() {
+        return None;
+    }
+    let mut v = 0u64;
+    for &b in s {
+        if b < b'0' || b > b'9' {
+            return None;
+        }
+        v = v.checked_mul(10)?.checked_add((b - b'0') as u64)?;
+    }
+    Some(v)
+}
+
 fn parse_u16(s: &[u8]) -> Option<u16> {
     if s.is_empty() {
         return None;
@@ -1097,6 +1111,12 @@ fn cmd_net(net_ep: Option<u32>, arg: &[u8]) {
                 print("[net] udp recv timeout\n");
             }
         }
+        b"nlisten" => net_nlisten(ep, rest),
+        b"naccept" => net_naccept(ep, rest),
+        b"nconnect" => net_nconnect(ep, rest),
+        b"nsend" => net_nsend(ep, rest),
+        b"nrecv" => net_nrecv(ep, rest),
+        b"nclose" => net_nclose(ep, rest),
         b"uclose" => {
             let Some(sock) = parse_u16(trim_ascii(rest)) else {
                 print("usage: net uclose <sock>\n");
@@ -1114,6 +1134,153 @@ fn cmd_net(net_ep: Option<u32>, arg: &[u8]) {
             }
         }
         _ => print("usage: net info | ping <ip> | arp | udp <ip> <port> <msg> | http <ip> <port> <path> | cfg <ip> <gw> <mask> | ubind|usend|urecv|uclose (UDP datagrams)\n"),
+    }
+}
+
+fn net_nlisten(ep: u32, rest: &[u8]) {
+    let (kind, port_b) = split_first(rest);
+    let Some(port) = parse_u16(trim_ascii(port_b)) else {
+        print("usage: net nlisten tcp <port>\n");
+        return;
+    };
+    if kind != b"tcp" {
+        print("usage: net nlisten tcp <port>\n");
+        return;
+    }
+    let Ok(h) = net_sock_create(ep, NET_PROTO_TCP) else {
+        print("[net] tcp listen create failed\n");
+        return;
+    };
+    if net_sock_bind(ep, h, [0, 0, 0, 0], port).is_err() || net_tcp_listen(ep, h, 1) != E_OK {
+        let _ = net_sock_close(ep, h);
+        print("[net] tcp listen failed\n");
+        return;
+    }
+    print("[net] listen handle=");
+    print_u64(h);
+    print(" port=");
+    print_u64(port as u64);
+    print("\n");
+}
+
+fn net_naccept(ep: u32, rest: &[u8]) {
+    let (hb, tb) = split_first(rest);
+    let (Some(h), Some(tmo)) = (parse_u64(hb), parse_u16(trim_ascii(tb))) else {
+        print("usage: net naccept <handle> <timeout_ms>\n");
+        return;
+    };
+    match net_tcp_accept(ep, h, tmo) {
+        Ok((ch, ip, port)) => {
+            print("[net] accept handle=");
+            print_u64(ch);
+            print(" peer=");
+            print_u64(ip[0] as u64);
+            print(".");
+            print_u64(ip[1] as u64);
+            print(".");
+            print_u64(ip[2] as u64);
+            print(".");
+            print_u64(ip[3] as u64);
+            print(":");
+            print_u64(port as u64);
+            print("\n");
+        }
+        Err(_) => print("[net] tcp accept failed\n"),
+    }
+}
+
+fn net_nconnect(ep: u32, rest: &[u8]) {
+    let (ip_b, r2) = split_first(rest);
+    let (port_b, tmo_b) = split_first(r2);
+    let (Some(ip), Some(port), Some(tmo)) = (parse_ipv4(ip_b), parse_u16(port_b), parse_u16(trim_ascii(tmo_b))) else {
+        print("usage: net nconnect <ip> <port> <timeout_ms>\n");
+        return;
+    };
+    let Ok(h) = net_sock_create(ep, NET_PROTO_TCP) else {
+        print("[net] tcp connect create failed\n");
+        return;
+    };
+    if net_sock_bind(ep, h, [0, 0, 0, 0], 0).is_err() || net_tcp_connect(ep, h, ip, port, tmo) != E_OK {
+        let _ = net_sock_close(ep, h);
+        print("[net] tcp connect failed\n");
+        return;
+    }
+    print("[net] connected handle=");
+    print_u64(h);
+    print("\n");
+}
+
+fn net_with_msg(ep: u32, h: u64, msg: &[u8], send: bool, tmo: u16) {
+    let shm = shm_create(4096);
+    if shm <= 0 {
+        print("[net] tcp shm failed\n");
+        return;
+    }
+    let cap = shm as u32;
+    let va = shm_map(cap, 0, SHM_MAP_READ | SHM_MAP_WRITE);
+    if va <= 0 {
+        let _ = cap_close(cap);
+        print("[net] tcp map failed\n");
+        return;
+    }
+    let n = msg.len().min(64);
+    if send {
+        unsafe { core::ptr::copy_nonoverlapping(msg.as_ptr(), va as *mut u8, n); }
+        let _ = shm_unmap(va as usize);
+        match net_tcp_send_shm(ep, h, cap, 0, n as u32, tmo) {
+            Ok(sent) => {
+                print("[net] tcp sent bytes=");
+                print_u64(sent as u64);
+                print("\n");
+            }
+            Err(_) => print("[net] tcp send failed\n"),
+        }
+    } else {
+        let _ = shm_unmap(va as usize);
+        match net_tcp_recv_shm(ep, h, cap, 0, 64, tmo) {
+            Ok(got) => {
+                let va2 = shm_map(cap, 0, SHM_MAP_READ);
+                print("[net] tcp recv data=");
+                if va2 > 0 {
+                    let slice = unsafe { core::slice::from_raw_parts(va2 as *const u8, got as usize) };
+                    print_bytes(slice);
+                    let _ = shm_unmap(va2 as usize);
+                }
+                print("\n");
+            }
+            Err(_) => print("[net] tcp recv failed\n"),
+        }
+    }
+    let _ = cap_close(cap);
+}
+
+fn net_nsend(ep: u32, rest: &[u8]) {
+    let (hb, msg) = split_first(rest);
+    let Some(h) = parse_u64(hb) else {
+        print("usage: net nsend <handle> <msg>\n");
+        return;
+    };
+    net_with_msg(ep, h, trim_ascii(msg), true, 2000);
+}
+
+fn net_nrecv(ep: u32, rest: &[u8]) {
+    let (hb, tb) = split_first(rest);
+    let (Some(h), Some(tmo)) = (parse_u64(hb), parse_u16(trim_ascii(tb))) else {
+        print("usage: net nrecv <handle> <timeout_ms>\n");
+        return;
+    };
+    net_with_msg(ep, h, b"", false, tmo);
+}
+
+fn net_nclose(ep: u32, rest: &[u8]) {
+    let Some(h) = parse_u64(trim_ascii(rest)) else {
+        print("usage: net nclose <handle>\n");
+        return;
+    };
+    if net_sock_close(ep, h) == E_OK {
+        print("[net] tcp closed\n");
+    } else {
+        print("[net] tcp close failed\n");
     }
 }
 

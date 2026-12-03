@@ -20,6 +20,7 @@ pub const SYS_IPC_CALL: u64 = 19;
 pub const SYS_IPC_REPLY: u64 = 20;
 pub const SYS_CAP_DERIVE: u64 = 21;
 pub const SYS_CAP_CLOSE: u64 = 22;
+pub const SYS_IPC_TRY_RECV: u64 = 23;
 pub const SYS_SVC_REGISTER: u64 = 24;
 pub const SYS_SVC_LOOKUP: u64 = 25;
 
@@ -40,10 +41,13 @@ pub const SYS_PROC_WAIT: u64 = 49;
 pub const SYS_PROC_KILL: u64 = 50;
 pub const SYS_SYSINFO: u64 = 51;
 
-// ---- Awakening 0.1.0 VirtIO Network syscalls ----
+// ---- Awakening 0.1.0 + Network Foundation 0.1.0 VirtIO Network & Secure RNG syscalls ----
 pub const SYS_NET_INFO: u64 = 56;
 pub const SYS_NET_TX: u64 = 57;
 pub const SYS_NET_RX: u64 = 58;
+pub const SYS_NET_RESET: u64 = 59;
+pub const SYS_GETRANDOM: u64 = 60;
+pub const SYS_RNG_INFO: u64 = 61;
 
 // ---- Standard negative errno values ----
 pub const E_OK: i64 = 0;
@@ -370,6 +374,124 @@ pub const NET_OP_UDP_RECV: u64 = 9;   // [sock, timeout_ms_le(2)] -> [src_ip(4),
 pub const NET_OP_UDP_CLOSE: u64 = 10; // [sock]
 pub const NET_UDP_MAX_PAYLOAD: usize = 41;
 
+// ---- VOS Network Foundation 0.1.0: Non-blocking, Generation-Hardened Socket, V-SHM & TCP ABI ----
+pub const NET_PROTO_UDP: u8 = 1;
+pub const NET_PROTO_TCP: u8 = 2;
+
+pub const NET_SHUT_RD: u8 = 1;
+pub const NET_SHUT_WR: u8 = 2;
+pub const NET_SHUT_RDWR: u8 = 3;
+
+pub const NET_EV_READABLE: u32 = 1 << 0;
+pub const NET_EV_WRITABLE: u32 = 1 << 1;
+pub const NET_EV_ACCEPT: u32 = 1 << 2;
+pub const NET_EV_CONNECTED: u32 = 1 << 3;
+pub const NET_EV_EOF: u32 = 1 << 4;
+pub const NET_EV_ERR: u32 = 1 << 5;
+
+/// Explicit protocol & buffer capacity boundaries (never conflate SHM size with single-packet UDP MTU).
+pub const NET_IPC_INLINE_MAX: usize = 48;
+pub const NET_ETH_MTU: usize = 1500;
+/// Maximum unfragmented IPv4 UDP datagram payload: 1500 (MTU) - 20 (IPv4) - 8 (UDP).
+pub const NET_UDP_MAX_DGRAM_MTU: usize = 1472;
+/// Standard IPv4 TCP Maximum Segment Size over 1500-byte Ethernet MTU: 1500 - 20 - 20.
+pub const NET_TCP_MSS: usize = 1460;
+/// Maximum single V-SHM transfer window per IPC call.
+pub const NET_SHM_MAX_TRANSFER: usize = 65536;
+
+/// Generation-hardened socket API opcodes (`handle: u64 = (gen << 8) | slot`).
+pub const NET_OP_SOCK_CREATE: u64 = 11;  // [proto: u8] -> [handle: u64]
+pub const NET_OP_SOCK_BIND: u64 = 12;    // [handle: u64, ip: 4B, port_be: 2B] -> [bound_port_be: 2B]
+pub const NET_OP_SOCK_CLOSE: u64 = 13;   // [handle: u64] -> E_OK
+pub const NET_OP_SOCK_POLL: u64 = 14;    // [handle: u64, want_ev: u32, timeout_ms_le: u16] -> [ev: u32]
+pub const NET_OP_SOCK_CANCEL: u64 = 15;  // [handle: u64] -> cancels pending waiter(s) on socket
+pub const NET_OP_SOCK_STATS: u64 = 16;   // [handle: u64 (0=global)] -> NetDaemonStats (48B)
+pub const NET_OP_UDP_SEND_SHM: u64 = 17; // [handle: u64, ip: 4B, port_be: 2B, off: u32, len: u32] + cap=SHM(R)
+pub const NET_OP_UDP_RECV_SHM: u64 = 18; // [handle: u64, off: u32, max_len: u32, tmo_le: u16] + cap=SHM(RW) -> [ip:4B, port_be:2B, len:u32, orig_len:u32]
+pub const NET_OP_TCP_LISTEN: u64 = 19;   // [handle: u64, backlog: u8] -> E_OK
+pub const NET_OP_TCP_ACCEPT: u64 = 20;   // [handle: u64, tmo_le: u16] -> [child_handle: u64, peer_ip: 4B, peer_port_be: 2B]
+pub const NET_OP_TCP_CONNECT: u64 = 21;  // [handle: u64, dst_ip: 4B, dst_port_be: 2B, tmo_le: u16] -> E_OK
+pub const NET_OP_TCP_SEND_SHM: u64 = 22; // [handle: u64, off: u32, len: u32, tmo_le: u16] + cap=SHM(R) -> [sent: u32]
+pub const NET_OP_TCP_RECV_SHM: u64 = 23; // [handle: u64, off: u32, max_len: u32, tmo_le: u16] + cap=SHM(RW) -> [recv: u32]
+pub const NET_OP_TCP_SHUTDOWN: u64 = 24; // [handle: u64, how: u8] -> E_OK
+pub const NET_OP_NIC_RESET: u64 = 25;    // [] -> [reset_count: u32, link_up: u32]
+pub const NET_OP_CAPS: u64 = 26;         // [] -> NetCaps (32B)
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct NetCaps {
+    pub ipc_inline_max: u32,
+    pub eth_mtu: u32,
+    pub udp_max_dgram: u32,
+    pub tcp_mss: u32,
+    pub shm_max_transfer: u32,
+    pub max_sockets: u32,
+    pub per_pid_quota: u32,
+    pub flags: u32, // bit0=nonblock_loop, bit1=gen_handles, bit2=udp_shm, bit3=tcp_server
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct NetDaemonStats {
+    pub active_sockets: u32,
+    pub active_waiters: u32,
+    pub dead_pid_reclaims: u32,
+    pub nic_resets: u32,
+    pub rx_frames: u32,
+    pub tx_frames: u32,
+    pub bad_packets: u32,
+    pub udp_rx: u32,
+    pub udp_tx: u32,
+    pub tcp_rx_segs: u32,
+    pub tcp_tx_segs: u32,
+    pub tcp_retrans: u32,
+}
+
+impl NetDaemonStats {
+    pub const fn empty() -> Self {
+        Self {
+            active_sockets: 0,
+            active_waiters: 0,
+            dead_pid_reclaims: 0,
+            nic_resets: 0,
+            rx_frames: 0,
+            tx_frames: 0,
+            bad_packets: 0,
+            udp_rx: 0,
+            udp_tx: 0,
+            tcp_rx_segs: 0,
+            tcp_tx_segs: 0,
+            tcp_retrans: 0,
+        }
+    }
+}
+
+// ---- Secure CSPRNG metadata (`SYS_RNG_INFO` / `SYS_GETRANDOM`) ----
+pub const RNG_SRC_ARM64_RNDR: u32 = 1 << 0;
+pub const RNG_SRC_VIRTIO_RNG: u32 = 1 << 1;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RngInfo {
+    pub seeded: u32,
+    pub hw_sources: u32,
+    pub bytes_generated: u64,
+    pub reseed_count: u64,
+    pub health_failures: u64,
+}
+
+impl RngInfo {
+    pub const fn empty() -> Self {
+        Self {
+            seeded: 0,
+            hw_sources: 0,
+            bytes_generated: 0,
+            reseed_count: 0,
+            health_failures: 0,
+        }
+    }
+}
+
 // ---- Awakening 0.1.0 System Log & Diagnostics IPC opcodes ("veltrix.log") ----
 pub const LOG_LEVEL_INFO: u8 = 1;
 pub const LOG_LEVEL_WARN: u8 = 2;
@@ -419,6 +541,21 @@ pub const VMAIL_OP_LIST: u64 = 5;
 pub const VMAIL_OP_READ_SHM: u64 = 6;
 pub const VMAIL_OP_DELETE: u64 = 7;
 pub const VMAIL_OP_LOGOUT: u64 = 8;
+/// Experimental V-Mail network transport adapter opcodes (Task 7).
+/// STRICT POLICY: plaintext UDP/TCP modes ONLY accept synthetic test frames (`VMAIL_SYNTH_MAGIC`)
+/// and REFUSE real user mail, credentials, or private keys. TLS / Federation / SMTP return E_NOSYS.
+pub const VMAIL_OP_NET_INFO: u64 = 9;          // [] -> VmailNetInfo (24B)
+pub const VMAIL_OP_NET_SYNTH_SEND: u64 = 10;   // [transport: u8, ip: 4B, port_be: 2B, len: u32] + cap=SHM(R)
+pub const VMAIL_OP_NET_SYNTH_RECV: u64 = 11;   // [transport: u8, port_be: 2B, tmo_le: u16] + cap=SHM(RW) -> [len: u32]
+
+pub const VMAIL_TRANSPORT_LOCAL_OFFLINE: u8 = 0;
+pub const VMAIL_TRANSPORT_EXP_UDP: u8 = 1;
+pub const VMAIL_TRANSPORT_EXP_TCP: u8 = 2;
+pub const VMAIL_TRANSPORT_TLS: u8 = 3;         // Reserved -> E_NOSYS
+pub const VMAIL_TRANSPORT_FEDERATION: u8 = 4;  // Reserved -> E_NOSYS
+
+/// Mandatory magic header for synthetic plaintext transport tests (prevents real user mail over plaintext).
+pub const VMAIL_SYNTH_MAGIC: [u8; 8] = *b"VMSYNTH1";
 
 pub const VMAIL_FLAG_SEALED: u32 = 1 << 0;
 pub const VMAIL_FLAG_OFFLINE_LOCAL: u32 = 1 << 1;

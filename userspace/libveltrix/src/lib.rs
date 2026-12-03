@@ -215,6 +215,10 @@ pub fn ipc_recv(ep_cap: u32, out: &mut IpcMsg) -> i64 {
     syscall2(SYS_IPC_RECV, ep_cap as u64, out as *mut IpcMsg as u64)
 }
 
+pub fn ipc_try_recv(ep_cap: u32, out: &mut IpcMsg) -> i64 {
+    syscall2(SYS_IPC_TRY_RECV, ep_cap as u64, out as *mut IpcMsg as u64)
+}
+
 pub fn ipc_call(ep_cap: u32, req: &IpcMsg, reply: &mut IpcMsg) -> i64 {
     syscall3(
         SYS_IPC_CALL,
@@ -607,6 +611,382 @@ pub fn net_rx(net_cap: u32, buf: &mut [u8]) -> i64 {
         buf.as_mut_ptr() as u64,
         buf.len() as u64,
     )
+}
+
+pub fn net_reset(net_cap: u32) -> i64 {
+    syscall1(SYS_NET_RESET, net_cap as u64)
+}
+
+pub fn getrandom(buf: &mut [u8]) -> i64 {
+    syscall3(SYS_GETRANDOM, buf.as_mut_ptr() as u64, buf.len() as u64, 0)
+}
+
+pub fn rng_info(out: &mut RngInfo) -> i64 {
+    syscall1(SYS_RNG_INFO, out as *mut RngInfo as u64)
+}
+
+// ---- VOS Network Foundation 0.1.0: Generation-Hardened Socket + V-SHM Client Helpers ----
+
+pub fn net_sock_create(net_ep: u32, proto: u8) -> Result<u64, i64> {
+    let mut req = IpcMsg::empty();
+    req.tag = NET_OP_SOCK_CREATE;
+    req.data[0] = proto;
+    req.len = 1;
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(net_ep, &req, &mut rep);
+    if rc < 0 {
+        return Err(rc);
+    }
+    if rep.tag != 0 {
+        return Err(rep.tag as i64);
+    }
+    if rep.len < 8 {
+        return Err(E_IO);
+    }
+    Ok(u64::from_le_bytes([
+        rep.data[0], rep.data[1], rep.data[2], rep.data[3],
+        rep.data[4], rep.data[5], rep.data[6], rep.data[7],
+    ]))
+}
+
+pub fn net_sock_bind(net_ep: u32, handle: u64, ip: [u8; 4], port: u16) -> Result<u16, i64> {
+    let mut req = IpcMsg::empty();
+    req.tag = NET_OP_SOCK_BIND;
+    req.data[0..8].copy_from_slice(&handle.to_le_bytes());
+    req.data[8..12].copy_from_slice(&ip);
+    req.data[12..14].copy_from_slice(&port.to_be_bytes());
+    req.len = 14;
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(net_ep, &req, &mut rep);
+    if rc < 0 {
+        return Err(rc);
+    }
+    if rep.tag != 0 {
+        return Err(rep.tag as i64);
+    }
+    if rep.len >= 2 {
+        Ok(u16::from_be_bytes([rep.data[0], rep.data[1]]))
+    } else {
+        Ok(port)
+    }
+}
+
+pub fn net_sock_close(net_ep: u32, handle: u64) -> i64 {
+    let mut req = IpcMsg::empty();
+    req.tag = NET_OP_SOCK_CLOSE;
+    req.data[0..8].copy_from_slice(&handle.to_le_bytes());
+    req.len = 8;
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(net_ep, &req, &mut rep);
+    if rc < 0 {
+        rc
+    } else {
+        rep.tag as i64
+    }
+}
+
+pub fn net_sock_poll(net_ep: u32, handle: u64, want_ev: u32, timeout_ms: u16) -> Result<u32, i64> {
+    let mut req = IpcMsg::empty();
+    req.tag = NET_OP_SOCK_POLL;
+    req.data[0..8].copy_from_slice(&handle.to_le_bytes());
+    req.data[8..12].copy_from_slice(&want_ev.to_le_bytes());
+    req.data[12..14].copy_from_slice(&timeout_ms.to_le_bytes());
+    req.len = 14;
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(net_ep, &req, &mut rep);
+    if rc < 0 {
+        return Err(rc);
+    }
+    if rep.tag != 0 {
+        return Err(rep.tag as i64);
+    }
+    if rep.len < 4 {
+        return Err(E_IO);
+    }
+    Ok(u32::from_le_bytes([rep.data[0], rep.data[1], rep.data[2], rep.data[3]]))
+}
+
+pub fn net_sock_cancel(net_ep: u32, handle: u64) -> i64 {
+    let mut req = IpcMsg::empty();
+    req.tag = NET_OP_SOCK_CANCEL;
+    req.data[0..8].copy_from_slice(&handle.to_le_bytes());
+    req.len = 8;
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(net_ep, &req, &mut rep);
+    if rc < 0 {
+        rc
+    } else {
+        rep.tag as i64
+    }
+}
+
+pub fn net_daemon_stats(net_ep: u32) -> Result<NetDaemonStats, i64> {
+    let mut req = IpcMsg::empty();
+    req.tag = NET_OP_SOCK_STATS;
+    req.len = 8;
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(net_ep, &req, &mut rep);
+    if rc < 0 {
+        return Err(rc);
+    }
+    if rep.tag != 0 {
+        return Err(rep.tag as i64);
+    }
+    if (rep.len as usize) < core::mem::size_of::<NetDaemonStats>() {
+        return Err(E_IO);
+    }
+    let mut st = NetDaemonStats::empty();
+    unsafe {
+        core::ptr::copy_nonoverlapping(
+            rep.data.as_ptr(),
+            (&mut st as *mut NetDaemonStats) as *mut u8,
+            core::mem::size_of::<NetDaemonStats>(),
+        );
+    }
+    Ok(st)
+}
+
+pub fn net_caps(net_ep: u32) -> Result<NetCaps, i64> {
+    let mut req = IpcMsg::empty();
+    req.tag = NET_OP_CAPS;
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(net_ep, &req, &mut rep);
+    if rc < 0 {
+        return Err(rc);
+    }
+    if rep.tag != 0 {
+        return Err(rep.tag as i64);
+    }
+    if (rep.len as usize) < core::mem::size_of::<NetCaps>() {
+        return Err(E_IO);
+    }
+    let mut caps = NetCaps {
+        ipc_inline_max: 0,
+        eth_mtu: 0,
+        udp_max_dgram: 0,
+        tcp_mss: 0,
+        shm_max_transfer: 0,
+        max_sockets: 0,
+        per_pid_quota: 0,
+        flags: 0,
+    };
+    unsafe {
+        core::ptr::copy_nonoverlapping(
+            rep.data.as_ptr(),
+            (&mut caps as *mut NetCaps) as *mut u8,
+            core::mem::size_of::<NetCaps>(),
+        );
+    }
+    Ok(caps)
+}
+
+pub fn net_udp_send_shm(
+    net_ep: u32,
+    handle: u64,
+    dst_ip: [u8; 4],
+    dst_port: u16,
+    shm_cap: u32,
+    offset: u32,
+    len: u32,
+) -> Result<u32, i64> {
+    let mut req = IpcMsg::empty();
+    req.tag = NET_OP_UDP_SEND_SHM;
+    req.cap = shm_cap;
+    req.data[0..8].copy_from_slice(&handle.to_le_bytes());
+    req.data[8..12].copy_from_slice(&dst_ip);
+    req.data[12..14].copy_from_slice(&dst_port.to_be_bytes());
+    req.data[14..18].copy_from_slice(&offset.to_le_bytes());
+    req.data[18..22].copy_from_slice(&len.to_le_bytes());
+    req.len = 22;
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(net_ep, &req, &mut rep);
+    if rc < 0 {
+        return Err(rc);
+    }
+    if rep.tag != 0 {
+        return Err(rep.tag as i64);
+    }
+    if rep.len >= 4 {
+        Ok(u32::from_le_bytes([rep.data[0], rep.data[1], rep.data[2], rep.data[3]]))
+    } else {
+        Ok(len)
+    }
+}
+
+pub fn net_udp_recv_shm(
+    net_ep: u32,
+    handle: u64,
+    shm_cap: u32,
+    offset: u32,
+    max_len: u32,
+    timeout_ms: u16,
+) -> Result<([u8; 4], u16, u32, u32), i64> {
+    let mut req = IpcMsg::empty();
+    req.tag = NET_OP_UDP_RECV_SHM;
+    req.cap = shm_cap;
+    req.data[0..8].copy_from_slice(&handle.to_le_bytes());
+    req.data[8..12].copy_from_slice(&offset.to_le_bytes());
+    req.data[12..16].copy_from_slice(&max_len.to_le_bytes());
+    req.data[16..18].copy_from_slice(&timeout_ms.to_le_bytes());
+    req.len = 18;
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(net_ep, &req, &mut rep);
+    if rc < 0 {
+        return Err(rc);
+    }
+    if rep.tag != 0 {
+        return Err(rep.tag as i64);
+    }
+    if rep.len < 14 {
+        return Err(E_IO);
+    }
+    let ip = [rep.data[0], rep.data[1], rep.data[2], rep.data[3]];
+    let port = u16::from_be_bytes([rep.data[4], rep.data[5]]);
+    let rlen = u32::from_le_bytes([rep.data[6], rep.data[7], rep.data[8], rep.data[9]]);
+    let olen = u32::from_le_bytes([rep.data[10], rep.data[11], rep.data[12], rep.data[13]]);
+    Ok((ip, port, rlen, olen))
+}
+
+pub fn net_tcp_listen(net_ep: u32, handle: u64, backlog: u8) -> i64 {
+    let mut req = IpcMsg::empty();
+    req.tag = NET_OP_TCP_LISTEN;
+    req.data[0..8].copy_from_slice(&handle.to_le_bytes());
+    req.data[8] = backlog;
+    req.len = 9;
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(net_ep, &req, &mut rep);
+    if rc < 0 { rc } else { rep.tag as i64 }
+}
+
+pub fn net_tcp_accept(net_ep: u32, handle: u64, timeout_ms: u16) -> Result<(u64, [u8; 4], u16), i64> {
+    let mut req = IpcMsg::empty();
+    req.tag = NET_OP_TCP_ACCEPT;
+    req.data[0..8].copy_from_slice(&handle.to_le_bytes());
+    req.data[8..10].copy_from_slice(&timeout_ms.to_le_bytes());
+    req.len = 10;
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(net_ep, &req, &mut rep);
+    if rc < 0 {
+        return Err(rc);
+    }
+    if rep.tag != 0 {
+        return Err(rep.tag as i64);
+    }
+    if rep.len < 14 {
+        return Err(E_IO);
+    }
+    let ch = u64::from_le_bytes([
+        rep.data[0], rep.data[1], rep.data[2], rep.data[3],
+        rep.data[4], rep.data[5], rep.data[6], rep.data[7],
+    ]);
+    let ip = [rep.data[8], rep.data[9], rep.data[10], rep.data[11]];
+    let port = u16::from_be_bytes([rep.data[12], rep.data[13]]);
+    Ok((ch, ip, port))
+}
+
+pub fn net_tcp_connect(net_ep: u32, handle: u64, dst_ip: [u8; 4], dst_port: u16, timeout_ms: u16) -> i64 {
+    let mut req = IpcMsg::empty();
+    req.tag = NET_OP_TCP_CONNECT;
+    req.data[0..8].copy_from_slice(&handle.to_le_bytes());
+    req.data[8..12].copy_from_slice(&dst_ip);
+    req.data[12..14].copy_from_slice(&dst_port.to_be_bytes());
+    req.data[14..16].copy_from_slice(&timeout_ms.to_le_bytes());
+    req.len = 16;
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(net_ep, &req, &mut rep);
+    if rc < 0 { rc } else { rep.tag as i64 }
+}
+
+pub fn net_tcp_send_shm(
+    net_ep: u32,
+    handle: u64,
+    shm_cap: u32,
+    offset: u32,
+    len: u32,
+    timeout_ms: u16,
+) -> Result<u32, i64> {
+    let mut req = IpcMsg::empty();
+    req.tag = NET_OP_TCP_SEND_SHM;
+    req.cap = shm_cap;
+    req.data[0..8].copy_from_slice(&handle.to_le_bytes());
+    req.data[8..12].copy_from_slice(&offset.to_le_bytes());
+    req.data[12..16].copy_from_slice(&len.to_le_bytes());
+    req.data[16..18].copy_from_slice(&timeout_ms.to_le_bytes());
+    req.len = 18;
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(net_ep, &req, &mut rep);
+    if rc < 0 {
+        return Err(rc);
+    }
+    if rep.tag != 0 {
+        return Err(rep.tag as i64);
+    }
+    if rep.len >= 4 {
+        Ok(u32::from_le_bytes([rep.data[0], rep.data[1], rep.data[2], rep.data[3]]))
+    } else {
+        Ok(0)
+    }
+}
+
+pub fn net_tcp_recv_shm(
+    net_ep: u32,
+    handle: u64,
+    shm_cap: u32,
+    offset: u32,
+    max_len: u32,
+    timeout_ms: u16,
+) -> Result<u32, i64> {
+    let mut req = IpcMsg::empty();
+    req.tag = NET_OP_TCP_RECV_SHM;
+    req.cap = shm_cap;
+    req.data[0..8].copy_from_slice(&handle.to_le_bytes());
+    req.data[8..12].copy_from_slice(&offset.to_le_bytes());
+    req.data[12..16].copy_from_slice(&max_len.to_le_bytes());
+    req.data[16..18].copy_from_slice(&timeout_ms.to_le_bytes());
+    req.len = 18;
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(net_ep, &req, &mut rep);
+    if rc < 0 {
+        return Err(rc);
+    }
+    if rep.tag != 0 {
+        return Err(rep.tag as i64);
+    }
+    if rep.len >= 4 {
+        Ok(u32::from_le_bytes([rep.data[0], rep.data[1], rep.data[2], rep.data[3]]))
+    } else {
+        Ok(0)
+    }
+}
+
+pub fn net_tcp_shutdown(net_ep: u32, handle: u64, how: u8) -> i64 {
+    let mut req = IpcMsg::empty();
+    req.tag = NET_OP_TCP_SHUTDOWN;
+    req.data[0..8].copy_from_slice(&handle.to_le_bytes());
+    req.data[8] = how;
+    req.len = 9;
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(net_ep, &req, &mut rep);
+    if rc < 0 { rc } else { rep.tag as i64 }
+}
+
+pub fn net_nic_reset(net_ep: u32) -> Result<(u32, u32), i64> {
+    let mut req = IpcMsg::empty();
+    req.tag = NET_OP_NIC_RESET;
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(net_ep, &req, &mut rep);
+    if rc < 0 {
+        return Err(rc);
+    }
+    if rep.tag != 0 {
+        return Err(rep.tag as i64);
+    }
+    if rep.len < 8 {
+        return Err(E_IO);
+    }
+    let resets = u32::from_le_bytes([rep.data[0], rep.data[1], rep.data[2], rep.data[3]]);
+    let link = u32::from_le_bytes([rep.data[4], rep.data[5], rep.data[6], rep.data[7]]);
+    Ok((resets, link))
 }
 
 pub fn syslog(log_ep: u32, level: u8, text: &str) -> i64 {

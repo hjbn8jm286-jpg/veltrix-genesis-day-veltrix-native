@@ -15,6 +15,7 @@ use veltrix_timer;
 use veltrix_uart;
 
 pub mod net;
+pub mod rng;
 
 pub const VIRTIO_MMIO_BASE: usize = 0x0A00_0000;
 pub const VIRTIO_MMIO_STRIDE: usize = 0x200;
@@ -618,6 +619,9 @@ pub fn on_irq(irq: u32) -> bool {
         return false;
     }
     if net::on_net_irq(irq) {
+        return true;
+    }
+    if rng::on_rng_irq(irq) {
         return true;
     }
     unsafe {

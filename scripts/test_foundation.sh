@@ -89,6 +89,12 @@ run_qemu_once() {
   mkdir -p "$work/esp/EFI/BOOT"
   cp "$VELTRIX_EFI_VARS" "$work/vars.fd"
   cp -f "$ESP/EFI/BOOT/BOOTAA64.EFI" "$work/esp/EFI/BOOT/BOOTAA64.EFI"
+  if [[ ! -s "$work/esp/EFI/BOOT/BOOTAA64.EFI" ]]; then
+    echo "ERROR: BOOTAA64.EFI missing or empty before QEMU launch" >&2
+    return 1
+  fi
+  # macOS + QEMU fat:rw has been seen to leave a sibling "esp 2" and an empty EFI dir.
+  find "$(dirname "$work")" -maxdepth 2 -type d -name 'esp *' -exec rm -rf {} + 2>/dev/null || true
   : >"$log"
 
   set +e
@@ -108,6 +114,7 @@ run_qemu_once() {
       -device virtio-blk-device,drive=bootdisk \
       -drive if=none,id=datadisk,format=raw,file="$data_img" \
       -device virtio-blk-device,drive=datadisk \
+      -device virtio-rng-device \
       >"$log" 2>&1 &
     qpid=$!
     deadline=$((SECONDS + TIMEOUT_SEC))

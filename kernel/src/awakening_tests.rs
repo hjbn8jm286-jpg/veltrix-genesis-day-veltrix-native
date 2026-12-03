@@ -116,7 +116,7 @@ pub fn run_awakening_suite() -> bool {
     #[cfg(not(feature = "interactive"))]
     {
     // 4. Drive full Awakening Alpha command session in real EL0 V-Shell
-    let shell_ok = if let Some(spid) =
+    let mut shell_ok = if let Some(spid) =
         spawn_disk_elf("/bin/v_shell", "v_shell", RIGHT_SVC_LOOKUP, true)
     {
         sleep_ms(60);
@@ -191,6 +191,63 @@ pub fn run_awakening_suite() -> bool {
     } else {
         false
     };
+
+    if has_net {
+        if let Some(hpid) = spawn_disk_elf("/bin/u_net_hold", "u_net_hold", RIGHT_SVC_LOOKUP, true) {
+            sleep_ms(400);
+            if let Some(epid) = spawn_disk_elf("/bin/u_net_evil", "u_net_evil", RIGHT_SVC_LOOKUP, true) {
+                let _ = wait_proc(epid, 8_000);
+            } else {
+                shell_ok = false;
+            }
+            let _ = kill_process(hpid);
+            sleep_ms(150);
+        } else {
+            shell_ok = false;
+        }
+        if let Some(npid) = spawn_disk_elf("/bin/u_net_nf", "u_net_nf", RIGHT_SVC_LOOKUP, true) {
+            if !wait_proc(npid, 12_000) {
+                shell_ok = false;
+            }
+        } else {
+            shell_ok = false;
+        }
+        if let Some(lpid) = spawn_disk_elf("/bin/u_log_inject", "u_log_inject", RIGHT_SVC_LOOKUP, true) {
+            if !wait_proc(lpid, 8_000) {
+                shell_ok = false;
+            }
+        } else {
+            shell_ok = false;
+        }
+        if let Some(tpid) = spawn_disk_elf("/bin/u_vmail_tl", "u_vmail_tl", RIGHT_SVC_LOOKUP, true) {
+            sleep_ms(400);
+            if let Some(vpid) = spawn_disk_elf("/bin/u_vmail_net", "u_vmail_net", RIGHT_SVC_LOOKUP, true) {
+                if !wait_proc(vpid, 12_000) {
+                    shell_ok = false;
+                }
+            } else {
+                shell_ok = false;
+            }
+            if !wait_proc(tpid, 10_000) {
+                shell_ok = false;
+            }
+        } else {
+            shell_ok = false;
+        }
+        if let Some(rpid) = spawn_disk_elf("/bin/u_vmail_rx", "u_vmail_rx", RIGHT_SVC_LOOKUP, true) {
+            sleep_ms(400);
+            if let Some(ppid) = spawn_disk_elf("/bin/u_vmail_poke", "u_vmail_poke", RIGHT_SVC_LOOKUP, true) {
+                let _ = wait_proc(ppid, 8_000);
+            } else {
+                shell_ok = false;
+            }
+            if !wait_proc(rpid, 10_000) {
+                shell_ok = false;
+            }
+        } else {
+            shell_ok = false;
+        }
+    }
 
     // 5. Clean teardown & zero-leak check
     if let Some(p) = net_pid {

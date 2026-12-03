@@ -64,6 +64,7 @@ pub static NET_RX_PACKETS: AtomicU64 = AtomicU64::new(0);
 pub static NET_TX_BYTES: AtomicU64 = AtomicU64::new(0);
 pub static NET_RX_BYTES: AtomicU64 = AtomicU64::new(0);
 pub static NET_IRQS: AtomicU64 = AtomicU64::new(0);
+pub static NET_RESETS: AtomicU64 = AtomicU64::new(0);
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -435,6 +436,121 @@ impl VirtioNetDev {
 
         copied
     }
+
+    /// Re-initialize the VirtIO-Net MMIO device in place, reusing existing DMA pages (0 PMM leaks).
+    /// Used by EL0 `svc_net` to recover from TX hangs or RX ring stalls.
+    unsafe fn reset_device(&mut self) -> bool {
+        if !self.present || self.rx_desc_pa == 0 || self.tx_desc_pa == 0 {
+            return false;
+        }
+        // Take exclusive ownership of device registers (force-claim if TX hung)
+        let _ = self.busy.swap(true, Ordering::Acquire);
+        let ver = self.version;
+
+        // Hard reset -> ACKNOWLEDGE -> DRIVER
+        self.w32(REG_STATUS, 0);
+        dsb_sy();
+        self.w32(REG_STATUS, STATUS_ACKNOWLEDGE);
+        self.w32(REG_STATUS, STATUS_ACKNOWLEDGE | STATUS_DRIVER);
+        dsb_sy();
+
+        if ver == 1 {
+            self.w32(REG_GUEST_PAGE_SIZE, PAGE_SIZE as u32);
+            dsb_sy();
+        }
+
+        // Re-negotiate features
+        self.w32(REG_DEVICE_FEATURES_SEL, 0);
+        dsb_sy();
+        let f_lo = self.r32(REG_DEVICE_FEATURES);
+        self.w32(REG_DEVICE_FEATURES_SEL, 1);
+        dsb_sy();
+        let f_hi = self.r32(REG_DEVICE_FEATURES);
+
+        let drv_lo = f_lo & (VIRTIO_NET_F_MAC | VIRTIO_NET_F_STATUS);
+        let drv_hi = if ver == 2 { f_hi & VIRTIO_F_VERSION_1_HIGH } else { 0 };
+        self.w32(REG_DRIVER_FEATURES_SEL, 0);
+        self.w32(REG_DRIVER_FEATURES, drv_lo);
+        self.w32(REG_DRIVER_FEATURES_SEL, 1);
+        self.w32(REG_DRIVER_FEATURES, drv_hi);
+        dsb_sy();
+
+        if ver == 2 {
+            self.w32(
+                REG_STATUS,
+                STATUS_ACKNOWLEDGE | STATUS_DRIVER | STATUS_FEATURES_OK,
+            );
+            dsb_sy();
+            if (self.r32(REG_STATUS) & STATUS_FEATURES_OK) == 0 {
+                self.w32(REG_STATUS, 0);
+                self.busy.store(false, Ordering::Release);
+                return false;
+            }
+        }
+
+        // Zero existing ring pages and re-program queues 0 (RX) & 1 (TX)
+        let reprogram = |qidx: u32, qsize: usize, d: usize, a: usize, u: usize| {
+            self.w32(REG_QUEUE_SEL, qidx);
+            dsb_sy();
+            if ver == 1 {
+                core::ptr::write_bytes(d as *mut u8, 0, 2 * PAGE_SIZE);
+                self.w32(REG_QUEUE_NUM, qsize as u32);
+                self.w32(REG_QUEUE_ALIGN, PAGE_SIZE as u32);
+                self.w32(REG_QUEUE_PFN, (d / PAGE_SIZE) as u32);
+            } else {
+                core::ptr::write_bytes(d as *mut u8, 0, PAGE_SIZE);
+                core::ptr::write_bytes(a as *mut u8, 0, PAGE_SIZE);
+                core::ptr::write_bytes(u as *mut u8, 0, PAGE_SIZE);
+                self.w32(REG_QUEUE_NUM, qsize as u32);
+                self.w32(REG_QUEUE_DESC_LOW, d as u32);
+                self.w32(REG_QUEUE_DESC_HIGH, (d as u64 >> 32) as u32);
+                self.w32(REG_QUEUE_DRIVER_LOW, a as u32);
+                self.w32(REG_QUEUE_DRIVER_HIGH, (a as u64 >> 32) as u32);
+                self.w32(REG_QUEUE_DEVICE_LOW, u as u32);
+                self.w32(REG_QUEUE_DEVICE_HIGH, (u as u64 >> 32) as u32);
+                dsb_sy();
+                self.w32(REG_QUEUE_READY, 1);
+            }
+            dsb_sy();
+        };
+
+        reprogram(0, RX_QSIZE, self.rx_desc_pa, self.rx_avail_pa, self.rx_used_pa);
+        reprogram(1, TX_QSIZE, self.tx_desc_pa, self.tx_avail_pa, self.tx_used_pa);
+        self.rx_last_used = 0;
+        self.tx_last_used = 0;
+
+        let descs = self.rx_desc_pa as *mut VirtqDesc;
+        let avail = &mut *(self.rx_avail_pa as *mut VirtqAvail<RX_QSIZE>);
+        for i in 0..RX_QSIZE {
+            write_volatile(
+                descs.add(i),
+                VirtqDesc {
+                    addr: (self.rx_bufs_pa + i * BUF_STRIDE) as u64,
+                    len: BUF_STRIDE as u32,
+                    flags: VIRTQ_DESC_F_WRITE,
+                    next: 0,
+                },
+            );
+            write_volatile(&mut avail.ring[i], i as u16);
+        }
+        dsb_sy();
+        write_volatile(&mut avail.idx, RX_QSIZE as u16);
+        dsb_sy();
+
+        let ok_status = if ver == 2 {
+            STATUS_ACKNOWLEDGE | STATUS_DRIVER | STATUS_FEATURES_OK | STATUS_DRIVER_OK
+        } else {
+            STATUS_ACKNOWLEDGE | STATUS_DRIVER | STATUS_DRIVER_OK
+        };
+        self.w32(REG_STATUS, ok_status);
+        dsb_sy();
+        self.w32(REG_QUEUE_NOTIFY, 0);
+        dsb_sy();
+
+        NET_RESETS.fetch_add(1, Ordering::Relaxed);
+        self.busy.store(false, Ordering::Release);
+        true
+    }
 }
 
 static mut NET_DEV: VirtioNetDev = VirtioNetDev::empty();
@@ -510,6 +626,10 @@ pub fn tx_frame(frame: &[u8]) -> Result<usize, ()> {
 
 pub fn rx_frame(out: &mut [u8]) -> Option<usize> {
     unsafe { (*addr_of_mut!(NET_DEV)).rx_frame(out) }
+}
+
+pub fn reset_net() -> bool {
+    unsafe { (*addr_of_mut!(NET_DEV)).reset_device() }
 }
 
 fn print_u64(v: u64) {

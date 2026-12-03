@@ -1,0 +1,1641 @@
+// Network Foundation 0.1.0 socket engine.
+// Included by svc_net.rs. Socket state is static: the 16 KiB EL0 stack cannot hold it.
+// ipc_try_recv plus a pump means one parked recv does not stall other clients.
+// Handles are (generation << 8) | slot. Generation never wraps; a reused slot fails the old handle.
+
+const NF_SOCKS: usize = 12;
+const NF_PER_PID: usize = 4;
+const NF_WAITERS: usize = 16;
+const NF_UDP_Q: usize = 4;
+const NF_UDP_PAY: usize = 1472; // 1500 MTU - 20 IPv4 - 8 UDP. Not the 64 KiB SHM window.
+const NF_TCP_Q: usize = 4;
+const NF_TCP_PAY: usize = 1440; // existing sender rejects TCP segments longer than 1460 including the 20-byte header
+const NF_INJ: usize = 8;
+
+const S_UDP: u8 = 1;
+const S_LISTEN: u8 = 2;
+const S_SYN_SENT: u8 = 3;
+const S_SYN_RCVD: u8 = 4;
+const S_ESTAB: u8 = 5;
+const S_FIN_WAIT: u8 = 6;
+const S_CLOSE_WAIT: u8 = 7;
+const S_LAST_ACK: u8 = 8;
+const S_TIME_WAIT: u8 = 9;
+
+const W_UDP: u8 = 1;
+const W_UDP_SHM: u8 = 2;
+const W_ACCEPT: u8 = 3;
+const W_CONNECT: u8 = 4;
+const W_TCP_RX: u8 = 5;
+const W_POLL: u8 = 6;
+
+const F_FIN: u8 = 0x01;
+const F_SYN: u8 = 0x02;
+const F_RST: u8 = 0x04;
+const F_PSH: u8 = 0x08;
+const F_ACK: u8 = 0x10;
+
+#[derive(Clone, Copy)]
+struct UdpItem {
+    src_ip: [u8; 4],
+    src_port: u16,
+    len: u16,
+    data: [u8; NF_UDP_PAY],
+}
+
+impl UdpItem {
+    const fn empty() -> Self {
+        Self { src_ip: [0; 4], src_port: 0, len: 0, data: [0; NF_UDP_PAY] }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct TcpItem {
+    seq: u32,
+    len: u16,
+    data: [u8; NF_TCP_PAY],
+}
+
+impl TcpItem {
+    const fn empty() -> Self {
+        Self { seq: 0, len: 0, data: [0; NF_TCP_PAY] }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Sock {
+    used: bool,
+    gen: u32,
+    owner: u32,
+    proto: u8,
+    state: u8,
+    local_ip: [u8; 4],
+    local_port: u16,
+    peer_ip: [u8; 4],
+    peer_port: u16,
+    has_parent: bool,
+    parent: u8,
+    child: [u8; 2],
+    child_n: u8,
+    snd_una: u32,
+    snd_nxt: u32,
+    rcv_nxt: u32,
+    retries: u8,
+    retrans_at: u64,
+    eof: bool,
+    shut_rd: bool,
+    shut_wr: bool,
+    failed: bool,
+    u_head: u8,
+    u_n: u8,
+    uq: [UdpItem; NF_UDP_Q],
+    tx_head: u8,
+    tx_n: u8,
+    tx: [TcpItem; NF_TCP_Q],
+    rx_head: u8,
+    rx_n: u8,
+    rx: [TcpItem; NF_TCP_Q],
+}
+
+impl Sock {
+    const fn empty() -> Self {
+        Self {
+            used: false,
+            gen: 0,
+            owner: 0,
+            proto: 0,
+            state: 0,
+            local_ip: [0; 4],
+            local_port: 0,
+            peer_ip: [0; 4],
+            peer_port: 0,
+            has_parent: false,
+            parent: 0,
+            child: [0; 2],
+            child_n: 0,
+            snd_una: 0,
+            snd_nxt: 0,
+            rcv_nxt: 0,
+            retries: 0,
+            retrans_at: 0,
+            eof: false,
+            shut_rd: false,
+            shut_wr: false,
+            failed: false,
+            u_head: 0,
+            u_n: 0,
+            uq: [UdpItem::empty(); NF_UDP_Q],
+            tx_head: 0,
+            tx_n: 0,
+            tx: [TcpItem::empty(); NF_TCP_Q],
+            rx_head: 0,
+            rx_n: 0,
+            rx: [TcpItem::empty(); NF_TCP_Q],
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Waiter {
+    used: bool,
+    reply: u32,
+    sock: u8,
+    kind: u8,
+    deadline: u64,
+    shm: u32,
+    off: u32,
+    maxl: u32,
+    want: u32,
+}
+
+impl Waiter {
+    const fn empty() -> Self {
+        Self {
+            used: false,
+            reply: 0,
+            sock: 0,
+            kind: 0,
+            deadline: 0,
+            shm: CAP_NONE,
+            off: 0,
+            maxl: 0,
+            want: 0,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Inj {
+    src: [u8; 4],
+    dst: [u8; 4],
+    proto: u8,
+    len: u16,
+    data: [u8; 1500],
+}
+
+impl Inj {
+    const fn empty() -> Self {
+        Self { src: [0; 4], dst: [0; 4], proto: 0, len: 0, data: [0; 1500] }
+    }
+}
+
+struct Nf {
+    socks: [Sock; NF_SOCKS],
+    waiters: [Waiter; NF_WAITERS],
+    inj: [Inj; NF_INJ],
+    inj_n: u8,
+    draining: bool,
+    next_reap: u64,
+    eph: u16,
+    next_gen: u32,
+    stats: NetDaemonStats,
+}
+
+impl Nf {
+    const fn new() -> Self {
+        Self {
+            socks: [Sock::empty(); NF_SOCKS],
+            waiters: [Waiter::empty(); NF_WAITERS],
+            inj: [Inj::empty(); NF_INJ],
+            inj_n: 0,
+            draining: false,
+            next_reap: 0,
+            eph: 0,
+            next_gen: 0,
+            stats: NetDaemonStats::empty(),
+        }
+    }
+}
+
+// Uninitialized on purpose: this object is ~200 KiB and must live in .bss.
+// The ELF loader zero-fills bytes past p_filesz, so next_gen == 0 means "not yet latched".
+#[link_section = ".bss"]
+static mut NF: core::mem::MaybeUninit<Nf> = core::mem::MaybeUninit::uninit();
+
+fn nf() -> &'static mut Nf {
+    unsafe {
+        let p = NF.assume_init_mut();
+        if p.next_gen == 0 {
+            p.next_gen = 1;
+            p.eph = 49152;
+        }
+        p
+    }
+}
+
+fn handle_of(slot: usize, gen: u32) -> u64 {
+    ((gen as u64) << 8) | (slot as u64)
+}
+
+fn pid_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    let mut info = ProcInfo::empty();
+    for slot in 0..32 {
+        if sysinfo_proc(slot, &mut info) == E_OK && info.pid == pid && info.state == 1 {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_local(stack: &NetStack, ip: [u8; 4]) -> bool {
+    ip[0] == 127 || ip == stack.ip
+}
+
+fn reply_now(cap: u32, rep: &IpcMsg) {
+    let _ = ipc_reply(cap, rep);
+}
+
+fn reply_err(cap: u32, err: i64) {
+    let mut rep = IpcMsg::empty();
+    rep.tag = err as u64;
+    reply_now(cap, &rep);
+}
+
+fn drop_cap(cap: u32) {
+    if cap != CAP_NONE {
+        let _ = cap_close(cap);
+    }
+}
+
+fn shm_read(cap: u32, off: u32, len: u32, dst: &mut [u8]) -> Result<(), i64> {
+    if len == 0 || (len as usize) > dst.len() || (len as usize) > NET_SHM_MAX_TRANSFER {
+        return Err(E_INVAL);
+    }
+    let mut info = ShmInfo::empty();
+    if shm_info(cap, &mut info) != E_OK {
+        return Err(E_BADCAP);
+    }
+    if (off as u64).saturating_add(len as u64) > info.size_bytes {
+        return Err(E_INVAL);
+    }
+    let va = shm_map(cap, 0, SHM_MAP_READ);
+    if va <= 0 {
+        return Err(if va == 0 { E_PERM } else { va });
+    }
+    unsafe {
+        core::ptr::copy_nonoverlapping(
+            (va as usize + off as usize) as *const u8,
+            dst.as_mut_ptr(),
+            len as usize,
+        );
+    }
+    let _ = shm_unmap(va as usize);
+    Ok(())
+}
+
+fn shm_write(cap: u32, off: u32, src: &[u8]) -> Result<(), i64> {
+    if src.is_empty() || src.len() > NET_SHM_MAX_TRANSFER {
+        return Err(E_INVAL);
+    }
+    let mut info = ShmInfo::empty();
+    if shm_info(cap, &mut info) != E_OK {
+        return Err(E_BADCAP);
+    }
+    if (off as u64).saturating_add(src.len() as u64) > info.size_bytes {
+        return Err(E_INVAL);
+    }
+    let va = shm_map(cap, 0, SHM_MAP_READ | SHM_MAP_WRITE);
+    if va <= 0 {
+        return Err(if va == 0 { E_PERM } else { va });
+    }
+    unsafe {
+        core::ptr::copy_nonoverlapping(src.as_ptr(), (va as usize + off as usize) as *mut u8, src.len());
+    }
+    let _ = shm_unmap(va as usize);
+    Ok(())
+}
+
+impl Nf {
+    fn lookup(&self, owner: u32, handle: u64) -> Result<usize, i64> {
+        let slot = (handle & 0xff) as usize;
+        let gen = (handle >> 8) as u32;
+        if slot >= NF_SOCKS {
+            return Err(E_BADCAP);
+        }
+        let s = &self.socks[slot];
+        if !s.used || s.gen != gen {
+            return Err(E_BADCAP);
+        }
+        if s.owner != owner {
+            return Err(E_PERM);
+        }
+        Ok(slot)
+    }
+
+    fn lookup_slot(&self, owner: u32, slot: u8) -> Result<usize, i64> {
+        let i = slot as usize;
+        if i >= NF_SOCKS || !self.socks[i].used || self.socks[i].owner != owner {
+            return Err(E_PERM);
+        }
+        Ok(i)
+    }
+
+    fn alloc(&mut self, owner: u32, proto: u8) -> Result<usize, i64> {
+        let mut n = 0usize;
+        for s in &self.socks {
+            if s.used && s.owner == owner {
+                n += 1;
+            }
+        }
+        if n >= NF_PER_PID {
+            return Err(E_NOSPC);
+        }
+        if self.next_gen == u32::MAX {
+            return Err(E_NOMEM);
+        }
+        for i in 0..NF_SOCKS {
+            if !self.socks[i].used {
+                let gen = self.next_gen;
+                self.next_gen += 1;
+                // In-place clear. Assigning Sock::empty() would copy a 17 KiB value through the 16 KiB stack.
+                unsafe {
+                    core::ptr::write_bytes(&mut self.socks[i] as *mut Sock, 0, 1);
+                }
+                self.socks[i].used = true;
+                self.socks[i].gen = gen;
+                self.socks[i].owner = owner;
+                self.socks[i].proto = proto;
+                self.socks[i].state = if proto == NET_PROTO_UDP { S_UDP } else { S_ESTAB };
+                return Ok(i);
+            }
+        }
+        Err(E_NOMEM)
+    }
+
+    fn alloc_port(&mut self) -> Result<u16, i64> {
+        for _ in 0..64 {
+            let p = self.eph;
+            self.eph = if self.eph >= 65000 { 49152 } else { self.eph + 1 };
+            if !self.socks.iter().any(|s| s.used && s.local_port == p) {
+                return Ok(p);
+            }
+        }
+        Err(E_NOSPC)
+    }
+
+    fn bind_sock(&mut self, idx: usize, port: u16) -> Result<u16, i64> {
+        let port = if port == 0 { self.alloc_port()? } else { port };
+        let proto = self.socks[idx].proto;
+        for (i, s) in self.socks.iter().enumerate() {
+            if i != idx && s.used && s.proto == proto && s.local_port == port && !s.has_parent {
+                return Err(E_BUSY);
+            }
+        }
+        self.socks[idx].local_port = port;
+        Ok(port)
+    }
+
+    fn cancel_sock(&mut self, idx: usize, err: i64) {
+        for w in &mut self.waiters {
+            if w.used && w.sock as usize == idx {
+                w.used = false;
+                let reply = w.reply;
+                let shm = w.shm;
+                w.shm = CAP_NONE;
+                reply_err(reply, err);
+                drop_cap(shm);
+            }
+        }
+    }
+
+    fn free_sock(&mut self, idx: usize) {
+        if !self.socks[idx].used {
+            return;
+        }
+        self.cancel_sock(idx, E_PIPE);
+        let parent = self.socks[idx].parent;
+        if self.socks[idx].has_parent {
+            let p = parent as usize;
+            if p < NF_SOCKS && self.socks[p].used {
+                let mut n = 0u8;
+                let mut kept = [0u8; 2];
+                for i in 0..self.socks[p].child_n as usize {
+                    let c = self.socks[p].child[i];
+                    if c as usize != idx && (n as usize) < kept.len() {
+                        kept[n as usize] = c;
+                        n += 1;
+                    }
+                }
+                self.socks[p].child = kept;
+                self.socks[p].child_n = n;
+            }
+        }
+        let children = self.socks[idx].child;
+        let cn = self.socks[idx].child_n;
+        self.socks[idx].used = false;
+        for i in 0..cn as usize {
+            let c = children[i] as usize;
+            if c < NF_SOCKS {
+                self.free_sock(c);
+            }
+        }
+    }
+
+    fn udp_enqueue(&mut self, dport: u16, src: [u8; 4], sport: u16, data: &[u8]) -> bool {
+        if data.len() > NF_UDP_PAY {
+            self.stats.bad_packets = self.stats.bad_packets.saturating_add(1);
+            return false;
+        }
+        for s in &mut self.socks {
+            if s.used && s.proto == NET_PROTO_UDP && s.local_port == dport {
+                if s.u_n as usize >= NF_UDP_Q {
+                    return false;
+                }
+                let slot = ((s.u_head as usize) + (s.u_n as usize)) % NF_UDP_Q;
+                s.uq[slot].src_ip = src;
+                s.uq[slot].src_port = sport;
+                s.uq[slot].len = data.len() as u16;
+                s.uq[slot].data[..data.len()].copy_from_slice(data);
+                s.u_n += 1;
+                return true;
+            }
+        }
+        false
+    }
+
+    fn udp_pop(&mut self, idx: usize) -> Option<UdpItem> {
+        let s = &mut self.socks[idx];
+        if s.u_n == 0 {
+            return None;
+        }
+        let item = s.uq[s.u_head as usize];
+        s.u_head = ((s.u_head as usize + 1) % NF_UDP_Q) as u8;
+        s.u_n -= 1;
+        Some(item)
+    }
+
+    fn enqueue_inj(&mut self, src: [u8; 4], dst: [u8; 4], proto: u8, seg: &[u8]) -> bool {
+        if self.inj_n as usize >= NF_INJ || seg.len() > 1500 {
+            self.stats.bad_packets = self.stats.bad_packets.saturating_add(1);
+            return false;
+        }
+        let i = self.inj_n as usize;
+        self.inj[i].src = src;
+        self.inj[i].dst = dst;
+        self.inj[i].proto = proto;
+        self.inj[i].len = seg.len() as u16;
+        self.inj[i].data[..seg.len()].copy_from_slice(seg);
+        self.inj_n += 1;
+        true
+    }
+
+    #[inline(never)]
+    fn drain(&mut self, stack: &mut NetStack) {
+        if self.draining {
+            return;
+        }
+        self.draining = true;
+        while self.inj_n > 0 {
+            self.inj_n -= 1;
+            let i = self.inj_n as usize;
+            let src = self.inj[i].src;
+            let dst = self.inj[i].dst;
+            let proto = self.inj[i].proto;
+            let len = self.inj[i].len as usize;
+            let mut seg = [0u8; 1500];
+            seg[..len].copy_from_slice(&self.inj[i].data[..len]);
+            self.input_l4(stack, src, dst, proto, &seg[..len]);
+        }
+        self.draining = false;
+    }
+
+    #[inline(never)]
+    fn udp_output(&mut self, stack: &mut NetStack, idx: usize, dst: [u8; 4], dport: u16, data: &[u8]) -> Result<(), i64> {
+        if data.len() > NF_UDP_PAY {
+            return Err(E_OVERFLOW);
+        }
+        if self.socks[idx].local_port == 0 || self.socks[idx].proto != NET_PROTO_UDP {
+            return Err(E_INVAL);
+        }
+        let sport = self.socks[idx].local_port;
+        let src_ip = if dst[0] == 127 { [127, 0, 0, 1] } else { stack.ip };
+        let mut udp = [0u8; 1480];
+        let ulen = 8 + data.len();
+        udp[0..2].copy_from_slice(&sport.to_be_bytes());
+        udp[2..4].copy_from_slice(&dport.to_be_bytes());
+        udp[4..6].copy_from_slice(&(ulen as u16).to_be_bytes());
+        udp[8..ulen].copy_from_slice(data);
+        let csum = transport_checksum(src_ip, dst, IP_PROTO_UDP, &udp[..ulen]);
+        udp[6..8].copy_from_slice(&csum.to_be_bytes());
+        if is_local(stack, dst) {
+            if self.udp_enqueue(dport, src_ip, sport, data) {
+                self.stats.udp_tx = self.stats.udp_tx.saturating_add(1);
+                self.stats.udp_rx = self.stats.udp_rx.saturating_add(1);
+                Ok(())
+            } else {
+                Err(E_TIMEOUT)
+            }
+        } else {
+            let Some(mac) = stack.resolve_mac(dst) else {
+                return Err(E_TIMEOUT);
+            };
+            if stack.send_ipv4(mac, dst, IP_PROTO_UDP, &udp[..ulen]) {
+                self.stats.udp_tx = self.stats.udp_tx.saturating_add(1);
+                self.stats.tx_frames = self.stats.tx_frames.saturating_add(1);
+                Ok(())
+            } else if net_reset(stack.net_cap) == E_OK {
+                self.stats.nic_resets = self.stats.nic_resets.saturating_add(1);
+                Err(E_IO)
+            } else {
+                Err(E_IO)
+            }
+        }
+    }
+
+    #[inline(never)]
+    fn tcp_send_raw(
+        &mut self,
+        stack: &mut NetStack,
+        src: [u8; 4],
+        dst: [u8; 4],
+        sport: u16,
+        dport: u16,
+        seq: u32,
+        ack: u32,
+        flags: u8,
+        data: &[u8],
+    ) -> bool {
+        if data.len() > NF_TCP_PAY {
+            return false;
+        }
+        let tlen = 20 + data.len();
+        let mut seg = [0u8; 1460];
+        seg[0..2].copy_from_slice(&sport.to_be_bytes());
+        seg[2..4].copy_from_slice(&dport.to_be_bytes());
+        seg[4..8].copy_from_slice(&seq.to_be_bytes());
+        seg[8..12].copy_from_slice(&ack.to_be_bytes());
+        seg[12] = 0x50;
+        seg[13] = flags;
+        seg[14..16].copy_from_slice(&8192u16.to_be_bytes());
+        seg[20..tlen].copy_from_slice(data);
+        let csum = transport_checksum(src, dst, IP_PROTO_TCP, &seg[..tlen]);
+        seg[16..18].copy_from_slice(&csum.to_be_bytes());
+        if is_local(stack, dst) {
+            self.stats.tcp_tx_segs = self.stats.tcp_tx_segs.saturating_add(1);
+            self.enqueue_inj(src, dst, IP_PROTO_TCP, &seg[..tlen])
+        } else if let Some(mac) = stack.resolve_mac(dst) {
+            let ok = stack.send_ipv4(mac, dst, IP_PROTO_TCP, &seg[..tlen]);
+            if ok {
+                self.stats.tcp_tx_segs = self.stats.tcp_tx_segs.saturating_add(1);
+                self.stats.tx_frames = self.stats.tx_frames.saturating_add(1);
+            }
+            ok
+        } else {
+            false
+        }
+    }
+
+    fn tcp_emit(&mut self, stack: &mut NetStack, idx: usize, flags: u8, seq: u32, data: &[u8]) -> bool {
+        let src = if self.socks[idx].peer_ip[0] == 127 {
+            [127, 0, 0, 1]
+        } else {
+            stack.ip
+        };
+        let dst = self.socks[idx].peer_ip;
+        let sport = self.socks[idx].local_port;
+        let dport = self.socks[idx].peer_port;
+        let ack = self.socks[idx].rcv_nxt;
+        self.tcp_send_raw(stack, src, dst, sport, dport, seq, ack, flags, data)
+    }
+
+    fn iss_for(&self) -> Result<u32, i64> {
+        let mut b = [0u8; 4];
+        if getrandom(&mut b) != 4 {
+            Err(E_NOTFOUND)
+        } else {
+            Ok(u32::from_le_bytes(b))
+        }
+    }
+
+    fn input_l4(&mut self, stack: &mut NetStack, src: [u8; 4], dst: [u8; 4], proto: u8, seg: &[u8]) {
+        if !self.csum_ok(src, dst, proto, seg) {
+            self.stats.bad_packets = self.stats.bad_packets.saturating_add(1);
+            return;
+        }
+        if proto == IP_PROTO_UDP {
+            self.udp_input(src, seg);
+        } else if proto == IP_PROTO_TCP {
+            self.tcp_input(stack, src, dst, seg);
+        }
+    }
+
+    #[inline(never)]
+    fn csum_ok(&mut self, src: [u8; 4], dst: [u8; 4], proto: u8, seg: &[u8]) -> bool {
+        if seg.len() < 8 || seg.len() > 1500 {
+            return false;
+        }
+        let at = if proto == IP_PROTO_UDP { 6 } else { 16 };
+        if seg.len() < at + 2 {
+            return false;
+        }
+        let got = u16::from_be_bytes([seg[at], seg[at + 1]]);
+        if got == 0 {
+            return false;
+        }
+        let mut tmp = [0u8; 1500];
+        tmp[..seg.len()].copy_from_slice(seg);
+        tmp[at] = 0;
+        tmp[at + 1] = 0;
+        transport_checksum(src, dst, proto, &tmp[..seg.len()]) == got
+    }
+
+    fn udp_input(&mut self, src: [u8; 4], seg: &[u8]) {
+        if seg.len() < 8 {
+            self.stats.bad_packets = self.stats.bad_packets.saturating_add(1);
+            return;
+        }
+        let sport = u16::from_be_bytes([seg[0], seg[1]]);
+        let dport = u16::from_be_bytes([seg[2], seg[3]]);
+        let ulen = u16::from_be_bytes([seg[4], seg[5]]) as usize;
+        if ulen < 8 || ulen > seg.len() || ulen - 8 > NF_UDP_PAY {
+            self.stats.bad_packets = self.stats.bad_packets.saturating_add(1);
+            return;
+        }
+        if self.udp_enqueue(dport, src, sport, &seg[8..ulen]) {
+            self.stats.udp_rx = self.stats.udp_rx.saturating_add(1);
+        }
+    }
+
+    fn tcp_input(&mut self, stack: &mut NetStack, src: [u8; 4], dst: [u8; 4], seg: &[u8]) {
+        if seg.len() < 20 {
+            self.stats.bad_packets = self.stats.bad_packets.saturating_add(1);
+            return;
+        }
+        let doff = ((seg[12] >> 4) as usize) * 4;
+        if doff < 20 || doff > seg.len() {
+            self.stats.bad_packets = self.stats.bad_packets.saturating_add(1);
+            return;
+        }
+        let sport = u16::from_be_bytes([seg[0], seg[1]]);
+        let dport = u16::from_be_bytes([seg[2], seg[3]]);
+        let seq = u32::from_be_bytes([seg[4], seg[5], seg[6], seg[7]]);
+        let ack = u32::from_be_bytes([seg[8], seg[9], seg[10], seg[11]]);
+        let flags = seg[13];
+        let payload = &seg[doff..];
+        self.stats.tcp_rx_segs = self.stats.tcp_rx_segs.saturating_add(1);
+
+        let mut found = None;
+        for i in 0..NF_SOCKS {
+            let s = &self.socks[i];
+            if s.used
+                && s.proto == NET_PROTO_TCP
+                && s.local_port == dport
+                && s.state != S_LISTEN
+                && s.peer_port == sport
+                && s.peer_ip == src
+            {
+                found = Some(i);
+                break;
+            }
+        }
+        if found.is_none() && (flags & F_SYN) != 0 && (flags & F_ACK) == 0 {
+            for i in 0..NF_SOCKS {
+                let s = &self.socks[i];
+                if s.used && s.state == S_LISTEN && s.local_port == dport {
+                    found = Some(i);
+                    break;
+                }
+            }
+        }
+        let Some(idx) = found else {
+            if (flags & F_RST) == 0 {
+                let _ = self.tcp_send_raw(stack, dst, src, dport, sport, ack, seq.wrapping_add(1), F_RST | F_ACK, &[]);
+            }
+            return;
+        };
+        if self.socks[idx].state == S_LISTEN {
+            self.tcp_on_listen(stack, idx, src, sport, seq, flags);
+            return;
+        }
+        if (flags & F_RST) != 0 {
+            self.socks[idx].failed = true;
+            self.free_sock(idx);
+            return;
+        }
+        self.tcp_on_conn(stack, idx, seq, ack, flags, payload);
+    }
+
+    fn tcp_on_listen(&mut self, stack: &mut NetStack, idx: usize, src: [u8; 4], sport: u16, seq: u32, flags: u8) {
+        if (flags & F_SYN) == 0 || self.socks[idx].child_n >= 2 {
+            return;
+        }
+        let owner = self.socks[idx].owner;
+        let lport = self.socks[idx].local_port;
+        let Ok(iss) = self.iss_for() else {
+            return;
+        };
+        let Ok(c) = self.alloc(owner, NET_PROTO_TCP) else {
+            return;
+        };
+        self.socks[c].state = S_SYN_RCVD;
+        self.socks[c].local_port = lport;
+        self.socks[c].peer_ip = src;
+        self.socks[c].peer_port = sport;
+        self.socks[c].has_parent = true;
+        self.socks[c].parent = idx as u8;
+        self.socks[c].snd_una = iss;
+        self.socks[c].snd_nxt = iss.wrapping_add(1);
+        self.socks[c].rcv_nxt = seq.wrapping_add(1);
+        let n = self.socks[idx].child_n as usize;
+        self.socks[idx].child[n] = c as u8;
+        self.socks[idx].child_n += 1;
+        let _ = self.tcp_emit(stack, c, F_SYN | F_ACK, iss, &[]);
+    }
+
+    fn tcp_on_conn(&mut self, stack: &mut NetStack, idx: usize, seq: u32, ack: u32, flags: u8, payload: &[u8]) {
+        let state = self.socks[idx].state;
+        if (flags & F_ACK) != 0 {
+            let una = self.socks[idx].snd_una;
+            let nxt = self.socks[idx].snd_nxt;
+            let covered = ack.wrapping_sub(una) <= nxt.wrapping_sub(una);
+            if !covered && state != S_SYN_SENT {
+                self.stats.bad_packets = self.stats.bad_packets.saturating_add(1);
+                return;
+            }
+            if covered {
+                self.socks[idx].snd_una = ack;
+                while self.socks[idx].tx_n > 0 {
+                    let h = self.socks[idx].tx_head as usize;
+                    let end = self.socks[idx].tx[h].seq.wrapping_add(self.socks[idx].tx[h].len as u32);
+                    if ack.wrapping_sub(end) > 0x8000_0000 && ack != end {
+                        break;
+                    }
+                    self.socks[idx].tx_head = ((h + 1) % NF_TCP_Q) as u8;
+                    self.socks[idx].tx_n -= 1;
+                }
+            }
+        }
+        if state == S_SYN_SENT && (flags & (F_SYN | F_ACK)) == (F_SYN | F_ACK) && ack == self.socks[idx].snd_nxt {
+            self.socks[idx].rcv_nxt = seq.wrapping_add(1);
+            self.socks[idx].state = S_ESTAB;
+            let _ = self.tcp_emit(stack, idx, F_ACK, self.socks[idx].snd_nxt, &[]);
+            return;
+        }
+        if state == S_SYN_RCVD && (flags & F_ACK) != 0 && ack == self.socks[idx].snd_nxt {
+            self.socks[idx].state = S_ESTAB;
+        }
+        if self.socks[idx].state == S_ESTAB || self.socks[idx].state == S_FIN_WAIT || self.socks[idx].state == S_CLOSE_WAIT {
+            if !payload.is_empty() && seq == self.socks[idx].rcv_nxt && !self.socks[idx].shut_rd {
+                let n = payload.len().min(NF_TCP_PAY);
+                if (self.socks[idx].rx_n as usize) < NF_TCP_Q {
+                    let slot = ((self.socks[idx].rx_head as usize) + (self.socks[idx].rx_n as usize)) % NF_TCP_Q;
+                    self.socks[idx].rx[slot].seq = seq;
+                    self.socks[idx].rx[slot].len = n as u16;
+                    self.socks[idx].rx[slot].data[..n].copy_from_slice(&payload[..n]);
+                    self.socks[idx].rx_n += 1;
+                    self.socks[idx].rcv_nxt = self.socks[idx].rcv_nxt.wrapping_add(n as u32);
+                }
+                let _ = self.tcp_emit(stack, idx, F_ACK, self.socks[idx].snd_nxt, &[]);
+            } else if !payload.is_empty() {
+                let _ = self.tcp_emit(stack, idx, F_ACK, self.socks[idx].snd_nxt, &[]);
+            }
+            if (flags & F_FIN) != 0 && seq.wrapping_add(payload.len() as u32) == self.socks[idx].rcv_nxt {
+                self.socks[idx].rcv_nxt = self.socks[idx].rcv_nxt.wrapping_add(1);
+                self.socks[idx].eof = true;
+                if self.socks[idx].state == S_ESTAB {
+                    self.socks[idx].state = S_CLOSE_WAIT;
+                } else if self.socks[idx].state == S_FIN_WAIT {
+                    self.socks[idx].state = S_TIME_WAIT;
+                    self.socks[idx].retrans_at = uptime_ms().saturating_add(200);
+                }
+                let _ = self.tcp_emit(stack, idx, F_ACK, self.socks[idx].snd_nxt, &[]);
+            }
+        }
+    }
+
+    fn tcp_queue_tx(&mut self, stack: &mut NetStack, idx: usize, data: &[u8]) -> Result<usize, i64> {
+        if self.socks[idx].state != S_ESTAB && self.socks[idx].state != S_CLOSE_WAIT {
+            return Err(E_PIPE);
+        }
+        if self.socks[idx].shut_wr {
+            return Err(E_PIPE);
+        }
+        let mut off = 0usize;
+        while off < data.len() {
+            if self.socks[idx].tx_n as usize >= NF_TCP_Q {
+                break;
+            }
+            let n = (data.len() - off).min(NF_TCP_PAY);
+            let seq = self.socks[idx].snd_nxt;
+            let slot = ((self.socks[idx].tx_head as usize) + (self.socks[idx].tx_n as usize)) % NF_TCP_Q;
+            self.socks[idx].tx[slot].seq = seq;
+            self.socks[idx].tx[slot].len = n as u16;
+            self.socks[idx].tx[slot].data[..n].copy_from_slice(&data[off..off + n]);
+            self.socks[idx].tx_n += 1;
+            self.socks[idx].snd_nxt = seq.wrapping_add(n as u32);
+            self.socks[idx].retrans_at = uptime_ms().saturating_add(300);
+            if !self.tcp_emit(stack, idx, F_PSH | F_ACK, seq, &data[off..off + n]) {
+                return Err(E_IO);
+            }
+            off += n;
+        }
+        if off == 0 {
+            Err(E_AGAIN)
+        } else {
+            Ok(off)
+        }
+    }
+
+    fn retransmit(&mut self, stack: &mut NetStack) {
+        let now = uptime_ms();
+        for i in 0..NF_SOCKS {
+            if !self.socks[i].used {
+                continue;
+            }
+            if self.socks[i].state == S_TIME_WAIT && now >= self.socks[i].retrans_at {
+                self.free_sock(i);
+                continue;
+            }
+            if now < self.socks[i].retrans_at {
+                continue;
+            }
+            if self.socks[i].state == S_SYN_SENT {
+                if self.socks[i].retries >= 5 {
+                    self.socks[i].failed = true;
+                    continue;
+                }
+                self.socks[i].retries += 1;
+                self.socks[i].retrans_at = now.saturating_add(300);
+                self.stats.tcp_retrans = self.stats.tcp_retrans.saturating_add(1);
+                let seq = self.socks[i].snd_una;
+                let _ = self.tcp_emit(stack, i, F_SYN, seq, &[]);
+            } else if self.socks[i].tx_n > 0 && (self.socks[i].state == S_ESTAB || self.socks[i].state == S_CLOSE_WAIT) {
+                if self.socks[i].retries >= 5 {
+                    self.socks[i].failed = true;
+                    continue;
+                }
+                self.socks[i].retries += 1;
+                self.socks[i].retrans_at = now.saturating_add(300);
+                self.stats.tcp_retrans = self.stats.tcp_retrans.saturating_add(1);
+                let h = self.socks[i].tx_head as usize;
+                let seq = self.socks[i].tx[h].seq;
+                let n = self.socks[i].tx[h].len as usize;
+                let mut tmp = [0u8; NF_TCP_PAY];
+                tmp[..n].copy_from_slice(&self.socks[i].tx[h].data[..n]);
+                let _ = self.tcp_emit(stack, i, F_PSH | F_ACK, seq, &tmp[..n]);
+            }
+        }
+    }
+
+    fn reap(&mut self) {
+        let now = uptime_ms();
+        if now < self.next_reap {
+            return;
+        }
+        self.next_reap = now.saturating_add(200);
+        for i in 0..NF_SOCKS {
+            if self.socks[i].used && !pid_alive(self.socks[i].owner) {
+                self.stats.dead_pid_reclaims = self.stats.dead_pid_reclaims.saturating_add(1);
+                self.free_sock(i);
+            }
+        }
+    }
+
+    fn finish_waiters(&mut self) {
+        for wi in 0..NF_WAITERS {
+            if !self.waiters[wi].used {
+                continue;
+            }
+            let sock = self.waiters[wi].sock as usize;
+            let kind = self.waiters[wi].kind;
+            let deadline = self.waiters[wi].deadline;
+            if sock >= NF_SOCKS || !self.socks[sock].used || self.socks[sock].failed {
+                self.settle(wi, E_PIPE, &[]);
+                continue;
+            }
+            let ready = match kind {
+                W_UDP | W_UDP_SHM => self.socks[sock].u_n > 0,
+                W_ACCEPT => self.socks[sock].child_n > 0,
+                W_CONNECT => self.socks[sock].state == S_ESTAB || self.socks[sock].failed,
+                W_TCP_RX => self.socks[sock].rx_n > 0 || self.socks[sock].eof,
+                W_POLL => self.events(sock) & self.waiters[wi].want != 0,
+                _ => false,
+            };
+            if ready {
+                self.complete_ready(wi);
+            } else if uptime_ms() >= deadline {
+                self.settle(wi, E_TIMEOUT, &[]);
+            }
+        }
+    }
+
+    fn events(&self, idx: usize) -> u32 {
+        let s = &self.socks[idx];
+        let mut ev = 0u32;
+        if s.proto == NET_PROTO_UDP && s.u_n > 0 {
+            ev |= NET_EV_READABLE;
+        }
+        if s.proto == NET_PROTO_TCP && (s.rx_n > 0 || s.eof) {
+            ev |= NET_EV_READABLE;
+        }
+        if s.eof {
+            ev |= NET_EV_EOF;
+        }
+        if s.failed {
+            ev |= NET_EV_ERR;
+        }
+        if s.state == S_ESTAB && (s.tx_n as usize) < NF_TCP_Q && !s.shut_wr {
+            ev |= NET_EV_WRITABLE;
+        }
+        if s.state == S_LISTEN && s.child_n > 0 {
+            ev |= NET_EV_ACCEPT;
+        }
+        if s.state == S_ESTAB {
+            ev |= NET_EV_CONNECTED;
+        }
+        ev
+    }
+
+    fn settle(&mut self, wi: usize, err: i64, data: &[u8]) {
+        if !self.waiters[wi].used {
+            return;
+        }
+        let reply = self.waiters[wi].reply;
+        let shm = self.waiters[wi].shm;
+        self.waiters[wi].used = false;
+        self.waiters[wi].shm = CAP_NONE;
+        if err != E_OK {
+            reply_err(reply, err);
+        } else {
+            let rep = IpcMsg::from_bytes(0, data);
+            reply_now(reply, &rep);
+            let _ = rep;
+        }
+        drop_cap(shm);
+    }
+
+    fn complete_ready(&mut self, wi: usize) {
+        let sock = self.waiters[wi].sock as usize;
+        let kind = self.waiters[wi].kind;
+        match kind {
+            W_UDP => {
+                if let Some(item) = self.udp_pop(sock) {
+                    let mut out = [0u8; 48];
+                    out[0..4].copy_from_slice(&item.src_ip);
+                    out[4..6].copy_from_slice(&item.src_port.to_be_bytes());
+                    let n = (item.len as usize).min(42);
+                    out[6..6 + n].copy_from_slice(&item.data[..n]);
+                    self.settle(wi, E_OK, &out[..6 + n]);
+                }
+            }
+            W_UDP_SHM => {
+                let shm = self.waiters[wi].shm;
+                let off = self.waiters[wi].off;
+                let maxl = self.waiters[wi].maxl as usize;
+                if let Some(item) = self.udp_pop(sock) {
+                    let n = (item.len as usize).min(maxl);
+                    let rc = shm_write(shm, off, &item.data[..n]);
+                    if let Err(e) = rc {
+                        self.settle(wi, e, &[]);
+                    } else {
+                        let mut out = [0u8; 14];
+                        out[0..4].copy_from_slice(&item.src_ip);
+                        out[4..6].copy_from_slice(&item.src_port.to_be_bytes());
+                        out[6..10].copy_from_slice(&(n as u32).to_le_bytes());
+                        out[10..14].copy_from_slice(&(item.len as u32).to_le_bytes());
+                        self.settle(wi, E_OK, &out);
+                    }
+                }
+            }
+            W_ACCEPT => self.complete_accept(wi),
+            W_CONNECT => {
+                if self.socks[sock].state == S_ESTAB {
+                    self.settle(wi, E_OK, &[]);
+                } else {
+                    self.settle(wi, E_IO, &[]);
+                }
+            }
+            W_TCP_RX => self.complete_tcp_rx(wi),
+            W_POLL => {
+                let ev = self.events(sock) & self.waiters[wi].want;
+                self.settle(wi, E_OK, &ev.to_le_bytes());
+            }
+            _ => self.settle(wi, E_INVAL, &[]),
+        }
+    }
+
+    fn complete_accept(&mut self, wi: usize) {
+        let parent = self.waiters[wi].sock as usize;
+        if self.socks[parent].child_n == 0 {
+            return;
+        }
+        let child = self.socks[parent].child[0];
+        let mut kept = [0u8; 2];
+        let mut n = 0u8;
+        for i in 1..self.socks[parent].child_n as usize {
+            kept[n as usize] = self.socks[parent].child[i];
+            n += 1;
+        }
+        self.socks[parent].child = kept;
+        self.socks[parent].child_n = n;
+        let ci = child as usize;
+        // Only an established child is returned. A SYN-received child stays queued.
+        if self.socks[ci].state != S_ESTAB {
+            let slot = self.socks[parent].child_n as usize;
+            if slot < 2 {
+                self.socks[parent].child[slot] = child;
+                self.socks[parent].child_n += 1;
+            }
+            return;
+        }
+        self.socks[ci].has_parent = false;
+        let h = handle_of(ci, self.socks[ci].gen);
+        let mut out = [0u8; 14];
+        out[0..8].copy_from_slice(&h.to_le_bytes());
+        out[8..12].copy_from_slice(&self.socks[ci].peer_ip);
+        out[12..14].copy_from_slice(&self.socks[ci].peer_port.to_be_bytes());
+        self.settle(wi, E_OK, &out);
+    }
+
+    fn complete_tcp_rx(&mut self, wi: usize) {
+        let sock = self.waiters[wi].sock as usize;
+        let shm = self.waiters[wi].shm;
+        let off = self.waiters[wi].off;
+        let maxl = self.waiters[wi].maxl as usize;
+        if self.socks[sock].rx_n == 0 {
+            self.settle(wi, E_OK, &0u32.to_le_bytes());
+            return;
+        }
+        let h = self.socks[sock].rx_head as usize;
+        let n = (self.socks[sock].rx[h].len as usize).min(maxl);
+        let mut tmp = [0u8; NF_TCP_PAY];
+        tmp[..n].copy_from_slice(&self.socks[sock].rx[h].data[..n]);
+        if n == self.socks[sock].rx[h].len as usize {
+            self.socks[sock].rx_head = ((h + 1) % NF_TCP_Q) as u8;
+            self.socks[sock].rx_n -= 1;
+        } else {
+            let left = self.socks[sock].rx[h].len as usize - n;
+            let item = &mut self.socks[sock].rx[h];
+            item.data.copy_within(n..n + left, 0);
+            item.len = left as u16;
+            item.seq = item.seq.wrapping_add(n as u32);
+        }
+        if let Err(e) = shm_write(shm, off, &tmp[..n]) {
+            self.settle(wi, e, &[]);
+        } else {
+            self.settle(wi, E_OK, &(n as u32).to_le_bytes());
+        }
+    }
+
+    fn park(&mut self, reply: u32, sock: usize, kind: u8, timeout_ms: u64, shm: u32, off: u32, maxl: u32, want: u32) -> bool {
+        for w in &mut self.waiters {
+            if !w.used {
+                *w = Waiter::empty();
+                w.used = true;
+                w.reply = reply;
+                w.sock = sock as u8;
+                w.kind = kind;
+                w.deadline = uptime_ms().saturating_add(timeout_ms.min(8_000));
+                w.shm = shm;
+                w.off = off;
+                w.maxl = maxl;
+                w.want = want;
+                return true;
+            }
+        }
+        false
+    }
+
+    #[inline(never)]
+    fn pump(&mut self, stack: &mut NetStack) {
+        self.reap();
+        self.retransmit(stack);
+        self.drain(stack);
+        let mut frame = [0u8; 1518];
+        for _ in 0..8 {
+            let n = net_rx(stack.net_cap, &mut frame);
+            if n < 14 {
+                break;
+            }
+            self.on_frame(stack, &frame[..n as usize]);
+            self.stats.rx_frames = self.stats.rx_frames.saturating_add(1);
+            self.drain(stack);
+        }
+        self.finish_waiters();
+    }
+
+    fn on_frame(&mut self, stack: &mut NetStack, frame: &[u8]) {
+        if frame.len() < 14 {
+            return;
+        }
+        let et = u16::from_be_bytes([frame[12], frame[13]]);
+        if et == ETH_TYPE_ARP {
+            stack.handle_arp(frame);
+            return;
+        }
+        if et != ETH_TYPE_IPV4 || frame.len() < 34 {
+            self.stats.bad_packets = self.stats.bad_packets.saturating_add(1);
+            return;
+        }
+        let ihl = ((frame[14] & 0x0f) as usize) * 4;
+        if ihl < 20 || frame.len() < 14 + ihl {
+            self.stats.bad_packets = self.stats.bad_packets.saturating_add(1);
+            return;
+        }
+        if internet_checksum(&frame[14..14 + ihl]) != 0 {
+            self.stats.bad_packets = self.stats.bad_packets.saturating_add(1);
+            return;
+        }
+        let total = u16::from_be_bytes([frame[16], frame[17]]) as usize;
+        if total < ihl || 14 + total > frame.len() + 4 {
+            // allow a few bytes of NIC padding, but not a length past the buffer
+            if total < ihl || 14 + ihl > frame.len() {
+                self.stats.bad_packets = self.stats.bad_packets.saturating_add(1);
+                return;
+            }
+        }
+        let mut dst = [0u8; 4];
+        let mut src = [0u8; 4];
+        dst.copy_from_slice(&frame[30..34]);
+        src.copy_from_slice(&frame[26..30]);
+        if dst != stack.ip {
+            return;
+        }
+        let end = (14 + total).min(frame.len());
+        let l4 = &frame[14 + ihl..end];
+        match frame[23] {
+            IP_PROTO_UDP => self.input_l4(stack, src, dst, IP_PROTO_UDP, l4),
+            IP_PROTO_TCP => self.input_l4(stack, src, dst, IP_PROTO_TCP, l4),
+            IP_PROTO_ICMP => {
+                if l4.len() >= 8 && l4[0] == 8 {
+                    let mut smac = [0u8; 6];
+                    smac.copy_from_slice(&frame[6..12]);
+                    let mut icmp = [0u8; 64];
+                    let n = l4.len().min(64);
+                    icmp[..n].copy_from_slice(&l4[..n]);
+                    icmp[0] = 0;
+                    icmp[2] = 0;
+                    icmp[3] = 0;
+                    let c = internet_checksum(&icmp[..n]);
+                    icmp[2..4].copy_from_slice(&c.to_be_bytes());
+                    let _ = stack.send_ipv4(smac, src, IP_PROTO_ICMP, &icmp[..n]);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+#[inline(never)]
+fn nf_pump(stack: &mut NetStack) {
+    nf().pump(stack);
+}
+
+fn nf_selftest_bad_packet(stack: &mut NetStack) {
+    let mut ip = [0u8; 48];
+    ip[0] = 0x45;
+    ip[2..4].copy_from_slice(&28u16.to_be_bytes());
+    ip[8] = 64;
+    ip[9] = IP_PROTO_UDP;
+    ip[12..16].copy_from_slice(&[10, 9, 0, 9]);
+    ip[16..20].copy_from_slice(&stack.ip);
+    let c = internet_checksum(&ip[..20]);
+    ip[10..12].copy_from_slice(&c.to_be_bytes());
+    ip[20..22].copy_from_slice(&9u16.to_be_bytes());
+    ip[22..24].copy_from_slice(&9u16.to_be_bytes());
+    ip[24..26].copy_from_slice(&8u16.to_be_bytes());
+    ip[26] = 0xab;
+    ip[27] = 0xcd;
+    let before = nf().stats.bad_packets;
+    nf().input_l4(stack, [10, 9, 0, 9], stack.ip, IP_PROTO_UDP, &ip[20..28]);
+    if nf().stats.bad_packets > before {
+        print("[svc:net] PASS drop_bad_checksum\n");
+    } else {
+        print("[svc:net] FAIL drop_bad_checksum\n");
+    }
+}
+
+fn take_handle(nf: &Nf, idx: usize) -> u64 {
+    handle_of(idx, nf.socks[idx].gen)
+}
+
+#[inline(never)]
+fn nf_dispatch(stack: &mut NetStack, req: &IpcMsg, reply_cap: u32) {
+    let owner = req.sender_pid;
+    let nf = nf();
+    let res = nf.dispatch_inner(stack, owner, req, reply_cap);
+    if let Err(e) = res {
+        // SHM caps are closed inside dispatch_inner. Replying here is the only response.
+        reply_err(reply_cap, e);
+    }
+    nf.drain(stack);
+    nf.finish_waiters();
+}
+
+impl Nf {
+    #[inline(never)]
+    fn dispatch_inner(&mut self, stack: &mut NetStack, owner: u32, req: &IpcMsg, reply: u32) -> Result<(), i64> {
+        match req.tag {
+            NET_OP_CAPS => {
+                let caps = NetCaps {
+                    ipc_inline_max: NET_IPC_INLINE_MAX as u32,
+                    eth_mtu: NET_ETH_MTU as u32,
+                    udp_max_dgram: NF_UDP_PAY as u32,
+                    tcp_mss: NF_TCP_PAY as u32,
+                    shm_max_transfer: NET_SHM_MAX_TRANSFER as u32,
+                    max_sockets: NF_SOCKS as u32,
+                    per_pid_quota: NF_PER_PID as u32,
+                    flags: 0b1111,
+                };
+                let bytes = unsafe {
+                    core::slice::from_raw_parts((&caps as *const NetCaps) as *const u8, core::mem::size_of::<NetCaps>())
+                };
+                let rep = IpcMsg::from_bytes(0, bytes);
+                reply_now(reply, &rep);
+                Ok(())
+            }
+            NET_OP_SOCK_STATS => {
+                self.stats.active_sockets = self.socks.iter().filter(|s| s.used).count() as u32;
+                self.stats.active_waiters = self.waiters.iter().filter(|w| w.used).count() as u32;
+                let st = self.stats;
+                let bytes = unsafe {
+                    core::slice::from_raw_parts((&st as *const NetDaemonStats) as *const u8, core::mem::size_of::<NetDaemonStats>())
+                };
+                reply_now(reply, &IpcMsg::from_bytes(0, bytes));
+                Ok(())
+            }
+            NET_OP_NIC_RESET => {
+                let rc = net_reset(stack.net_cap);
+                if rc != E_OK {
+                    return Err(rc);
+                }
+                self.stats.nic_resets = self.stats.nic_resets.saturating_add(1);
+                let mut out = [0u8; 8];
+                out[0..4].copy_from_slice(&self.stats.nic_resets.to_le_bytes());
+                out[4..8].copy_from_slice(&1u32.to_le_bytes());
+                reply_now(reply, &IpcMsg::from_bytes(0, &out));
+                Ok(())
+            }
+            NET_OP_SOCK_CREATE => {
+                if req.len < 1 {
+                    return Err(E_INVAL);
+                }
+                let proto = req.data[0];
+                if proto != NET_PROTO_UDP && proto != NET_PROTO_TCP {
+                    return Err(E_INVAL);
+                }
+                if proto == NET_PROTO_TCP && self.iss_for().is_err() {
+                    return Err(E_NOTFOUND);
+                }
+                let idx = self.alloc(owner, proto)?;
+                if proto == NET_PROTO_TCP {
+                    self.socks[idx].state = S_ESTAB; // becomes LISTEN or SYN_SENT explicitly
+                    self.socks[idx].state = 0;
+                }
+                let h = take_handle(self, idx);
+                reply_now(reply, &IpcMsg::from_bytes(0, &h.to_le_bytes()));
+                Ok(())
+            }
+            NET_OP_SOCK_BIND | NET_OP_UDP_BIND => {
+                let (idx, port) = if req.tag == NET_OP_UDP_BIND {
+                    if req.len < 2 {
+                        return Err(E_INVAL);
+                    }
+                    let port = u16::from_be_bytes([req.data[0], req.data[1]]);
+                    let idx = self.alloc(owner, NET_PROTO_UDP)?;
+                    (idx, port)
+                } else {
+                    if req.len < 14 {
+                        return Err(E_INVAL);
+                    }
+                    let h = u64::from_le_bytes(req.data[0..8].try_into().unwrap());
+                    let port = u16::from_be_bytes([req.data[12], req.data[13]]);
+                    (self.lookup(owner, h)?, port)
+                };
+                match self.bind_sock(idx, port) {
+                    Ok(bound) => {
+                        if req.tag == NET_OP_UDP_BIND {
+                            let mut rep = IpcMsg::empty();
+                            rep.tag = 0;
+                            rep.data[0] = idx as u8;
+                            rep.len = 1;
+                            reply_now(reply, &rep);
+                        } else {
+                            reply_now(reply, &IpcMsg::from_bytes(0, &bound.to_be_bytes()));
+                        }
+                        Ok(())
+                    }
+                    Err(e) => {
+                        if req.tag == NET_OP_UDP_BIND {
+                            self.free_sock(idx);
+                            print("[svc:net] ubind err ");
+                            print_i64(e);
+                            print("\n");
+                        }
+                        Err(e)
+                    }
+                }
+            }
+            NET_OP_SOCK_CLOSE | NET_OP_UDP_CLOSE => {
+                let idx = if req.tag == NET_OP_UDP_CLOSE {
+                    if req.len < 1 {
+                        return Err(E_INVAL);
+                    }
+                    self.lookup_slot(owner, req.data[0])?
+                } else {
+                    if req.len < 8 {
+                        return Err(E_INVAL);
+                    }
+                    let h = u64::from_le_bytes(req.data[0..8].try_into().unwrap());
+                    self.lookup(owner, h)?
+                };
+                if self.socks[idx].proto == NET_PROTO_TCP && (self.socks[idx].state == S_ESTAB || self.socks[idx].state == S_CLOSE_WAIT) && !self.socks[idx].shut_wr {
+                    let seq = self.socks[idx].snd_nxt;
+                    self.socks[idx].shut_wr = true;
+                    self.socks[idx].snd_nxt = seq.wrapping_add(1);
+                    self.socks[idx].state = if self.socks[idx].state == S_CLOSE_WAIT { S_LAST_ACK } else { S_FIN_WAIT };
+                    let _ = self.tcp_emit(stack, idx, F_FIN | F_ACK, seq, &[]);
+                    self.drain(stack);
+                }
+                self.free_sock(idx);
+                reply_now(reply, &IpcMsg::from_bytes(0, &[]));
+                Ok(())
+            }
+            NET_OP_UDP_SENDTO => {
+                if req.len < 7 {
+                    return Err(E_INVAL);
+                }
+                let idx = self.lookup_slot(owner, req.data[0])?;
+                let ip = [req.data[1], req.data[2], req.data[3], req.data[4]];
+                let port = u16::from_be_bytes([req.data[5], req.data[6]]);
+                let plen = (req.len as usize).saturating_sub(7).min(NET_UDP_MAX_PAYLOAD);
+                let mut payload = [0u8; NET_UDP_MAX_PAYLOAD];
+                payload[..plen].copy_from_slice(&req.data[7..7 + plen]);
+                self.udp_output(stack, idx, ip, port, &payload[..plen])?;
+                reply_now(reply, &IpcMsg::from_bytes(0, &[]));
+                Ok(())
+            }
+            NET_OP_UDP_SEND_SHM => {
+                if req.len < 22 || req.cap == CAP_NONE {
+                    drop_cap(req.cap);
+                    return Err(E_INVAL);
+                }
+                let h = u64::from_le_bytes(req.data[0..8].try_into().unwrap());
+                let ip = [req.data[8], req.data[9], req.data[10], req.data[11]];
+                let port = u16::from_be_bytes([req.data[12], req.data[13]]);
+                let off = u32::from_le_bytes(req.data[14..18].try_into().unwrap());
+                let len = u32::from_le_bytes(req.data[18..22].try_into().unwrap());
+                let idx = match self.lookup(owner, h) {
+                    Ok(i) => i,
+                    Err(e) => {
+                        drop_cap(req.cap);
+                        return Err(e);
+                    }
+                };
+                if (len as usize) > NF_UDP_PAY {
+                    drop_cap(req.cap);
+                    return Err(E_OVERFLOW);
+                }
+                let mut payload = [0u8; NF_UDP_PAY];
+                if let Err(e) = shm_read(req.cap, off, len, &mut payload[..len as usize]) {
+                    drop_cap(req.cap);
+                    return Err(e);
+                }
+                drop_cap(req.cap);
+                self.udp_output(stack, idx, ip, port, &payload[..len as usize])?;
+                reply_now(reply, &IpcMsg::from_bytes(0, &len.to_le_bytes()));
+                Ok(())
+            }
+            NET_OP_UDP_RECV | NET_OP_UDP_RECV_SHM => {
+                let (idx, tmo, shm, off, maxl, kind) = if req.tag == NET_OP_UDP_RECV {
+                    if req.len < 3 {
+                        return Err(E_INVAL);
+                    }
+                    let idx = self.lookup_slot(owner, req.data[0])?;
+                    let tmo = u16::from_le_bytes([req.data[1], req.data[2]]) as u64;
+                    (idx, tmo, CAP_NONE, 0, 0, W_UDP)
+                } else {
+                    if req.len < 18 || req.cap == CAP_NONE {
+                        drop_cap(req.cap);
+                        return Err(E_INVAL);
+                    }
+                    let h = u64::from_le_bytes(req.data[0..8].try_into().unwrap());
+                    let off = u32::from_le_bytes(req.data[8..12].try_into().unwrap());
+                    let maxl = u32::from_le_bytes(req.data[12..16].try_into().unwrap());
+                    let tmo = u16::from_le_bytes([req.data[16], req.data[17]]) as u64;
+                    let idx = match self.lookup(owner, h) {
+                        Ok(i) => i,
+                        Err(e) => {
+                            drop_cap(req.cap);
+                            return Err(e);
+                        }
+                    };
+                    if (maxl as usize) > NF_UDP_PAY || maxl == 0 {
+                        drop_cap(req.cap);
+                        return Err(E_INVAL);
+                    }
+                    (idx, tmo, req.cap, off, maxl, W_UDP_SHM)
+                };
+                if self.socks[idx].u_n > 0 {
+                    if !self.park(reply, idx, kind, 0, shm, off, maxl, 0) {
+                        drop_cap(shm);
+                        return Err(E_BUSY);
+                    }
+                    // complete immediately via finish_waiters after return
+                    Ok(())
+                } else if !self.park(reply, idx, kind, tmo, shm, off, maxl, 0) {
+                    drop_cap(shm);
+                    Err(E_BUSY)
+                } else {
+                    Ok(())
+                }
+            }
+            NET_OP_TCP_LISTEN => {
+                if req.len < 9 {
+                    return Err(E_INVAL);
+                }
+                let h = u64::from_le_bytes(req.data[0..8].try_into().unwrap());
+                let idx = self.lookup(owner, h)?;
+                if self.socks[idx].proto != NET_PROTO_TCP || self.socks[idx].local_port == 0 {
+                    return Err(E_INVAL);
+                }
+                self.socks[idx].state = S_LISTEN;
+                reply_now(reply, &IpcMsg::from_bytes(0, &[]));
+                Ok(())
+            }
+            NET_OP_TCP_CONNECT => {
+                if req.len < 16 {
+                    return Err(E_INVAL);
+                }
+                let h = u64::from_le_bytes(req.data[0..8].try_into().unwrap());
+                let ip = [req.data[8], req.data[9], req.data[10], req.data[11]];
+                let port = u16::from_be_bytes([req.data[12], req.data[13]]);
+                let tmo = u16::from_le_bytes([req.data[14], req.data[15]]) as u64;
+                let idx = self.lookup(owner, h)?;
+                if self.socks[idx].proto != NET_PROTO_TCP {
+                    return Err(E_INVAL);
+                }
+                let iss = self.iss_for()?;
+                if self.socks[idx].local_port == 0 {
+                    let p = self.bind_sock(idx, 0)?;
+                    let _ = p;
+                }
+                self.socks[idx].peer_ip = ip;
+                self.socks[idx].peer_port = port;
+                self.socks[idx].state = S_SYN_SENT;
+                self.socks[idx].snd_una = iss;
+                self.socks[idx].snd_nxt = iss.wrapping_add(1);
+                self.socks[idx].retrans_at = uptime_ms().saturating_add(300);
+                if !self.tcp_emit(stack, idx, F_SYN, iss, &[]) {
+                    return Err(E_IO);
+                }
+                self.drain(stack);
+                if self.socks[idx].state == S_ESTAB {
+                    reply_now(reply, &IpcMsg::from_bytes(0, &[]));
+                    Ok(())
+                } else if !self.park(reply, idx, W_CONNECT, tmo, CAP_NONE, 0, 0, 0) {
+                    Err(E_BUSY)
+                } else {
+                    Ok(())
+                }
+            }
+            NET_OP_TCP_ACCEPT => {
+                if req.len < 10 {
+                    return Err(E_INVAL);
+                }
+                let h = u64::from_le_bytes(req.data[0..8].try_into().unwrap());
+                let tmo = u16::from_le_bytes([req.data[8], req.data[9]]) as u64;
+                let idx = self.lookup(owner, h)?;
+                if self.socks[idx].state != S_LISTEN {
+                    return Err(E_INVAL);
+                }
+                if !self.park(reply, idx, W_ACCEPT, tmo, CAP_NONE, 0, 0, 0) {
+                    return Err(E_BUSY);
+                }
+                Ok(())
+            }
+            NET_OP_TCP_SEND_SHM => {
+                if req.len < 18 || req.cap == CAP_NONE {
+                    drop_cap(req.cap);
+                    return Err(E_INVAL);
+                }
+                let h = u64::from_le_bytes(req.data[0..8].try_into().unwrap());
+                let off = u32::from_le_bytes(req.data[8..12].try_into().unwrap());
+                let len = u32::from_le_bytes(req.data[12..16].try_into().unwrap());
+                let idx = match self.lookup(owner, h) {
+                    Ok(i) => i,
+                    Err(e) => {
+                        drop_cap(req.cap);
+                        return Err(e);
+                    }
+                };
+                if len == 0 || (len as usize) > NET_SHM_MAX_TRANSFER {
+                    drop_cap(req.cap);
+                    return Err(E_INVAL);
+                }
+                // One MSS per chunk. A larger SHM window is a byte stream, not one datagram.
+                let mut left = len as usize;
+                let mut at = off;
+                let mut sent_total = 0usize;
+                while left > 0 {
+                    let n = left.min(NF_TCP_PAY);
+                    let mut buf = [0u8; NF_TCP_PAY];
+                    if let Err(e) = shm_read(req.cap, at, n as u32, &mut buf[..n]) {
+                        drop_cap(req.cap);
+                        return Err(e);
+                    }
+                    match self.tcp_queue_tx(stack, idx, &buf[..n]) {
+                        Ok(sent) => {
+                            sent_total += sent;
+                            if sent < n {
+                                break;
+                            }
+                            at += sent as u32;
+                            left -= sent;
+                        }
+                        Err(E_AGAIN) => break,
+                        Err(e) => {
+                            drop_cap(req.cap);
+                            return Err(e);
+                        }
+                    }
+                }
+                drop_cap(req.cap);
+                if sent_total == 0 {
+                    return Err(E_AGAIN);
+                }
+                self.drain(stack);
+                reply_now(reply, &IpcMsg::from_bytes(0, &(sent_total as u32).to_le_bytes()));
+                Ok(())
+            }
+            NET_OP_TCP_RECV_SHM => {
+                if req.len < 18 || req.cap == CAP_NONE {
+                    drop_cap(req.cap);
+                    return Err(E_INVAL);
+                }
+                let h = u64::from_le_bytes(req.data[0..8].try_into().unwrap());
+                let off = u32::from_le_bytes(req.data[8..12].try_into().unwrap());
+                let maxl = u32::from_le_bytes(req.data[12..16].try_into().unwrap());
+                let tmo = u16::from_le_bytes([req.data[16], req.data[17]]) as u64;
+                let idx = match self.lookup(owner, h) {
+                    Ok(i) => i,
+                    Err(e) => {
+                        drop_cap(req.cap);
+                        return Err(e);
+                    }
+                };
+                if maxl == 0 || (maxl as usize) > NF_TCP_PAY {
+                    drop_cap(req.cap);
+                    return Err(E_INVAL);
+                }
+                if !self.park(reply, idx, W_TCP_RX, tmo, req.cap, off, maxl, 0) {
+                    drop_cap(req.cap);
+                    return Err(E_BUSY);
+                }
+                Ok(())
+            }
+            NET_OP_TCP_SHUTDOWN => {
+                if req.len < 9 {
+                    return Err(E_INVAL);
+                }
+                let h = u64::from_le_bytes(req.data[0..8].try_into().unwrap());
+                let how = req.data[8];
+                let idx = self.lookup(owner, h)?;
+                if how & NET_SHUT_RD != 0 {
+                    self.socks[idx].shut_rd = true;
+                    self.socks[idx].rx_n = 0;
+                }
+                if how & NET_SHUT_WR != 0 && !self.socks[idx].shut_wr {
+                    let seq = self.socks[idx].snd_nxt;
+                    self.socks[idx].shut_wr = true;
+                    self.socks[idx].snd_nxt = seq.wrapping_add(1);
+                    let _ = self.tcp_emit(stack, idx, F_FIN | F_ACK, seq, &[]);
+                }
+                reply_now(reply, &IpcMsg::from_bytes(0, &[]));
+                Ok(())
+            }
+            NET_OP_SOCK_POLL => {
+                if req.len < 14 {
+                    return Err(E_INVAL);
+                }
+                let h = u64::from_le_bytes(req.data[0..8].try_into().unwrap());
+                let want = u32::from_le_bytes(req.data[8..12].try_into().unwrap());
+                let tmo = u16::from_le_bytes([req.data[12], req.data[13]]) as u64;
+                let idx = self.lookup(owner, h)?;
+                let ev = self.events(idx) & want;
+                if ev != 0 || tmo == 0 {
+                    reply_now(reply, &IpcMsg::from_bytes(0, &ev.to_le_bytes()));
+                    Ok(())
+                } else if !self.park(reply, idx, W_POLL, tmo, CAP_NONE, 0, 0, want) {
+                    Err(E_BUSY)
+                } else {
+                    Ok(())
+                }
+            }
+            NET_OP_SOCK_CANCEL => {
+                if req.len < 8 {
+                    return Err(E_INVAL);
+                }
+                let h = u64::from_le_bytes(req.data[0..8].try_into().unwrap());
+                let idx = self.lookup(owner, h)?;
+                self.cancel_sock(idx, E_AGAIN);
+                reply_now(reply, &IpcMsg::from_bytes(0, &[]));
+                Ok(())
+            }
+            _ => Err(E_INVAL),
+        }
+    }
+}
