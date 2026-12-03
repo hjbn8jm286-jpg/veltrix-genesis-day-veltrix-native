@@ -2,7 +2,7 @@
 #![no_main]
 
 //! Concurrent client running in parallel with `u_net_blk` (which waits 1500ms on an
-//! unreachable ARP/ping) and `u_net_peer`. Must finish ICMP + UDP + TCP in <1000ms.
+//! unreachable ARP/ping) and `u_net_peer`. Must finish ICMP + UDP + 2048B TCP V-SHM in <1000ms.
 
 use libveltrix::*;
 
@@ -26,7 +26,7 @@ pub extern "C" fn _start() -> ! {
         fail("ping_gw", e);
     }
 
-    let shm = shm_create(4096);
+    let shm = shm_create(8192);
     if shm <= 0 {
         fail("shm", shm);
     }
@@ -75,26 +75,35 @@ pub extern "C" fn _start() -> ! {
     if net_tcp_connect(ep, tsock, [127, 0, 0, 1], 7402, 2000) != E_OK {
         fail("tcp_connect", E_IO);
     }
-    let tmsg = b"conc-tcp-ok";
     unsafe {
-        core::ptr::copy_nonoverlapping(tmsg.as_ptr(), va as *mut u8, tmsg.len());
+        for i in 0..2048usize {
+            *((va + i) as *mut u8) = (i.wrapping_mul(13).wrapping_add(7)) as u8;
+        }
     }
-    if let Err(e) = net_tcp_send_shm(ep, tsock, shm, 0, tmsg.len() as u32, 2000) {
-        fail("tcp_send", e);
+    let mut sent = 0usize;
+    while sent < 2048 {
+        match net_tcp_send_shm(ep, tsock, shm, sent as u32, (2048 - sent) as u32, 2000) {
+            Ok(n) if n > 0 => sent += n as usize,
+            Ok(_) | Err(E_AGAIN) => sleep_ms(2),
+            Err(e) => fail("tcp_send", e),
+        }
     }
-    let tn = match net_tcp_recv_shm(ep, tsock, shm, 0, 256, 2000) {
-        Ok(n) => n as usize,
-        Err(e) => fail("tcp_recv", e),
-    };
-    if tn != 16 {
-        fail("tcp_len", tn as i64);
+    let mut recvd = 0usize;
+    while recvd < 2048 {
+        match net_tcp_recv_shm(ep, tsock, shm, (4096 + recvd) as u32, (2048 - recvd) as u32, 2000) {
+            Ok(n) if n > 0 => recvd += n as usize,
+            Ok(_) => fail("tcp_eof", E_IO),
+            Err(e) => fail("tcp_recv", e),
+        }
     }
-    let mut tbuf = [0u8; 32];
     unsafe {
-        core::ptr::copy_nonoverlapping(va as *const u8, tbuf.as_mut_ptr(), 16);
-    }
-    if &tbuf[..16] != b"echo:conc-tcp-ok" {
-        fail("tcp_bytes", E_IO);
+        for i in 0..2048usize {
+            let want = ((i.wrapping_mul(13).wrapping_add(7)) as u8) ^ 0x55;
+            let got = *((va + 4096 + i) as *const u8);
+            if got != want {
+                fail("tcp_bytes", i as i64);
+            }
+        }
     }
     let _ = net_sock_close(ep, tsock);
     let _ = shm_unmap(va);

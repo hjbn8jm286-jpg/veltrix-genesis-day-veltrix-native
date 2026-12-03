@@ -12,7 +12,7 @@ const NF_UDP_Q: usize = 4;
 const NF_UDP_PAY: usize = 1472; // 1500 MTU - 20 IPv4 - 8 UDP. Not the 64 KiB SHM window.
 const NF_TCP_Q: usize = 4;
 const NF_TCP_PAY: usize = 1440; // existing sender rejects TCP segments longer than 1460 including the 20-byte header
-const NF_INJ: usize = 8;
+const NF_INJ: usize = 16;
 
 const S_UDP: u8 = 1;
 const S_LISTEN: u8 = 2;
@@ -253,6 +253,7 @@ struct Nf {
     arp_pend: [ArpPend; NF_ARP_PEND],
     http: HttpState,
     inj: [Inj; NF_INJ],
+    inj_head: u8,
     inj_n: u8,
     draining: bool,
     next_reap: u64,
@@ -269,6 +270,7 @@ impl Nf {
             arp_pend: [ArpPend::empty(); NF_ARP_PEND],
             http: HttpState::empty(),
             inj: [Inj::empty(); NF_INJ],
+            inj_head: 0,
             inj_n: 0,
             draining: false,
             next_reap: 0,
@@ -332,17 +334,32 @@ fn drop_cap(cap: u32) {
     }
 }
 
-fn shm_read(cap: u32, off: u32, len: u32, dst: &mut [u8]) -> Result<(), i64> {
-    if len == 0 || (len as usize) > dst.len() || (len as usize) > NET_SHM_MAX_TRANSFER {
+fn shm_validate(cap: u32, off: u32, len: u32, max_len: usize, want_write: bool) -> Result<u64, i64> {
+    if len == 0 || (len as usize) > max_len {
         return Err(E_INVAL);
     }
     let mut info = ShmInfo::empty();
-    if shm_info(cap, &mut info) != E_OK {
-        return Err(E_BADCAP);
+    let rc = shm_info(cap, &mut info);
+    if rc != E_OK {
+        return Err(if rc == 0 { E_BADCAP } else { rc });
+    }
+    if (info.rights & RIGHT_SHM_READ) == 0 {
+        return Err(E_PERM);
+    }
+    if want_write && (info.rights & RIGHT_SHM_WRITE) == 0 {
+        return Err(E_PERM);
     }
     if (off as u64).saturating_add(len as u64) > info.size_bytes {
         return Err(E_INVAL);
     }
+    Ok(info.size_bytes)
+}
+
+fn shm_read(cap: u32, off: u32, len: u32, dst: &mut [u8]) -> Result<(), i64> {
+    if (len as usize) > dst.len() {
+        return Err(E_INVAL);
+    }
+    shm_validate(cap, off, len, NET_SHM_MAX_TRANSFER, false)?;
     let va = shm_map(cap, 0, SHM_MAP_READ);
     if va <= 0 {
         return Err(if va == 0 { E_PERM } else { va });
@@ -359,16 +376,8 @@ fn shm_read(cap: u32, off: u32, len: u32, dst: &mut [u8]) -> Result<(), i64> {
 }
 
 fn shm_write(cap: u32, off: u32, src: &[u8]) -> Result<(), i64> {
-    if src.is_empty() || src.len() > NET_SHM_MAX_TRANSFER {
-        return Err(E_INVAL);
-    }
-    let mut info = ShmInfo::empty();
-    if shm_info(cap, &mut info) != E_OK {
-        return Err(E_BADCAP);
-    }
-    if (off as u64).saturating_add(src.len() as u64) > info.size_bytes {
-        return Err(E_INVAL);
-    }
+    let len = src.len() as u32;
+    shm_validate(cap, off, len, NET_SHM_MAX_TRANSFER, true)?;
     let va = shm_map(cap, 0, SHM_MAP_READ | SHM_MAP_WRITE);
     if va <= 0 {
         return Err(if va == 0 { E_PERM } else { va });
@@ -542,7 +551,7 @@ impl Nf {
             self.stats.bad_packets = self.stats.bad_packets.saturating_add(1);
             return false;
         }
-        let i = self.inj_n as usize;
+        let i = ((self.inj_head as usize) + (self.inj_n as usize)) % NF_INJ;
         self.inj[i].src = src;
         self.inj[i].dst = dst;
         self.inj[i].proto = proto;
@@ -559,8 +568,9 @@ impl Nf {
         }
         self.draining = true;
         while self.inj_n > 0 {
+            let i = self.inj_head as usize;
+            self.inj_head = ((self.inj_head as usize + 1) % NF_INJ) as u8;
             self.inj_n -= 1;
-            let i = self.inj_n as usize;
             let src = self.inj[i].src;
             let dst = self.inj[i].dst;
             let proto = self.inj[i].proto;
@@ -966,6 +976,10 @@ impl Nf {
                 return;
             }
             if covered {
+                if ack != una {
+                    self.socks[idx].retries = 0;
+                    self.socks[idx].retrans_at = uptime_ms().saturating_add(300);
+                }
                 self.socks[idx].snd_una = ack;
                 while self.socks[idx].tx_n > 0 {
                     let h = self.socks[idx].tx_head as usize;
@@ -1132,7 +1146,12 @@ impl Nf {
         let n = self.http.rx_len as usize;
         let shm = self.waiters[wi].shm;
         if shm != CAP_NONE && n > 0 {
-            let _ = shm_write(shm, 0, &self.http.rx[..n]);
+            if let Ok(sz) = shm_validate(shm, 0, 1, NET_SHM_MAX_TRANSFER, true) {
+                let wr = n.min(sz as usize);
+                if wr > 0 {
+                    let _ = shm_write(shm, 0, &self.http.rx[..wr]);
+                }
+            }
         }
         let mut out = [0u8; 48];
         out[0..4].copy_from_slice(&(n as u32).to_le_bytes());
@@ -1349,12 +1368,15 @@ impl Nf {
                 let shm = self.waiters[wi].shm;
                 let off = self.waiters[wi].off;
                 let maxl = self.waiters[wi].maxl as usize;
-                if let Some(item) = self.udp_pop(sock) {
+                if self.socks[sock].u_n > 0 {
+                    let h = self.socks[sock].u_head as usize;
+                    let item = self.socks[sock].uq[h];
                     let n = (item.len as usize).min(maxl);
                     let rc = shm_write(shm, off, &item.data[..n]);
                     if let Err(e) = rc {
                         self.settle(wi, e, &[]);
                     } else {
+                        let _ = self.udp_pop(sock);
                         let mut out = [0u8; 14];
                         out[0..4].copy_from_slice(&item.src_ip);
                         out[4..6].copy_from_slice(&item.src_port.to_be_bytes());
@@ -1423,25 +1445,41 @@ impl Nf {
             self.settle(wi, E_OK, &0u32.to_le_bytes());
             return;
         }
-        let h = self.socks[sock].rx_head as usize;
-        let n = (self.socks[sock].rx[h].len as usize).min(maxl);
-        let mut tmp = [0u8; NF_TCP_PAY];
-        tmp[..n].copy_from_slice(&self.socks[sock].rx[h].data[..n]);
-        if n == self.socks[sock].rx[h].len as usize {
-            self.socks[sock].rx_head = ((h + 1) % NF_TCP_Q) as u8;
-            self.socks[sock].rx_n -= 1;
-        } else {
-            let left = self.socks[sock].rx[h].len as usize - n;
-            let item = &mut self.socks[sock].rx[h];
-            item.data.copy_within(n..n + left, 0);
-            item.len = left as u16;
-            item.seq = item.seq.wrapping_add(n as u32);
-        }
-        if let Err(e) = shm_write(shm, off, &tmp[..n]) {
+        if let Err(e) = shm_validate(shm, off, maxl as u32, NET_SHM_MAX_TRANSFER, true) {
             self.settle(wi, e, &[]);
-        } else {
-            self.settle(wi, E_OK, &(n as u32).to_le_bytes());
+            return;
         }
+        let va = shm_map(shm, 0, SHM_MAP_READ | SHM_MAP_WRITE);
+        if va <= 0 {
+            self.settle(wi, if va == 0 { E_PERM } else { va }, &[]);
+            return;
+        }
+        let mut copied = 0usize;
+        while copied < maxl && self.socks[sock].rx_n > 0 {
+            let h = self.socks[sock].rx_head as usize;
+            let avail = self.socks[sock].rx[h].len as usize;
+            let n = avail.min(maxl - copied);
+            unsafe {
+                core::ptr::copy_nonoverlapping(
+                    self.socks[sock].rx[h].data.as_ptr(),
+                    (va as usize + off as usize + copied) as *mut u8,
+                    n,
+                );
+            }
+            copied += n;
+            if n == avail {
+                self.socks[sock].rx_head = ((h + 1) % NF_TCP_Q) as u8;
+                self.socks[sock].rx_n -= 1;
+            } else {
+                let left = avail - n;
+                let item = &mut self.socks[sock].rx[h];
+                item.data.copy_within(n..n + left, 0);
+                item.len = left as u16;
+                item.seq = item.seq.wrapping_add(n as u32);
+            }
+        }
+        let _ = shm_unmap(va as usize);
+        self.settle(wi, E_OK, &(copied as u32).to_le_bytes());
     }
 
     fn park_ext(
@@ -1779,6 +1817,12 @@ impl Nf {
                     drop_cap(req.cap);
                     return Err(E_INVAL);
                 }
+                if req.cap != CAP_NONE {
+                    if let Err(e) = shm_validate(req.cap, 0, 1, NET_SHM_MAX_TRANSFER, true) {
+                        drop_cap(req.cap);
+                        return Err(e);
+                    }
+                }
                 if self.http.active {
                     drop_cap(req.cap);
                     return Err(E_BUSY);
@@ -2005,9 +2049,13 @@ impl Nf {
                             return Err(e);
                         }
                     };
-                    if (maxl as usize) > NF_UDP_PAY || maxl == 0 {
+                    if self.socks[idx].proto != NET_PROTO_UDP {
                         drop_cap(req.cap);
                         return Err(E_INVAL);
+                    }
+                    if let Err(e) = shm_validate(req.cap, off, maxl, NF_UDP_PAY, true) {
+                        drop_cap(req.cap);
+                        return Err(e);
                     }
                     (idx, tmo, req.cap, off, maxl, W_UDP_SHM)
                 };
@@ -2107,20 +2155,35 @@ impl Nf {
                         return Err(e);
                     }
                 };
-                if len == 0 || (len as usize) > NET_SHM_MAX_TRANSFER {
+                if self.socks[idx].proto != NET_PROTO_TCP {
                     drop_cap(req.cap);
                     return Err(E_INVAL);
                 }
+                if (self.socks[idx].state != S_ESTAB && self.socks[idx].state != S_CLOSE_WAIT)
+                    || self.socks[idx].shut_wr
+                {
+                    drop_cap(req.cap);
+                    return Err(E_PIPE);
+                }
+                if let Err(e) = shm_validate(req.cap, off, len, NET_SHM_MAX_TRANSFER, false) {
+                    drop_cap(req.cap);
+                    return Err(e);
+                }
+                let va = shm_map(req.cap, 0, SHM_MAP_READ);
+                if va <= 0 {
+                    drop_cap(req.cap);
+                    return Err(if va == 0 { E_PERM } else { va });
+                }
                 // One MSS per chunk. A larger SHM window is a byte stream, not one datagram.
                 let mut left = len as usize;
-                let mut at = off;
+                let mut at = off as usize;
                 let mut sent_total = 0usize;
+                let mut send_err: Option<i64> = None;
                 while left > 0 {
                     let n = left.min(NF_TCP_PAY);
                     let mut buf = [0u8; NF_TCP_PAY];
-                    if let Err(e) = shm_read(req.cap, at, n as u32, &mut buf[..n]) {
-                        drop_cap(req.cap);
-                        return Err(e);
+                    unsafe {
+                        core::ptr::copy_nonoverlapping((va as usize + at) as *const u8, buf.as_mut_ptr(), n);
                     }
                     match self.tcp_queue_tx(stack, idx, &buf[..n]) {
                         Ok(sent) => {
@@ -2128,17 +2191,23 @@ impl Nf {
                             if sent < n {
                                 break;
                             }
-                            at += sent as u32;
+                            at += sent;
                             left -= sent;
                         }
                         Err(E_AGAIN) => break,
                         Err(e) => {
-                            drop_cap(req.cap);
-                            return Err(e);
+                            send_err = Some(e);
+                            break;
                         }
                     }
                 }
+                let _ = shm_unmap(va as usize);
                 drop_cap(req.cap);
+                if let Some(e) = send_err {
+                    if sent_total == 0 {
+                        return Err(e);
+                    }
+                }
                 if sent_total == 0 {
                     return Err(E_AGAIN);
                 }
@@ -2162,9 +2231,13 @@ impl Nf {
                         return Err(e);
                     }
                 };
-                if maxl == 0 || (maxl as usize) > NF_TCP_PAY {
+                if self.socks[idx].proto != NET_PROTO_TCP {
                     drop_cap(req.cap);
                     return Err(E_INVAL);
+                }
+                if let Err(e) = shm_validate(req.cap, off, maxl, NET_SHM_MAX_TRANSFER, true) {
+                    drop_cap(req.cap);
+                    return Err(e);
                 }
                 if !self.park(owner, reply, idx, W_TCP_RX, tmo, req.cap, off, maxl, 0) {
                     drop_cap(req.cap);

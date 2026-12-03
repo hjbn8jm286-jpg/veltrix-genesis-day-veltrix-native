@@ -1,8 +1,8 @@
 #![no_std]
 #![no_main]
 
-//! Multi-client concurrent peer: serves UDP port 7401 and TCP port 7402
-//! while a separate slow ping client is pending in `svc_net`.
+//! Multi-client concurrent peer: serves UDP port 7401 and multi-segment V-SHM TCP
+//! port 7402 while a separate slow ping client is pending in `svc_net`.
 
 use libveltrix::*;
 
@@ -20,7 +20,7 @@ pub extern "C" fn _start() -> ! {
     let Some(ep) = wait_for_service("veltrix.net", 2000) else {
         fail("lookup", E_NOTFOUND);
     };
-    let shm = shm_create(4096);
+    let shm = shm_create(8192);
     if shm <= 0 {
         fail("shm", shm);
     }
@@ -70,19 +70,29 @@ pub extern "C" fn _start() -> ! {
         Ok(v) => v,
         Err(e) => fail("tcp_accept", e),
     };
-    let rn = match net_tcp_recv_shm(ep, conn, shm, 0, 256, 3000) {
-        Ok(v) => v as usize,
-        Err(e) => fail("tcp_recv", e),
-    };
-    let rn = rn.min(200);
-    unsafe {
-        core::ptr::copy_nonoverlapping(va as *const u8, reply[pfx.len()..].as_mut_ptr(), rn);
-        core::ptr::copy_nonoverlapping(reply.as_ptr(), va as *mut u8, pfx.len() + rn);
+    // Receive 2048B (>1440 MSS) V-SHM payload across multiple TCP segments and echo back
+    let mut got = 0usize;
+    while got < 2048 {
+        let rn = match net_tcp_recv_shm(ep, conn, shm, got as u32, (2048 - got) as u32, 3000) {
+            Ok(v) if v > 0 => v as usize,
+            Ok(_) => fail("tcp_eof", E_IO),
+            Err(e) => fail("tcp_recv", e),
+        };
+        got += rn;
     }
-    match net_tcp_send_shm(ep, conn, shm, 0, (pfx.len() + rn) as u32, 2000) {
-        Ok(s) if s == (pfx.len() + rn) as u32 => {}
-        Ok(s) => fail("tcp_send", s as i64),
-        Err(e) => fail("tcp_send", e),
+    unsafe {
+        core::ptr::copy_nonoverlapping(va as *const u8, (va + 4096) as *mut u8, 2048);
+        for i in 0..2048 {
+            *((va + 4096 + i) as *mut u8) ^= 0x55;
+        }
+    }
+    let mut sent = 0usize;
+    while sent < 2048 {
+        match net_tcp_send_shm(ep, conn, shm, (4096 + sent) as u32, (2048 - sent) as u32, 2000) {
+            Ok(s) if s > 0 => sent += s as usize,
+            Ok(_) | Err(E_AGAIN) => sleep_ms(2),
+            Err(e) => fail("tcp_send", e),
+        }
     }
     // Wait briefly for client EOF so peer doesn't close before client reads reply.
     let _ = net_tcp_recv_shm(ep, conn, shm, 0, 64, 1500);

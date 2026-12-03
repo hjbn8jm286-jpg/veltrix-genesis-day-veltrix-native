@@ -1,0 +1,41 @@
+Task 2: V-SHM Network Transport Verification Evidence
+Date: 2026-12-04 (UTC+8)
+Branch: net-foundation-0.1
+Environment: QEMU 11.1.3 aarch64 HVF (virt,gic-version=3 + EDK2) — virtualized ARM64 only
+
+1) ./scripts/test_awakening.sh 1
+   Result: PASS (awakening_pass=1 awakening_fail=0 total=1 dist_ok=1)
+   Key raw log markers (reports/awakening-boot-round-1.log):
+   - [net:nf] PASS rng
+   - [net:nf] PASS caps
+   - [net:nf] PASS udp_mtu
+   - [net:nf] PASS stale_handle
+   - [net:nf] PASS tcp_loopback
+   - [net:nf] PASS quota
+   - [net:nf] PASS reclaim
+   - [net:nf] PASS nic_reset
+   - [net:nf] PASS nic_reset_recovery
+   - [net:nf] PASS vshm_perm_bounds
+   - [net:nf] PASS vshm_tcp_12k
+   - [net:nf] PASS
+   - [net:peer] READY
+   - [net:conc] PASS concurrent_nonblocking elapsed_ms=130
+   - [net:peer] PASS
+   - [net:blk] PASS timeout_nonblocking
+   - [vmail:poke] PASS
+   - [vmail:rx] PASS synth_recv
+   - [awakening] PASS awakening_alpha_teardown_zero_leak pmm_free=129120 leaked=0
+   - [awakening] AWAKENING_ALL_PASS
+
+2) ./scripts/test_net_two_vm.sh
+   Result: net2vm_pass=19 net2vm_fail=0
+   Report: reports/net-two-vm-udp-20261204-024335.txt
+
+3) Security & Hygiene Checks
+   - RO SHM cap denied for UDP/TCP recv (E_PERM), allowed for send.
+   - Non-grantable cap rejected (E_PERM); non-SHM grantable cap rejected (E_BADCAP).
+   - OOB offset, u32::MAX-8 wraparound, zero-len, >65536 len rejected (E_INVAL); UDP >1472 rejected (E_OVERFLOW).
+   - Canary bytes surrounding non-zero offset regions preserved on UDP truncation and 12 KiB TCP V-SHM stream.
+   - Loopback injection ring fixed from LIFO stack to FIFO ring (NF_INJ=16) eliminating out-of-order multi-segment drops.
+   - svc_net ELF size: 36 KiB (<128 KiB loader limit); zero PMM/SHM leaks.
+   - Note: Aikido MCP requires interactive login (not authenticated in this environment); static review + QEMU adversarial bounds/perm tests executed locally.
