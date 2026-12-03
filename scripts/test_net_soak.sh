@@ -461,13 +461,14 @@ pmm_a_end = mem_samples[-1][1][0] if mem_samples else -1
 pmm_b_start = mem_samples[0][2][0] if mem_samples else -1
 pmm_b_end = mem_samples[-1][2][0] if mem_samples else -1
 pmm_leak = (pmm_a_start >= 0 and pmm_a_end + 128 < pmm_a_start) or (pmm_b_start >= 0 and pmm_b_end + 128 < pmm_b_start)
+shm_leaks = sum(1 for row in mem_samples if row[1][2] != 0 or row[2][2] != 0)
 
 with open(report, 'w') as f:
     f.write('VOS >=30-minute dual-VM network stability soak. Virtual QEMU virt/HVF only, not physical ARM64.\n')
     f.write(f'soak_loop_s={elapsed_soak} total_wall_s={elapsed_wall} requested_s={duration}\n')
     f.write(f'udp_ok={udp_ok} udp_fail={udp_fail} tcp_ok={tcp_ok} tcp_fail={tcp_fail}\n')
     f.write(f'conc_ok={conc_ok} conc_fail={conc_fail} vmail_tls_ok={vmail_tls_ok} vmail_tls_fail={vmail_tls_fail} sdk_ok={sdk_ok} sdk_fail={sdk_fail}\n')
-    f.write(f'sock_leak_events={sock_leak_events} pmm_leak={int(pmm_leak)} secret_leak={secret_leak} panic_markers={panics}\n')
+    f.write(f'sock_leak_events={sock_leak_events} pmm_leak={int(pmm_leak)} shm_leaks={shm_leaks} secret_leak={secret_leak} panic_markers={panics}\n')
     f.write(f'pmm_free_pages_A_start={pmm_a_start} pmm_free_pages_A_end={pmm_a_end}\n')
     f.write(f'pmm_free_pages_B_start={pmm_b_start} pmm_free_pages_B_end={pmm_b_end}\n')
     f.write('--- Memory Timeline (t_s, (freeA, totA, shmObjA), (freeB, totB, shmObjB)) ---\n')
@@ -477,7 +478,7 @@ with open(report, 'w') as f:
     for row in nstat_samples:
         f.write(f'{row}\n')
 
-print(f'soak_loop_s={elapsed_soak} wall_s={elapsed_wall} udp_ok={udp_ok} udp_fail={udp_fail} tcp_ok={tcp_ok} tcp_fail={tcp_fail} conc_ok={conc_ok} conc_fail={conc_fail} vmail_tls_ok={vmail_tls_ok} vmail_tls_fail={vmail_tls_fail} sdk_ok={sdk_ok} sdk_fail={sdk_fail} sock_leaks={sock_leak_events} pmm_leak={int(pmm_leak)} secret_leak={secret_leak} panics={panics} report={report}', flush=True)
+print(f'soak_loop_s={elapsed_soak} wall_s={elapsed_wall} udp_ok={udp_ok} udp_fail={udp_fail} tcp_ok={tcp_ok} tcp_fail={tcp_fail} conc_ok={conc_ok} conc_fail={conc_fail} vmail_tls_ok={vmail_tls_ok} vmail_tls_fail={vmail_tls_fail} sdk_ok={sdk_ok} sdk_fail={sdk_fail} sock_leaks={sock_leak_events} pmm_leak={int(pmm_leak)} shm_leaks={shm_leaks} secret_leak={secret_leak} panics={panics} report={report}', flush=True)
 ok = (
     udp_fail == 0
     and tcp_fail == 0
@@ -486,6 +487,7 @@ ok = (
     and sdk_fail == 0
     and sock_leak_events == 0
     and not pmm_leak
+    and shm_leaks == 0
     and secret_leak == 0
     and panics == 0
     and udp_ok > 0

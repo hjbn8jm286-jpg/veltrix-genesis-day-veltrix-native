@@ -1313,7 +1313,10 @@ pub fn vmail_peer_send_envelope(
 
     let ro_cap = cap_derive(shm_cap, RIGHT_SHM_READ | RIGHT_GRANT);
     let _ = cap_close(shm_cap);
-    let tx_cap = if ro_cap > 0 { ro_cap as u32 } else { return Err(ro_cap) };
+    if ro_cap < 0 {
+        return Err(ro_cap);
+    }
+    let tx_cap = ro_cap as u32;
 
     let mut req = IpcMsg::empty();
     req.tag = VMAIL_OP_PEER_SEND_SHM;
@@ -1322,8 +1325,8 @@ pub fn vmail_peer_send_envelope(
     req.data[0..4].copy_from_slice(&(total as u32).to_le_bytes());
     let mut rep = IpcMsg::empty();
     let rc = ipc_call(vmail_ep, &req, &mut rep);
+    let _ = cap_close(tx_cap);
     if rc < 0 {
-        let _ = cap_close(tx_cap);
         return Err(rc);
     }
     if rep.tag != 0 {
@@ -1517,7 +1520,10 @@ pub fn vmail_peer_deliver_inbound(
 
     let ro_cap = cap_derive(shm_cap, RIGHT_SHM_READ | RIGHT_GRANT);
     let _ = cap_close(shm_cap);
-    let tx_cap = if ro_cap > 0 { ro_cap as u32 } else { return Err(ro_cap) };
+    if ro_cap < 0 {
+        return Err(ro_cap);
+    }
+    let tx_cap = ro_cap as u32;
 
     let mut req = IpcMsg::empty();
     req.tag = VMAIL_OP_PEER_DELIVER_INBOUND;
@@ -1527,8 +1533,8 @@ pub fn vmail_peer_deliver_inbound(
     req.data[4..8].copy_from_slice(&bytes_rx.to_le_bytes());
     let mut rep = IpcMsg::empty();
     let rc = ipc_call(vmail_ep, &req, &mut rep);
+    let _ = cap_close(tx_cap);
     if rc < 0 {
-        let _ = cap_close(tx_cap);
         return Err(rc);
     }
     if rep.tag != 0 {
