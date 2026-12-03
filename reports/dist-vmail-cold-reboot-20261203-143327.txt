@@ -1,0 +1,289 @@
+Distribution image V-Mail cold-reboot test (LOCAL_SEALED, same machine, no network)
+PASS boot1 reaches v_shell prompt
+PASS boot1 register prompt
+PASS boot1 alice registered
+PASS boot1 register bob prompt
+PASS boot1 bob registered
+PASS boot1 login prompt
+PASS boot1 alice logged in
+PASS boot1 sealed send ok
+PASS boot2 (cold reboot) reaches v_shell prompt
+PASS boot2 status LOCAL_SEALED net_online=0
+PASS boot2 bob login prompt
+PASS boot2 bob logged in (account survived reboot)
+PASS boot2 inbox lists persisted message
+PASS boot2 decrypts persisted message body
+PASS boot2 delete ok
+PASS boot1 hidden-prompt secret never echoed (Dist-alic...)
+PASS boot1 hidden-prompt secret never echoed (Dist-bob-...)
+PASS boot1 hidden-prompt secret never echoed (Dist-shar...)
+PASS boot1 dmesg captured
+PASS boot1 syslog free of names/subject/body/secrets
+PASS boot2 hidden-prompt secret never echoed (Dist-alic...)
+PASS boot2 hidden-prompt secret never echoed (Dist-bob-...)
+PASS boot2 hidden-prompt secret never echoed (Dist-shar...)
+PASS boot2 dmesg captured
+PASS boot2 syslog free of names/subject/body/secrets
+PASS boot1 syslog has vmail audit lines
+PASS boot2 syslog has vmail audit lines
+PASS no PANIC/FAULT of vmail services
+
+--- boot 1 console ---
+[2J[01;01H[=3h[2J[01;01H[0m[35m[40m[0m[37m[40mBdsDxe: failed to load Boot0001 "UEFI Misc Device" from VenHw(93E34C7E-B50E-11DF-9223-2443DFD72085,00): Not Found
+BdsDxe: failed to load Boot0002 "UEFI Misc Device 2" from VenHw(837DCA9E-E874-4D82-B29A-23FE0E23D1E2,003C000A00000000): Not Found
+BdsDxe: failed to load Boot0003 "UEFI Misc Device 3" from VenHw(837DCA9E-E874-4D82-B29A-23FE0E23D1E2,003E000A00000000): Not Found
+BdsDxe: loading Boot0004 "UEFI Misc Device 4" from PciRoot(0x0)/Pci(0x1,0x0)
+BdsDxe: starting Boot0004 "UEFI Misc Device 4" from PciRoot(0x0)/Pci(0x1,0x0)
+========================================
+ Veltrix Kernel 0.1.0 (Awakening)
+ Arch: aarch64 | Boot: UEFI->EL1 | Design: microkernel
+========================================
+Hello, World. I am Veltrix.
+========================================
+ Veltrix Kernel 0.1.0 (Awakening)
+ Arch: aarch64 | Boot: UEFI->EL1 | Design: microkernel
+========================================
+Hello, World. I am Veltrix.
+[boot] UART online
+[pulse] collecting memory map + ExitBootServices
+[pulse] boot services exited
+[boot] panic handler armed
+[boot] HAL early_init complete
+[mmap] ty=7 pa=0x0000000040000000 pages=114688
+[mmap] ty=4 pa=0x000000005c000000 pages=32
+[mmap] ty=7 pa=0x000000005c020000 pages=226
+[mmap] ty=1 pa=0x000000005c102000 pages=78
+[mmap] ty=9 pa=0x000000005c150000 pages=16
+[mmap] ty=5 pa=0x000000005c160000 pages=128
+[mmap] ty=6 pa=0x000000005c1e0000 pages=192
+[mmap] ty=5 pa=0x000000005c2a0000 pages=80
+[mmap] ty=6 pa=0x000000005c2f0000 pages=160
+[mmap] ty=5 pa=0x000000005c390000 pages=240
+[mmap] ty=7 pa=0x000000005c480000 pages=3
+[mmap] ty=2 pa=0x000000005c483000 pages=1
+[pulse] ram_start=0x0000000040000000 ram_end=0x0000000060000000 nreg=19
+[pmm] pages=130816 free=129489
+[exc] VBAR_EL1 installed
+[vmm] building tables
+[vmm] map devices (GIC+UART+VirtIO-MMIO)
+[vmm] map ram blocks
+[vmm] enabling MMU
+[vmm] MMU on
+[heap] pages=32
+[test] === Pulse selftests ===
+[test] BRK...
+[exc] SYNC ec=60 far=0x0000000000000000
+[test] BRK returned
+[test] PASS exception BRK
+[test] PASS pmm double-free detected
+[test] PASS pmm alloc/free
+[test] PASS pmm burst alloc/free n=64
+[test] PASS pmm exhaustion drained=129382
+[exc] SYNC ec=37 far=0x0000000100000000
+[test] PASS vmm data abort
+[test] PASS heap alloc/free
+[diag] post-selftest uptime_ms=0 ticks=0 timer_irq=0 irq_total=0 pmm_free=129382/130816 heap_alloc=1 heap_free=1
+[test] SELFTEST_DONE
+[sched] initialized (pid=0 kernel, tid=0 kboot)
+[nexus] IPC + Capabilities + V-SHM + ServiceRegistry initialized
+[gic] GICv3 init CPU0, timer PPI 27 enabled
+[timer] CNTFRQ=24000000 hz period=240000
+[virtio-blk] dev=0 mmio=0x0a003e00 irq=79 ver=1 sectors=4096 ro=1
+[virtio-blk] dev=1 mmio=0x0a003c00 irq=78 ver=1 sectors=4096 ro=0
+[foundation] VirtIO block devices ready count=2
+[virtio-net] dev=0 mmio=0x0a003a00 irq=77 mac=52:54:00:12:34:56
+[awakening] VirtIO network ready=1
+[pulse] IRQs enabled — timer should fire
+[boot] Genesis milestone: independent start OK
+[pulse] PULSE_READY
+[awakening] === Awakening 0.1.0 (Veltrix OS Alpha) Suite ===
+[svc:vfs] mounted VFS0 bootfs entries=24
+[svc:vfs] formatted fresh VFSW data volume sectors=4096
+[svc:vfs] online pid=1
+[v_init] starting pid=2
+[v_init] started svc_kv from /bin/svc_kv pid=3
+[svc:kv] online pid=3
+[v_init] started svc_echo from /bin/svc_echo pid=4
+[svc:echo] online pid=4
+[v_init] started svc_vmail from /bin/svc_vmail pid=5
+[svc:vmail] online pid=5 boxes=0 msgs=0 mode=LOCAL_SEALED net=offline
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=6
+[ext:crash] intentional fault pid=6
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=6 proc=svc_crash_demo ec=36
+[v_init] restarting svc_crash_demo faulted=1 attempt=1/3
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=7
+[ext:crash] intentional fault pid=7
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=7 proc=svc_crash_demo ec=36
+[v_init] restarting svc_crash_demo faulted=1 attempt=2/3
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=8
+[ext:crash] intentional fault pid=8
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=8 proc=svc_crash_demo ec=36
+[v_init] restarting svc_crash_demo faulted=1 attempt=3/3
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=9
+[ext:crash] intentional fault pid=9
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=9 proc=svc_crash_demo ec=36
+[v_init] RESTART_CAPPED svc_crash_demo (limit=3 reached — halting restart loop)
+[v_init] online (external services booted, restart policy active)
+[svc:log] online pid=10
+[svc:net] online pid=11 ip=10.0.2.15 gw=10.0.2.2
+[awakening] Interactive Veltrix OS Alpha ready — launching V-Shell
+[v_shell] Veltrix Shell ready (pid=12). Type 'help' for commands.
+veltrix> vmail register dist_alice
+new password: 
+confirm: 
+vmail: mailbox registered: dist_alice (use 'vmail login dist_alice')
+veltrix> vmail register dist_bob
+new password: 
+confirm: 
+vmail: mailbox registered: dist_bob (use 'vmail login dist_bob')
+veltrix> vmail login dist_alice
+password: 
+vmail: logged in as dist_alice
+veltrix> vmail send dist_bob DistSubjectRx
+body (end with a line containing only '.', max 2048 bytes):
+DIST_BODY_MARKER_Kq42
+.
+shared passphrase (told to recipient out-of-band): 
+confirm: 
+vmail: sent id=1 to dist_bob (LOCAL_SEALED, same-machine delivery only; not sent over any network)
+veltrix> vmail logout
+vmail: logged out
+veltrix> dmesg
+[6084ms][INFO][pid=10] svc_log online (Awakening 0)
+[8457ms][INFO][pid=5] vmail: online boxes=1 msgs=0 net=off
+[8457ms][INFO][pid=5] vmail: register ok by=12
+[10387ms][INFO][pid=5] vmail: register ok by=12
+[11783ms][INFO][pid=5] vmail: login ok by=12
+[16065ms][INFO][pid=5] vmail: send ok id=1 by=12
+veltrix> 
+--- boot 2 console ---
+[2J[01;01H[=3h[2J[01;01H[0m[35m[40m[0m[37m[40mBdsDxe: failed to load Boot0001 "UEFI Misc Device" from VenHw(93E34C7E-B50E-11DF-9223-2443DFD72085,00): Not Found
+BdsDxe: failed to load Boot0002 "UEFI Misc Device 2" from VenHw(837DCA9E-E874-4D82-B29A-23FE0E23D1E2,003C000A00000000): Not Found
+BdsDxe: failed to load Boot0003 "UEFI Misc Device 3" from VenHw(837DCA9E-E874-4D82-B29A-23FE0E23D1E2,003E000A00000000): Not Found
+BdsDxe: loading Boot0004 "UEFI Misc Device 4" from PciRoot(0x0)/Pci(0x1,0x0)
+BdsDxe: starting Boot0004 "UEFI Misc Device 4" from PciRoot(0x0)/Pci(0x1,0x0)
+========================================
+ Veltrix Kernel 0.1.0 (Awakening)
+ Arch: aarch64 | Boot: UEFI->EL1 | Design: microkernel
+========================================
+Hello, World. I am Veltrix.
+========================================
+ Veltrix Kernel 0.1.0 (Awakening)
+ Arch: aarch64 | Boot: UEFI->EL1 | Design: microkernel
+========================================
+Hello, World. I am Veltrix.
+[boot] UART online
+[pulse] collecting memory map + ExitBootServices
+[pulse] boot services exited
+[boot] panic handler armed
+[boot] HAL early_init complete
+[mmap] ty=7 pa=0x0000000040000000 pages=114688
+[mmap] ty=4 pa=0x000000005c000000 pages=32
+[mmap] ty=7 pa=0x000000005c020000 pages=226
+[mmap] ty=1 pa=0x000000005c102000 pages=78
+[mmap] ty=9 pa=0x000000005c150000 pages=16
+[mmap] ty=5 pa=0x000000005c160000 pages=128
+[mmap] ty=6 pa=0x000000005c1e0000 pages=192
+[mmap] ty=5 pa=0x000000005c2a0000 pages=80
+[mmap] ty=6 pa=0x000000005c2f0000 pages=160
+[mmap] ty=5 pa=0x000000005c390000 pages=240
+[mmap] ty=7 pa=0x000000005c480000 pages=3
+[mmap] ty=2 pa=0x000000005c483000 pages=1
+[pulse] ram_start=0x0000000040000000 ram_end=0x0000000060000000 nreg=19
+[pmm] pages=130816 free=129489
+[exc] VBAR_EL1 installed
+[vmm] building tables
+[vmm] map devices (GIC+UART+VirtIO-MMIO)
+[vmm] map ram blocks
+[vmm] enabling MMU
+[vmm] MMU on
+[heap] pages=32
+[test] === Pulse selftests ===
+[test] BRK...
+[exc] SYNC ec=60 far=0x0000000000000000
+[test] BRK returned
+[test] PASS exception BRK
+[test] PASS pmm double-free detected
+[test] PASS pmm alloc/free
+[test] PASS pmm burst alloc/free n=64
+[test] PASS pmm exhaustion drained=129382
+[exc] SYNC ec=37 far=0x0000000100000000
+[test] PASS vmm data abort
+[test] PASS heap alloc/free
+[diag] post-selftest uptime_ms=0 ticks=0 timer_irq=0 irq_total=0 pmm_free=129382/130816 heap_alloc=1 heap_free=1
+[test] SELFTEST_DONE
+[sched] initialized (pid=0 kernel, tid=0 kboot)
+[nexus] IPC + Capabilities + V-SHM + ServiceRegistry initialized
+[gic] GICv3 init CPU0, timer PPI 27 enabled
+[timer] CNTFRQ=24000000 hz period=240000
+[virtio-blk] dev=0 mmio=0x0a003e00 irq=79 ver=1 sectors=4096 ro=1
+[virtio-blk] dev=1 mmio=0x0a003c00 irq=78 ver=1 sectors=4096 ro=0
+[foundation] VirtIO block devices ready count=2
+[virtio-net] dev=0 mmio=0x0a003a00 irq=77 mac=52:54:00:12:34:56
+[awakening] VirtIO network ready=1
+[pulse] IRQs enabled — timer should fire
+[boot] Genesis milestone: independent start OK
+[pulse] PULSE_READY
+[awakening] === Awakening 0.1.0 (Veltrix OS Alpha) Suite ===
+[svc:vfs] mounted VFS0 bootfs entries=24
+[svc:vfs] mounted VFSW data volume gen=11 entries=3
+[svc:vfs] online pid=1
+[v_init] starting pid=2
+[v_init] started svc_kv from /bin/svc_kv pid=3
+[svc:kv] online pid=3
+[v_init] started svc_echo from /bin/svc_echo pid=4
+[svc:echo] online pid=4
+[v_init] started svc_vmail from /bin/svc_vmail pid=5
+[svc:vmail] online pid=5 boxes=2 msgs=1 mode=LOCAL_SEALED net=offline
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=6
+[ext:crash] intentional fault pid=6
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=6 proc=svc_crash_demo ec=36
+[v_init] restarting svc_crash_demo faulted=1 attempt=1/3
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=7
+[ext:crash] intentional fault pid=7
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=7 proc=svc_crash_demo ec=36
+[v_init] restarting svc_crash_demo faulted=1 attempt=2/3
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=8
+[ext:crash] intentional fault pid=8
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=8 proc=svc_crash_demo ec=36
+[v_init] restarting svc_crash_demo faulted=1 attempt=3/3
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=9
+[ext:crash] intentional fault pid=9
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=9 proc=svc_crash_demo ec=36
+[v_init] RESTART_CAPPED svc_crash_demo (limit=3 reached — halting restart loop)
+[v_init] online (external services booted, restart policy active)
+[svc:log] online pid=10
+[svc:net] online pid=11 ip=10.0.2.15 gw=10.0.2.2
+[awakening] Interactive Veltrix OS Alpha ready — launching V-Shell
+[v_shell] Veltrix Shell ready (pid=12). Type 'help' for commands.
+veltrix> vmail status
+vmail: mode=LOCAL_SEALED boxes=2 msgs=1 next_id=2 storage_ok=1 net_online=0 pid=5
+veltrix> vmail login dist_bob
+password: 
+vmail: logged in as dist_bob
+veltrix> vmail list
+ID     FROM                      T_MS        SEALED_BYTES
+1      dist_alice   16059   37
+veltrix> vmail read last
+shared passphrase: 
+From: dist_alice
+To: dist_bob
+Subject: DistSubjectRx
+
+DIST_BODY_MARKER_Kq42
+veltrix> vmail rm last
+vmail: deleted id=1
+veltrix> dmesg
+[7260ms][INFO][pid=10] svc_log online (Awakening 0)
+[9266ms][INFO][pid=5] vmail: online boxes=2 msgs=1 net=off
+[9266ms][INFO][pid=5] vmail: login ok by=12
+[11462ms][INFO][pid=5] vmail: delete ok id=1 by=12
+veltrix> 

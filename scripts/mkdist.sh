@@ -52,6 +52,16 @@ cat > "$DIST/MANIFEST.json" << EOF
   "arch": "aarch64",
   "git_commit": "$GIT_REV",
   "built_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+  "components": {
+    "v-mail": {
+      "service": "/bin/svc_vmail (started by v_init, registered as veltrix.vmail)",
+      "client": "v_shell: vmail register|login|logout|whoami|send|list|read|rm|search|status|help",
+      "mode": "LOCAL_SEALED",
+      "network": "offline: same-machine delivery only; NOT SMTP, NOT public mail, NOT Federation",
+      "crypto": "pre-shared-passphrase sealed envelope (PBKDF2-HMAC-SHA256 + SHA-256 CTR + HMAC-SHA-256); NOT end-to-end key agreement; HPKE/MLS/TLS/SMTP are reserved interfaces returning E_NOSYS",
+      "syslog": "metadata-only audit lines via svc_log (no names, subjects, bodies, passwords or keys)"
+    }
+  },
   "artifacts": {
     "esp/EFI/BOOT/BOOTAA64.EFI": {
       "sha256": "$EFI_SHA",

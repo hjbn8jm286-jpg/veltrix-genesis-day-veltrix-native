@@ -68,7 +68,7 @@ def build_bootfs(root: Path, out_img: Path) -> None:
     entries.append((
         "/boot/config.txt",
         FLAG_FILE,
-        b"init=/bin/v_init\nshell=/bin/v_shell\nservices=svc_kv,svc_echo,svc_log,svc_net\nmax_restarts=3\n",
+        b"init=/bin/v_init\nshell=/bin/v_shell\nservices=svc_kv,svc_echo,svc_log,svc_net,svc_vmail\nmax_restarts=3\n",
     ))
 
     # Adversarial malformed ELFs for F03 V-Loader rejection tests
@@ -92,6 +92,9 @@ def build_bootfs(root: Path, out_img: Path) -> None:
         "u_sec_peer",
         "u_sec_hardening",
         "u_vfs_test",
+        "svc_vmail",
+        "u_vmail_test",
+        "u_vmail_fuzz",
     ]
     for name in ext_bins:
         p = bin_dir / name

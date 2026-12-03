@@ -1,0 +1,92 @@
+V-Mail (LOCAL_SEALED, this machine only; no network, no SMTP, no HPKE/MLS):
+  vmail status                 live service status
+  vmail register <box>         create mailbox (prompts password twice)
+  vmail login <box>            authenticate this shell (prompts password)
+  vmail logout | whoami
+  vmail send <to> <subject>    compose body, seal with shared passphrase
+  vmail list                   list your inbox (sender/time/size are not encrypted)
+  vmail read <id|last>         decrypt with shared passphrase
+  vmail rm <id|last>           delete a message from your inbox
+  vmail search from:<box>      filter by sender (metadata)
+  vmail search <text>          decrypt-and-match subject/body (needs passphrase)
+veltrix> vmail list
+vmail: list failed: permission denied / not logged in
+veltrix> vmail send sh_bob Early
+vmail: login first ('vmail login <mailbox>')
+veltrix> vmail register sh_alice
+new password: 
+confirm: 
+vmail: mailbox registered: sh_alice (use 'vmail login sh_alice')
+veltrix> vmail register sh_bob
+new password: 
+confirm: 
+vmail: mailbox registered: sh_bob (use 'vmail login sh_bob')
+veltrix> vmail register Bad!Name
+usage: vmail register <mailbox>   (1-24 chars: a-z 0-9 . _ -)
+veltrix> vmail login sh_alice
+password: 
+vmail: login failed (bad mailbox or password)
+veltrix> vmail login sh_alice
+password: 
+vmail: logged in as sh_alice
+veltrix> vmail whoami
+sh_alice
+veltrix> vmail send sh_ghost Nobody
+body (end with a line containing only '.', max 2048 bytes):
+ghost body
+.
+shared passphrase (told to recipient out-of-band): 
+confirm: 
+vmail: send failed: not found
+veltrix> vmail send sh_bob Mismatch
+body (end with a line containing only '.', max 2048 bytes):
+x
+.
+shared passphrase (told to recipient out-of-band): 
+confirm: 
+vmail: secrets do not match
+veltrix> vmail send sh_bob Quarterly plan
+body (end with a line containing only '.', max 2048 bytes):
+Meet at noon.
+Bring the sealed key.
+.
+shared passphrase (told to recipient out-of-band): 
+confirm: 
+vmail: sent id=3 to sh_bob (LOCAL_SEALED, same-machine delivery only; not sent over any network)
+veltrix> vmail logout
+vmail: logged out
+veltrix> vmail login sh_bob
+password: 
+vmail: logged in as sh_bob
+veltrix> vmail list
+ID     FROM                      T_MS        SEALED_BYTES
+3      sh_alice   8422   52
+veltrix> vmail search from:sh_alice
+ID     FROM                      T_MS        SEALED_BYTES
+3      sh_alice   8422   52
+veltrix> vmail read last
+shared passphrase: 
+vmail: cannot open: wrong passphrase or message was tampered with
+veltrix> vmail read last
+shared passphrase: 
+From: sh_alice
+To: sh_bob
+Subject: Quarterly plan
+
+Meet at noon.
+Bring the sealed key.
+veltrix> vmail search noon
+shared passphrase (text search decrypts each message locally): 
+ID     FROM        SUBJECT
+3      sh_alice   Quarterly plan
+1 match(es); 0 message(s) not readable with this passphrase (case-sensitive search)
+veltrix> vmail search zzqq
+shared passphrase (text search decrypts each message locally): 
+ID     FROM        SUBJECT
+0 match(es); 0 message(s) not readable with this passphrase (case-sensitive search)
+veltrix> vmail rm last
+vmail: deleted id=3
+veltrix> vmail list
+(no messages)
+veltrix> vmail logout
+vmail: logged out

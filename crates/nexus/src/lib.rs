@@ -582,7 +582,7 @@ pub fn grant_net_device(pid: u32, dev_id: usize, rights: u32) -> Option<u32> {
 /// Tears down endpoints, replies, services, SHM mappings & SHM handle refs, and CSpace.
 pub fn on_process_terminate(dead_pid: u32, faulted: bool) {
     // Step 0: Collect SHM mappings belonging to dead_pid and unmap them BEFORE AddressSpace::destroy().
-    let mut unmap_list: [(usize, usize, usize); MAX_SHM_MAPS] = [(0, 0, 0); MAX_SHM_MAPS];
+    let mut unmap_list: [(usize, usize, usize, u64); MAX_SHM_MAPS] = [(0, 0, 0, 0); MAX_SHM_MAPS];
     let mut unmap_count = 0usize;
 
     let daif = irq_save();
@@ -597,7 +597,7 @@ pub fn on_process_terminate(dead_pid: u32, faulted: bool) {
             if nx.shm_maps[i].used && nx.shm_maps[i].pid == dead_pid {
                 let m = nx.shm_maps[i];
                 if unmap_count < unmap_list.len() {
-                    unmap_list[unmap_count] = (m.va, m.num_pages, m.shm_id);
+                    unmap_list[unmap_count] = (m.va, m.num_pages, m.shm_id, m.shm_gen);
                     unmap_count += 1;
                 }
                 nx.shm_maps[i] = ShmMapping::empty();
@@ -610,7 +610,7 @@ pub fn on_process_terminate(dead_pid: u32, faulted: bool) {
     if unmap_count > 0 {
         let _ = with_process_address_space_mut(dead_pid, |sp| {
             for i in 0..unmap_count {
-                let (va, npages, _) = unmap_list[i];
+                let (va, npages, _, _) = unmap_list[i];
                 for p in 0..npages {
                     let _ = sp.unmap_user_page(va + p * PAGE_SIZE);
                 }
@@ -622,10 +622,10 @@ pub fn on_process_terminate(dead_pid: u32, faulted: bool) {
     unsafe {
         let nx = &mut *addr_of_mut!(NEXUS);
 
-        // Decrement map_refs for unmapped SHMs
+        // Decrement map_refs for unmapped SHMs (strict generation match).
         for i in 0..unmap_count {
-            let shm_id = unmap_list[i].2;
-            if shm_id < MAX_SHM_OBJS && nx.shms[shm_id].used {
+            let (_, _, shm_id, shm_gen) = unmap_list[i];
+            if shm_id < MAX_SHM_OBJS && nx.shms[shm_id].matches(shm_gen) {
                 nx.shms[shm_id].map_refs = nx.shms[shm_id].map_refs.saturating_sub(1);
                 nx.try_reclaim_shm(shm_id);
             }
@@ -941,6 +941,12 @@ fn sys_cap_derive(src_cap: u32, new_rights: u32) -> i64 {
             irq_restore(daif);
             return E_BADCAP;
         };
+        // One-shot Reply capabilities cannot be duplicated via cap_derive.
+        if matches!(entry.obj, KernelObject::Reply { .. }) {
+            CAP_DENIES.fetch_add(1, Ordering::Relaxed);
+            irq_restore(daif);
+            return E_PERM;
+        }
         // Strict monotonic attenuation: cannot amplify rights!
         if (new_rights & !entry.rights) != 0 {
             CAP_DENIES.fetch_add(1, Ordering::Relaxed);
@@ -1170,6 +1176,35 @@ fn sys_ipc_recv(ep_cap: u32, out_ptr: usize) -> i64 {
         if let Some((msg, reply_handle)) = outcome {
             irq_restore(daif);
             if let Err(e) = copy_struct_to_user(out_ptr, &msg) {
+                // Address space changed while waiting: roll back minted caps and wake blocked caller.
+                let mut wake_caller = None;
+                let daif_rb = irq_save();
+                unsafe {
+                    let nx = &mut *addr_of_mut!(NEXUS);
+                    if let Some(ci) = nx.find_cspace(pid) {
+                        if msg.cap != CAP_NONE {
+                            if let Some(ent) = nx.cspaces[ci].remove(msg.cap) {
+                                nx.dec_obj_ref(ent.obj);
+                            }
+                        }
+                        if reply_handle > 0 {
+                            if let Some(ent) = nx.cspaces[ci].remove(reply_handle as u32) {
+                                if let KernelObject::Reply { slot, gen } = ent.obj {
+                                    if nx.replies[slot].state == ReplyState::Waiting
+                                        && nx.replies[slot].gen == gen
+                                    {
+                                        nx.replies[slot].state = ReplyState::Done(E_PIPE);
+                                        wake_caller = Some(nx.replies[slot].caller_tid);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                irq_restore(daif_rb);
+                if let Some(ctid) = wake_caller {
+                    let _ = wake_thread(ctid, E_PIPE);
+                }
                 return e;
             }
             return reply_handle;
@@ -1321,6 +1356,19 @@ fn sys_ipc_call(ep_cap: u32, req_ptr: usize, reply_ptr: usize) -> i64 {
             irq_restore(daif2);
             if status == E_OK {
                 if let Err(e) = copy_struct_to_user(reply_ptr, &rmsg) {
+                    // Address space changed while waiting: release any transferred cap installed in CSpace.
+                    if rmsg.cap != CAP_NONE {
+                        let daif_rb = irq_save();
+                        unsafe {
+                            let nx = &mut *addr_of_mut!(NEXUS);
+                            if let Some(ci) = nx.find_cspace(pid) {
+                                if let Some(ent) = nx.cspaces[ci].remove(rmsg.cap) {
+                                    nx.dec_obj_ref(ent.obj);
+                                }
+                            }
+                        }
+                        irq_restore(daif_rb);
+                    }
                     return e;
                 }
             }
@@ -1891,7 +1939,9 @@ fn sys_blk_io(write: bool, blk_cap: u32, lba: u64, count: usize, user_buf: usize
         let chunk_secs = (count - done_sectors).min(4);
         let chunk_bytes = chunk_secs * SECTOR_SIZE;
         let cur_va = user_buf + done_sectors * SECTOR_SIZE;
-        let cur_lba = lba + done_sectors as u64;
+        let Some(cur_lba) = lba.checked_add(done_sectors as u64) else {
+            return E_INVAL;
+        };
         if write {
             let copied = with_current_address_space(|sp| {
                 sp.copy_from_user(cur_va, &mut kbuf[..chunk_bytes])

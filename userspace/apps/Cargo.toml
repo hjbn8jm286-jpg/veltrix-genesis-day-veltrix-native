@@ -117,3 +117,16 @@ path = "src/svc_net.rs"
 [[bin]]
 name = "svc_log"
 path = "src/svc_log.rs"
+
+# ---- V-Mail native EL0 service & acceptance client ----
+[[bin]]
+name = "svc_vmail"
+path = "src/svc_vmail.rs"
+
+[[bin]]
+name = "u_vmail_test"
+path = "src/u_vmail_test.rs"
+
+[[bin]]
+name = "u_vmail_fuzz"
+path = "src/u_vmail_fuzz.rs"

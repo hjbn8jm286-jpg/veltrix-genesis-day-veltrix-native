@@ -1,0 +1,34 @@
+veltrix> dmesg
+[11623ms][INFO][pid=47] svc_log online (Awakening 0)
+[12287ms][INFO][pid=49] config updated /data/etc/system.conf
+[12822ms][INFO][pid=49] pkg installed native ELF64 app
+[13861ms][INFO][pid=49] pkg installed native ELF64 app
+[14220ms][INFO][pid=51] sdk_hello executed cleanly
+[14559ms][INFO][pid=49] pkg uninstalled app
+[17041ms][INFO][pid=49] awakening_alpha_verified
+[17351ms][INFO][pid=42] vmail: online boxes=7 msgs=1 net=off
+[17351ms][INFO][pid=42] vmail: register ok by=49
+[17960ms][INFO][pid=42] vmail: register ok by=49
+[18426ms][WARN][pid=42] vmail: login fail by=49
+[18936ms][INFO][pid=42] vmail: login ok by=49
+[19469ms][INFO][pid=42] vmail: send ok id=3 by=49
+[20530ms][INFO][pid=42] vmail: login ok by=49
+[21579ms][INFO][pid=42] vmail: delete ok id=3 by=49
+veltrix> log persist
+[log] persisted 559 bytes -> /data/var/syslog.log
+veltrix> cat /data/var/syslog.log
+[11623ms] svc_log online (Awakening 0)
+[12287ms] config updated /data/etc/system.conf
+[12822ms] pkg installed native ELF64 app
+[13861ms] pkg installed native ELF64 app
+[14220ms] sdk_hello executed cleanly
+[14559ms] pkg uninstalled app
+[17041ms] awakening_alpha_verified
+[17351ms] vmail: online boxes=7 msgs=1 net=off
+[17351ms] vmail: register ok by=49
+[17960ms] vmail: register ok by=49
+[18426ms] vmail: login fail by=49
+[18936ms] vmail: login ok by=49
+[19469ms] vmail: send ok id=3 by=49
+[20530ms] vmail: login ok by=49
+[21579ms] vmail: delete ok id=3 by=49

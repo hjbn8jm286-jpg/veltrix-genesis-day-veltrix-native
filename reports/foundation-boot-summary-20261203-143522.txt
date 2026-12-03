@@ -1,0 +1,134 @@
+Veltrix Kernel Foundation 0.0.5 acceptance test
+date=2026-12-03T06:35:22Z
+qemu=/Users/dangzihao/Veltrix-Native-tools/cellar/qemu/11.1.3/bin/qemu-system-aarch64
+rounds=1
+---
+FAIL round=1 missing marker: Veltrix OS 0.0.5 (Foundation)
+---- round 1 log tail ----
+hostname=veltrix-alpha
+ip=10.0.2.15
+gateway=10.0.2.2
+netmask=255.255.255.0
+log_level=info
+veltrix> config set hostname veltrix-alpha-node1
+[config] saved hostname=veltrix-alpha-node1
+veltrix> config get hostname
+veltrix-alpha-node1
+veltrix> cp /boot/motd.txt /data/motd_cp.txt
+copied 151 bytes: /boot/motd.txt -> /data/motd_cp.txt
+veltrix> mv /data/motd_cp.txt /data/motd_mv.txt
+moved 151 bytes: /data/motd_cp.txt -> /data/motd_mv.txt
+veltrix> cat /data/motd_mv.txt
+Veltrix OS 0.1.0 (Awakening Alpha) - Self-developed Rust ARM64 Microkernel
+Boot volume: VFS0 (RO) | Data volume: VFSW (/data) | Net: VirtIO-Net TCP/IP
+veltrix> rm /data/motd_mv.txt
+removed /data/motd_mv.txt
+veltrix> pkg install /bin/u_ext_hello hello_app
+[pkg] installed hello_app -> /data/apps/hello_app (8808 bytes)
+veltrix> pkg list
+INSTALLED APPS:
+hello_app
+veltrix> pkg run hello_app
+[ext:hello] loaded_from_disk tag=EXT_V1_ORIGINAL pid=49 uptime=11908
+[v_shell] ran /data/apps/hello_app pid=49 exit=0 faulted=0
+veltrix> pkg install /bin/sdk_hello sdk_hello
+[pkg] installed sdk_hello -> /data/apps/sdk_hello (8856 bytes)
+veltrix> pkg run sdk_hello
+[sdk:hello] Veltrix Native SDK 0.1.0 app running on OS 0.1.0 (Awakening) pid=50 uptime_ms=12618
+[v_shell] ran /data/apps/sdk_hello pid=50 exit=0 faulted=0
+veltrix> pkg uninstall hello_app
+[pkg] uninstalled hello_app
+veltrix> pkg list
+INSTALLED APPS:
+sdk_hello
+veltrix> log write awakening_alpha_verified
+[log] recorded
+veltrix> log stats
+[log] total=7 info=7 warn=0 err=0
+veltrix> vmail register aw_alice
+new password: 
+confirm: 
+vmail: mailbox registered: aw_alice (use 'vmail login aw_alice')
+veltrix> vmail register aw_bob
+new password: 
+confirm: 
+vmail: mailbox registered: aw_bob (use 'vmail login aw_bob')
+veltrix> vmail login aw_alice
+password: 
+vmail: login failed (bad mailbox or password)
+veltrix> vmail login aw_alice
+password: 
+vmail: logged in as aw_alice
+veltrix> vmail send aw_bob AwkSubjectQx
+body (end with a line containing only '.', max 2048 bytes):
+AWK_BODY_MARKER_Zq81
+.
+shared passphrase (told to recipient out-of-band): 
+confirm: 
+vmail: sent id=3 to aw_bob (LOCAL_SEALED, same-machine delivery only; not sent over any network)
+veltrix> vmail logout
+vmail: logged out
+veltrix> vmail login aw_bob
+password: 
+vmail: logged in as aw_bob
+veltrix> vmail read last
+shared passphrase: 
+From: aw_alice
+To: aw_bob
+Subject: AwkSubjectQx
+
+AWK_BODY_MARKER_Zq81
+veltrix> vmail rm last
+vmail: deleted id=3
+veltrix> vmail logout
+vmail: logged out
+veltrix> dmesg
+[10097ms][INFO][pid=47] svc_log online (Awakening 0)
+[10645ms][INFO][pid=48] config updated /data/etc/system.conf
+[11211ms][INFO][pid=48] pkg installed native ELF64 app
+[12271ms][INFO][pid=48] pkg installed native ELF64 app
+[12618ms][INFO][pid=50] sdk_hello executed cleanly
+[13012ms][INFO][pid=48] pkg uninstalled app
+[13707ms][INFO][pid=48] awakening_alpha_verified
+[13904ms][INFO][pid=42] vmail: online boxes=7 msgs=1 net=off
+[13904ms][INFO][pid=42] vmail: register ok by=48
+[14438ms][INFO][pid=42] vmail: register ok by=48
+[14967ms][WARN][pid=42] vmail: login fail by=48
+[15513ms][INFO][pid=42] vmail: login ok by=48
+[16049ms][INFO][pid=42] vmail: send ok id=3 by=48
+[17104ms][INFO][pid=42] vmail: login ok by=48
+[18169ms][INFO][pid=42] vmail: delete ok id=3 by=48
+veltrix> log persist
+[log] persisted 559 bytes -> /data/var/syslog.log
+veltrix> cat /data/var/syslog.log
+[10097ms] svc_log online (Awakening 0)
+[10645ms] config updated /data/etc/system.conf
+[11211ms] pkg installed native ELF64 app
+[12271ms] pkg installed native ELF64 app
+[12618ms] sdk_hello executed cleanly
+[13012ms] pkg uninstalled app
+[13707ms] awakening_alpha_verified
+[13904ms] vmail: online boxes=7 msgs=1 net=off
+[13904ms] vmail: register ok by=48
+[14438ms] vmail: register ok by=48
+[14967ms] vmail: login fail by=48
+[15513ms] vmail: login ok by=48
+[16049ms] vmail: send ok id=3 by=48
+[17104ms] vmail: login ok by=48
+[18169ms] vmail: delete ok id=3 by=48
+veltrix> exit
+[v_shell] exiting
+[awakening] PASS awakening_alpha_teardown_zero_leak pmm_free=129322 leaked=0
+[awakening] AWAKENING_ALL_PASS
+[awakening] AWAKENING_READY
+[pulse] irq_probe daif=832 isr=0 cntv_ctl=1 gic_en=1 gic_pend=0 irq_cnt=1922 fires=1259
+[diag] live uptime_ms=20070 ticks=1300 timer_irq=1300 irq_total=1963 pmm_free=129322/130816 heap_alloc=1 heap_free=1
+[pulse] TIMER_ALIVE fires=1300
+qemu-system-aarch64: terminating on signal 15 from pid 70970 (<unknown process>)
+PASS persist_boot1 (wrote /data/persist_boot.txt)
+PASS persist_boot2 (survived reboot intact)
+PASS persist_superblock_recovery (backup superblock restored data)
+PASS f03_no_kernel_rebuild (BOOTAA64.EFI sha256 unchanged=19c89e670455c78a86fcee1b8bd001f91687258edfb4cc74c28aedc2904bf944)
+---
+boot_pass=0 boot_fail=1 total=1 persist_ok=1 ext_hotupdate_ok=1
+RESULT=FAIL

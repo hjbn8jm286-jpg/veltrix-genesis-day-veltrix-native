@@ -436,9 +436,59 @@ pub fn run_foundation_suite(boot_sp: usize) -> bool {
     };
     all_ok &= vfs_ok;
 
+    // 6b. V-Mail native EL0 service integration (local sealed envelopes, ACL isolation, V-SHM, V-FS persistence)
+    let vmail_test = spawn_disk_elf("/bin/u_vmail_test", "u_vmail_test", RIGHT_SVC_LOOKUP, false);
+    let vmail_ok = if let Some(vp) = vmail_test {
+        let vex = wait_process(vp, 15_000);
+        reap_dead();
+        let (live_shm, live_pages) = shm_live_counts();
+        let pass = matches!(vex, Some(ref e) if !e.faulted && e.exit_code == 0)
+            && live_shm == 0
+            && live_pages == 0;
+        if pass {
+            veltrix_uart::print("[foundation] PASS vmail_native_service_and_isolation leaked=0\r\n");
+        } else {
+            veltrix_uart::print("[foundation] FAIL vmail_native_service_and_isolation live_shm=");
+            print_u64(live_shm as u64);
+            veltrix_uart::print(" live_pages=");
+            print_u64(live_pages as u64);
+            veltrix_uart::print("\r\n");
+        }
+        pass
+    } else {
+        veltrix_uart::print("[foundation] FAIL spawn u_vmail_test\r\n");
+        false
+    };
+    all_ok &= vmail_ok;
+
+    // 6c. V-Mail security audit + on-target fuzz (random IPC, envelope mutation, lockout, quotas, ACL variants).
+    let fuzz_pid = spawn_disk_elf("/bin/u_vmail_fuzz", "u_vmail_fuzz", RIGHT_SVC_LOOKUP, false);
+    let fuzz_ok = if let Some(fp) = fuzz_pid {
+        let fex = wait_process(fp, 90_000);
+        reap_dead();
+        let (live_shm, live_pages) = shm_live_counts();
+        let pass = matches!(fex, Some(ref e) if !e.faulted && e.exit_code == 0)
+            && live_shm == 0
+            && live_pages == 0;
+        if pass {
+            veltrix_uart::print("[foundation] PASS vmail_fuzz_and_audit leaked=0\r\n");
+        } else {
+            veltrix_uart::print("[foundation] FAIL vmail_fuzz_and_audit live_shm=");
+            print_u64(live_shm as u64);
+            veltrix_uart::print(" live_pages=");
+            print_u64(live_pages as u64);
+            veltrix_uart::print("\r\n");
+        }
+        pass
+    } else {
+        veltrix_uart::print("[foundation] FAIL spawn u_vmail_fuzz\r\n");
+        false
+    };
+    all_ok &= fuzz_ok;
+
     // 7. F06: Real Userspace Interactive V-Shell loaded from `/bin/v_shell` on VirtIO disk!
-    // Feed real live commands through PL011 RX ring covering all 10 required commands + writable FS.
-    let shell_script = b"help\nversion\nuptime\nmem\nps\nservices\nls /\nls /boot\nls /bin\nls /data\ncat /boot/motd.txt\nwrite /data/shell_note.txt veltrix_shell_live\ncat /data/shell_note.txt\nstat /data/shell_note.txt\nrm /data/shell_note.txt\nrun /bin/u_ext_hello\nclear\nexit\n";
+    // Feed real live commands through PL011 RX ring covering all required commands + writable FS + V-Mail status.
+    let shell_script = b"help\nversion\nuptime\nmem\nps\nservices\nvmail status\nls /\nls /boot\nls /bin\nls /data\ncat /boot/motd.txt\nwrite /data/shell_note.txt veltrix_shell_live\ncat /data/shell_note.txt\nstat /data/shell_note.txt\nrm /data/shell_note.txt\nrun /bin/u_ext_hello\nclear\nexit\n";
     veltrix_uart::inject_rx(shell_script);
     let sh_pid = spawn_disk_elf("/bin/v_shell", "v_shell", RIGHT_SVC_LOOKUP, true);
     let sh_ok = if let Some(sp) = sh_pid {
@@ -456,6 +506,56 @@ pub fn run_foundation_suite(boot_sp: usize) -> bool {
         false
     };
     all_ok &= sh_ok;
+
+    // 7b. V-Mail interactive shell end-to-end (register/login/send/list/read/search/rm over the real
+    // UART RX path). Passwords and passphrases are typed at hidden prompts; the host-side test script
+    // asserts none of them is ever echoed to the console.
+    const VMAIL_SHELL_SCRIPT: &str = concat!(
+        "vmail help\n",
+        "vmail list\n",
+        "vmail send sh_bob Early\n",
+        "vmail register sh_alice\nalice-Pass-9001\nalice-Pass-9001\n",
+        "vmail register sh_bob\nbob-Pass-4242\nbob-Pass-4242\n",
+        "vmail register Bad!Name\n",
+        "vmail login sh_alice\nbadpassword-0\n",
+        "vmail login sh_alice\nalice-Pass-9001\n",
+        "vmail whoami\n",
+        "vmail send sh_ghost Nobody\nghost body\n.\nshared-pass-7788\nshared-pass-7788\n",
+        "vmail send sh_bob Mismatch\nx\n.\naaaaaaaa1\nbbbbbbbb2\n",
+        "vmail send sh_bob Quarterly plan\nMeet at noon.\nBring the sealed key.\n.\nshared-pass-7788\nshared-pass-7788\n",
+        "vmail logout\n",
+        "vmail login sh_bob\nbob-Pass-4242\n",
+        "vmail list\n",
+        "vmail search from:sh_alice\n",
+        "vmail read last\nwrongpass-123\n",
+        "vmail read last\nshared-pass-7788\n",
+        "vmail search noon\nshared-pass-7788\n",
+        "vmail search zzqq\nshared-pass-7788\n",
+        "vmail rm last\n",
+        "vmail list\n",
+        "vmail logout\n",
+        "exit\n",
+    );
+    veltrix_uart::inject_rx(VMAIL_SHELL_SCRIPT.as_bytes());
+    let vsh_pid = spawn_disk_elf("/bin/v_shell", "v_shell", RIGHT_SVC_LOOKUP, true);
+    let vsh_ok = if let Some(sp) = vsh_pid {
+        let sex = wait_process(sp, 30_000);
+        reap_dead();
+        let (live_shm, live_pages) = shm_live_counts();
+        let pass = matches!(sex, Some(ref e) if !e.faulted && e.exit_code == 0)
+            && live_shm == 0
+            && live_pages == 0;
+        if pass {
+            veltrix_uart::print("[foundation] PASS vmail_shell_interactive leaked=0\r\n");
+        } else {
+            veltrix_uart::print("[foundation] FAIL vmail_shell_interactive\r\n");
+        }
+        pass
+    } else {
+        veltrix_uart::print("[foundation] FAIL spawn v_shell (vmail)\r\n");
+        false
+    };
+    all_ok &= vsh_ok;
 
     // 8. Verify zero resource leak for transient tests (keep services alive if interactive/stability,
     // or verify clean teardown & zero PMM leak right here when running regression!)

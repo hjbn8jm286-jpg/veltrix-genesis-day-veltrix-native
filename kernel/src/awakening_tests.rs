@@ -153,6 +153,27 @@ pub fn run_awakening_suite() -> bool {
             if !has_net && c.starts_with("net ") {
                 continue;
             }
+            if *c == "dmesg\n" {
+                // V-Mail session (LOCAL_SEALED) driven over the real UART RX path BEFORE dmesg, so the
+                // host script can prove svc_vmail's audit lines reached svc_log and that no mailbox
+                // name, subject, body, password or passphrase leaked into the syslog.
+                const VMAIL_CHUNKS: [&str; 10] = [
+                    "vmail register aw_alice\nAwk-alice-Pw-3141\nAwk-alice-Pw-3141\n",
+                    "vmail register aw_bob\nAwk-bob-Pw-2718\nAwk-bob-Pw-2718\n",
+                    "vmail login aw_alice\nAwk-wrong-Pw-0000\n",
+                    "vmail login aw_alice\nAwk-alice-Pw-3141\n",
+                    "vmail send aw_bob AwkSubjectQx\nAWK_BODY_MARKER_Zq81\n.\nAwk-shared-Pp-1618\nAwk-shared-Pp-1618\n",
+                    "vmail logout\n",
+                    "vmail login aw_bob\nAwk-bob-Pw-2718\n",
+                    "vmail read last\nAwk-shared-Pp-1618\n",
+                    "vmail rm last\n",
+                    "vmail logout\n",
+                ];
+                for vc in VMAIL_CHUNKS.iter() {
+                    veltrix_uart::inject_rx(vc.as_bytes());
+                    sleep_ms(450);
+                }
+            }
             veltrix_uart::inject_rx(c.as_bytes());
             if c.starts_with("net ") || c.starts_with("pkg ") {
                 sleep_ms(300);

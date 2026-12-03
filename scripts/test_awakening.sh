@@ -114,6 +114,10 @@ sys.exit(0 if done else 1)
     '\[net\] UDP reply: UDP_ECHO:veltrix_udp_ping' \
     'VELTRIX_HTTP_OK_010 path=/health' \
     '\[log\] persisted .* -> /data/var/syslog.log' \
+    'vmail: logged in as aw_alice' \
+    'vmail: sent id=' \
+    'AWK_BODY_MARKER_Zq81' \
+    'vmail: deleted id=' \
     '\[awakening\] PASS awakening_alpha_teardown_zero_leak' \
     '\[awakening\] AWAKENING_ALL_PASS'; do
     if ! grep -q "$pat" "$LOG"; then
@@ -121,6 +125,48 @@ sys.exit(0 if done else 1)
       OK=0
     fi
   done
+
+  # ---- V-Mail <-> svc_log integration (Phase 3): audit lines present, nothing sensitive leaked ----
+  # Only the syslog views are inspected: everything printed after the `dmesg` command
+  # (the dmesg ring dump and /data/var/syslog.log), never the shell's own legitimate output.
+  SYSLOG_VIEW="$ROOT/reports/awakening-syslog-view-$i.txt"
+  python3 - "$LOG" "$SYSLOG_VIEW" <<'PYEOF'
+import sys
+raw = open(sys.argv[1], 'rb').read().decode('utf-8', 'replace')
+i = raw.rfind('veltrix> dmesg')
+j = raw.find('veltrix> exit', i)
+open(sys.argv[2], 'w').write(raw[i:j] if i >= 0 and j > i else '')
+PYEOF
+  for pat in \
+    'vmail: online boxes=' \
+    'vmail: register ok by=' \
+    'vmail: login fail by=' \
+    'vmail: login ok by=' \
+    'vmail: send ok id=' \
+    'vmail: delete ok id='; do
+    if ! grep -q "$pat" "$SYSLOG_VIEW"; then
+      echo "  MISSING syslog audit line in round=$i: $pat"
+      OK=0
+    fi
+  done
+  for secret in aw_alice aw_bob AwkSubjectQx AWK_BODY_MARKER_Zq81 \
+                Awk-alice-Pw-3141 Awk-bob-Pw-2718 Awk-wrong-Pw-0000 Awk-shared-Pp-1618; do
+    if grep -q -- "$secret" "$SYSLOG_VIEW"; then
+      echo "  LEAK in syslog round=$i: forbidden literal present in dmesg/syslog.log"
+      OK=0
+    fi
+  done
+  # Secrets typed at hidden prompts must never be echoed anywhere on the console
+  for secret in Awk-alice-Pw-3141 Awk-bob-Pw-2718 Awk-wrong-Pw-0000 Awk-shared-Pp-1618; do
+    if grep -q -- "$secret" "$LOG"; then
+      echo "  LEAK on console round=$i: hidden-prompt secret was echoed"
+      OK=0
+    fi
+  done
+  if grep -q "\[user:vmail\] FAIL\|\[svc:vmail\] FATAL\|\[PANIC\]" "$LOG"; then
+    echo "  FORBIDDEN vmail failure marker in round=$i"
+    OK=0
+  fi
 
   if [ "$OK" -eq 1 ]; then
     echo "PASS awakening round=$i (all 16 Alpha markers incl. VirtIO-Net ARP/ICMP/UDP/TCP+HTTP + pkg + SDK + config + syslog + 0-leak)"
