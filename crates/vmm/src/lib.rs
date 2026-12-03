@@ -320,8 +320,10 @@ impl AddressSpace {
         if flags.write && flags.exec {
             return Err(());
         }
-        if owned {
-            self.track_user(pa)?;
+        // Check capacity up front so we NEVER track `pa` before mapping succeeds
+        // (avoids double-free if caller frees `pa` on error AND `destroy()` runs later).
+        if owned && self.user_count >= MAX_USER_PAGES {
+            return Err(());
         }
 
         let i0 = (va >> 39) & 0x1ff;
@@ -356,6 +358,12 @@ impl AddressSpace {
                 page
             };
 
+            // Refuse silent double-mapping of an already-mapped user virtual page!
+            let existing = read_volatile((l3 as *const u64).add(i3));
+            if (existing & PTE_VALID) != 0 {
+                return Err(());
+            }
+
             // L3 4 KiB page descriptor: VALID | TABLE(=page) | AF | SH_INNER | NG | MEM | PXN
             let mut attr = PTE_VALID
                 | PTE_TABLE
@@ -375,6 +383,9 @@ impl AddressSpace {
             }
             write_volatile((l3 as *mut u64).add(i3), attr);
             asm!("dsb ishst", options(nostack, preserves_flags));
+        }
+        if owned {
+            self.track_user(pa)?;
         }
         Ok(())
     }
@@ -447,6 +458,26 @@ impl AddressSpace {
             copied += chunk;
         }
         Ok(())
+    }
+
+    /// Check whether `[user_va .. user_va + len)` is entirely mapped and writable by EL0.
+    pub fn is_user_range_writable(&self, user_va: usize, len: usize) -> bool {
+        if !is_user_range(user_va, len) {
+            return false;
+        }
+        let mut checked = 0usize;
+        while checked < len {
+            let cur_va = user_va + checked;
+            let Some((_pa, flags)) = self.translate_user(cur_va) else {
+                return false;
+            };
+            if !flags.write {
+                return false;
+            }
+            let page_rem = PAGE_SIZE - (cur_va & (PAGE_SIZE - 1));
+            checked += (len - checked).min(page_rem);
+        }
+        true
     }
 
     /// Safely copy bytes from kernel buffer into writable user virtual memory.

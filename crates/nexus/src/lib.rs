@@ -35,7 +35,7 @@ pub static FAULT_CLEANUPS: AtomicU64 = AtomicU64::new(0);
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum KernelObject {
     Empty,
-    Endpoint(usize),
+    Endpoint { id: usize, gen: u32 },
     Reply { slot: usize, gen: u32 },
     ServiceAuthority,
 }
@@ -140,12 +140,14 @@ impl QueuedMsg {
 struct Endpoint {
     used: bool,
     alive: bool,
+    gen: u32,
     owner_pid: u32,
     head: usize,
     tail: usize,
     count: usize,
     queue: [QueuedMsg; EP_QUEUE_CAP],
     wait_recv_tid: Option<u32>,
+    wait_recv_pid: Option<u32>,
 }
 
 impl Endpoint {
@@ -154,13 +156,20 @@ impl Endpoint {
         Self {
             used: false,
             alive: false,
+            gen: 0,
             owner_pid: 0,
             head: 0,
             tail: 0,
             count: 0,
             queue: [QM; EP_QUEUE_CAP],
             wait_recv_tid: None,
+            wait_recv_pid: None,
         }
+    }
+
+    #[inline]
+    fn is_live_gen(&self, gen: u32) -> bool {
+        self.used && self.alive && self.gen == gen
     }
 
     fn push(&mut self, qm: QueuedMsg) -> bool {
@@ -194,6 +203,7 @@ enum ReplyState {
 struct PendingReply {
     state: ReplyState,
     gen: u32,
+    caller_pid: u32,
     caller_tid: u32,
     server_pid: u32,
     reply_msg: IpcMsg,
@@ -205,6 +215,7 @@ impl PendingReply {
         Self {
             state: ReplyState::Empty,
             gen: 0,
+            caller_pid: 0,
             caller_tid: 0,
             server_pid: 0,
             reply_msg: IpcMsg::empty(),
@@ -218,6 +229,7 @@ struct ServiceEntry {
     name: [u8; 32],
     name_len: usize,
     ep_id: usize,
+    ep_gen: u32,
     owner_pid: u32,
 }
 
@@ -228,6 +240,7 @@ impl ServiceEntry {
             name: [0; 32],
             name_len: 0,
             ep_id: 0,
+            ep_gen: 0,
             owner_pid: 0,
         }
     }
@@ -321,10 +334,12 @@ pub fn on_process_terminate(dead_pid: u32, faulted: bool) {
     unsafe {
         let nx = &mut *addr_of_mut!(NEXUS);
 
-        // 1. Mark all endpoints owned by dead_pid as dead & collect waiting receivers.
+        // 1. Mark all endpoints owned by dead_pid as dead & collect waiting receivers;
+        //    also detach dead_pid if it was waiting to receive on another endpoint.
         for ep_id in 0..MAX_ENDPOINTS {
             if nx.endpoints[ep_id].used && nx.endpoints[ep_id].owner_pid == dead_pid {
                 nx.endpoints[ep_id].alive = false;
+                nx.endpoints[ep_id].wait_recv_pid = None;
                 if let Some(rtid) = nx.endpoints[ep_id].wait_recv_tid.take() {
                     if wake_count < wake_list.len() {
                         wake_list[wake_count] = rtid;
@@ -346,12 +361,22 @@ pub fn on_process_terminate(dead_pid: u32, faulted: bool) {
                     }
                 }
                 nx.endpoints[ep_id].used = false;
+            } else if nx.endpoints[ep_id].used
+                && nx.endpoints[ep_id].wait_recv_pid == Some(dead_pid)
+            {
+                nx.endpoints[ep_id].wait_recv_tid = None;
+                nx.endpoints[ep_id].wait_recv_pid = None;
             }
         }
 
-        // 2. Wake any callers whose pending reply was held by dead_pid (e.g., server crashed mid-request!).
+        // 2. Wake any callers whose pending reply was held by dead_pid (e.g., server crashed mid-request!),
+        //    and reclaim any PendingReply slots whose caller was dead_pid (no slot leak on caller death).
         for slot in 0..MAX_PENDING_REPLIES {
-            if nx.replies[slot].state == ReplyState::Waiting
+            if nx.replies[slot].state != ReplyState::Empty
+                && nx.replies[slot].caller_pid == dead_pid
+            {
+                nx.replies[slot] = PendingReply::empty();
+            } else if nx.replies[slot].state == ReplyState::Waiting
                 && nx.replies[slot].server_pid == dead_pid
             {
                 nx.replies[slot].state = ReplyState::Done(E_PIPE);
@@ -417,6 +442,15 @@ fn copy_msg_from_user(ptr: usize) -> Result<IpcMsg, i64> {
     }
 }
 
+fn validate_msg_out_ptr(ptr: usize) -> Result<(), i64> {
+    let ok = with_current_address_space(|sp| sp.is_user_range_writable(ptr, size_of::<IpcMsg>()));
+    if ok == Some(true) {
+        Ok(())
+    } else {
+        Err(E_FAULT)
+    }
+}
+
 fn copy_msg_to_user(ptr: usize, msg: &IpcMsg) -> Result<(), i64> {
     let raw = unsafe {
         core::slice::from_raw_parts(msg as *const IpcMsg as *const u8, size_of::<IpcMsg>())
@@ -447,15 +481,18 @@ fn sys_ep_create() -> i64 {
         let mut ep_slot = None;
         for i in 0..MAX_ENDPOINTS {
             if !nx.endpoints[i].used {
+                let ep_gen = nx.next_gen;
+                nx.next_gen = nx.next_gen.wrapping_add(1).max(1);
                 nx.endpoints[i] = Endpoint::empty();
                 nx.endpoints[i].used = true;
                 nx.endpoints[i].alive = true;
+                nx.endpoints[i].gen = ep_gen;
                 nx.endpoints[i].owner_pid = pid;
-                ep_slot = Some(i);
+                ep_slot = Some((i, ep_gen));
                 break;
             }
         }
-        let Some(ep_id) = ep_slot else {
+        let Some((ep_id, ep_gen)) = ep_slot else {
             irq_restore(daif);
             return E_NOMEM;
         };
@@ -465,7 +502,7 @@ fn sys_ep_create() -> i64 {
             return E_NOMEM;
         };
         match cs.alloc_cap(
-            KernelObject::Endpoint(ep_id),
+            KernelObject::Endpoint { id: ep_id, gen: ep_gen },
             RIGHT_SEND | RIGHT_RECV | RIGHT_GRANT,
         ) {
             Some(h) => h as i64,
@@ -536,6 +573,11 @@ fn extract_transfer_cap(nx: &NexusState, pid: u32, cap: u32) -> Result<Option<(K
     let Some(entry) = nx.cspaces[ci].get(cap) else {
         return Err(E_BADCAP);
     };
+    // One-shot Reply capabilities are never transferable across processes.
+    if matches!(entry.obj, KernelObject::Reply { .. }) {
+        CAP_DENIES.fetch_add(1, Ordering::Relaxed);
+        return Err(E_PERM);
+    }
     if (entry.rights & RIGHT_GRANT) == 0 {
         CAP_DENIES.fetch_add(1, Ordering::Relaxed);
         return Err(E_PERM);
@@ -565,7 +607,7 @@ fn sys_ipc_send(ep_cap: u32, msg_ptr: usize) -> i64 {
             irq_restore(daif);
             return E_BADCAP;
         };
-        let KernelObject::Endpoint(ep_id) = entry.obj else {
+        let KernelObject::Endpoint { id: ep_id, gen: ep_gen } = entry.obj else {
             irq_restore(daif);
             return E_BADCAP;
         };
@@ -574,7 +616,7 @@ fn sys_ipc_send(ep_cap: u32, msg_ptr: usize) -> i64 {
             irq_restore(daif);
             return E_PERM;
         }
-        if !nx.endpoints[ep_id].used || !nx.endpoints[ep_id].alive {
+        if !nx.endpoints[ep_id].is_live_gen(ep_gen) {
             irq_restore(daif);
             return E_PIPE;
         }
@@ -594,6 +636,7 @@ fn sys_ipc_send(ep_cap: u32, msg_ptr: usize) -> i64 {
             irq_restore(daif);
             return E_AGAIN;
         }
+        nx.endpoints[ep_id].wait_recv_pid = None;
         wake_tid = nx.endpoints[ep_id].wait_recv_tid.take();
         IPC_SENDS.fetch_add(1, Ordering::Relaxed);
         E_OK
@@ -607,6 +650,11 @@ fn sys_ipc_send(ep_cap: u32, msg_ptr: usize) -> i64 {
 }
 
 fn sys_ipc_recv(ep_cap: u32, out_ptr: usize) -> i64 {
+    // Validate user output buffer BEFORE popping any message or minting caps so
+    // an invalid out_ptr never drops a queued message, leaks caps, or hangs a caller.
+    if let Err(e) = validate_msg_out_ptr(out_ptr) {
+        return e;
+    }
     let pid = current_pid();
     let tid = current_tid();
 
@@ -622,7 +670,7 @@ fn sys_ipc_recv(ep_cap: u32, out_ptr: usize) -> i64 {
                 irq_restore(daif);
                 return E_BADCAP;
             };
-            let KernelObject::Endpoint(ep_id) = entry.obj else {
+            let KernelObject::Endpoint { id: ep_id, gen: ep_gen } = entry.obj else {
                 irq_restore(daif);
                 return E_BADCAP;
             };
@@ -630,6 +678,10 @@ fn sys_ipc_recv(ep_cap: u32, out_ptr: usize) -> i64 {
                 CAP_DENIES.fetch_add(1, Ordering::Relaxed);
                 irq_restore(daif);
                 return E_PERM;
+            }
+            if !nx.endpoints[ep_id].is_live_gen(ep_gen) {
+                irq_restore(daif);
+                return E_PIPE;
             }
             if let Some(mut qm) = nx.endpoints[ep_id].pop() {
                 // Install transferred capability into receiver's CSpace if present.
@@ -665,11 +717,9 @@ fn sys_ipc_recv(ep_cap: u32, out_ptr: usize) -> i64 {
                 };
                 IPC_RECVS.fetch_add(1, Ordering::Relaxed);
                 Some((qm.msg, reply_handle))
-            } else if !nx.endpoints[ep_id].used || !nx.endpoints[ep_id].alive {
-                irq_restore(daif);
-                return E_PIPE;
             } else {
                 nx.endpoints[ep_id].wait_recv_tid = Some(tid);
+                nx.endpoints[ep_id].wait_recv_pid = Some(pid);
                 None
             }
         };
@@ -693,6 +743,9 @@ fn sys_ipc_call(ep_cap: u32, req_ptr: usize, reply_ptr: usize) -> i64 {
         Ok(m) => m,
         Err(e) => return e,
     };
+    if let Err(e) = validate_msg_out_ptr(reply_ptr) {
+        return e;
+    }
     let pid = current_pid();
     let tid = current_tid();
     msg.sender_pid = pid;
@@ -710,7 +763,7 @@ fn sys_ipc_call(ep_cap: u32, req_ptr: usize, reply_ptr: usize) -> i64 {
             irq_restore(daif);
             return E_BADCAP;
         };
-        let KernelObject::Endpoint(ep_id) = entry.obj else {
+        let KernelObject::Endpoint { id: ep_id, gen: ep_gen } = entry.obj else {
             irq_restore(daif);
             return E_BADCAP;
         };
@@ -719,7 +772,7 @@ fn sys_ipc_call(ep_cap: u32, req_ptr: usize, reply_ptr: usize) -> i64 {
             irq_restore(daif);
             return E_PERM;
         }
-        if !nx.endpoints[ep_id].used || !nx.endpoints[ep_id].alive {
+        if !nx.endpoints[ep_id].is_live_gen(ep_gen) {
             irq_restore(daif);
             return E_PIPE;
         }
@@ -738,6 +791,7 @@ fn sys_ipc_call(ep_cap: u32, req_ptr: usize, reply_ptr: usize) -> i64 {
                 nx.replies[i] = PendingReply {
                     state: ReplyState::Waiting,
                     gen: g,
+                    caller_pid: pid,
                     caller_tid: tid,
                     server_pid: nx.endpoints[ep_id].owner_pid,
                     reply_msg: IpcMsg::empty(),
@@ -761,6 +815,7 @@ fn sys_ipc_call(ep_cap: u32, req_ptr: usize, reply_ptr: usize) -> i64 {
             irq_restore(daif);
             return E_AGAIN;
         }
+        nx.endpoints[ep_id].wait_recv_pid = None;
         wake_tid = nx.endpoints[ep_id].wait_recv_tid.take();
         IPC_CALLS.fetch_add(1, Ordering::Relaxed);
         (slot, gen)
@@ -887,7 +942,7 @@ fn sys_svc_register(name_ptr: usize, name_len: usize, ep_cap: u32) -> i64 {
             irq_restore(daif);
             return E_BADCAP;
         };
-        let KernelObject::Endpoint(ep_id) = entry.obj else {
+        let KernelObject::Endpoint { id: ep_id, gen: ep_gen } = entry.obj else {
             irq_restore(daif);
             return E_BADCAP;
         };
@@ -896,7 +951,7 @@ fn sys_svc_register(name_ptr: usize, name_len: usize, ep_cap: u32) -> i64 {
             irq_restore(daif);
             return E_PERM;
         }
-        if !nx.endpoints[ep_id].used || !nx.endpoints[ep_id].alive {
+        if !nx.endpoints[ep_id].is_live_gen(ep_gen) {
             irq_restore(daif);
             return E_PIPE;
         }
@@ -914,6 +969,7 @@ fn sys_svc_register(name_ptr: usize, name_len: usize, ep_cap: u32) -> i64 {
                     name: name_buf,
                     name_len: nlen,
                     ep_id,
+                    ep_gen,
                     owner_pid: pid,
                 };
                 SVC_REGISTERS.fetch_add(1, Ordering::Relaxed);
@@ -951,18 +1007,22 @@ fn sys_svc_lookup(name_ptr: usize, name_len: usize) -> i64 {
         for i in 0..MAX_SERVICES {
             if nx.services[i].matches(&name_buf[..nlen]) {
                 let ep_id = nx.services[i].ep_id;
-                if nx.endpoints[ep_id].used && nx.endpoints[ep_id].alive {
-                    found_ep = Some(ep_id);
+                let ep_gen = nx.services[i].ep_gen;
+                if nx.endpoints[ep_id].is_live_gen(ep_gen) {
+                    found_ep = Some((ep_id, ep_gen));
                 }
                 break;
             }
         }
-        let Some(ep_id) = found_ep else {
+        let Some((ep_id, ep_gen)) = found_ep else {
             irq_restore(daif);
             return E_NOTFOUND;
         };
         // Strictly attenuated: clients receive RIGHT_SEND ONLY (never RIGHT_RECV or RIGHT_GRANT)!
-        match nx.cspaces[ci].alloc_cap(KernelObject::Endpoint(ep_id), RIGHT_SEND) {
+        match nx.cspaces[ci].alloc_cap(
+            KernelObject::Endpoint { id: ep_id, gen: ep_gen },
+            RIGHT_SEND,
+        ) {
             Some(h) => {
                 SVC_LOOKUPS.fetch_add(1, Ordering::Relaxed);
                 h as i64
