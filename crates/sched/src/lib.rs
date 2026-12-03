@@ -835,9 +835,9 @@ pub fn sleep_ms(ms: u64) {
     sleep_ticks(ticks.max(1));
 }
 
-/// Block current thread until woken by `wake_thread(tid, result)`. Returns `wake_result`.
-pub fn block_current() -> i64 {
-    let daif = irq_save();
+/// Block current thread atomically when caller has already masked IRQs via `irq_save()`.
+/// Eliminates any lost-wakeup window between condition check and blocking.
+pub fn block_current_locked(saved_daif: u64) -> i64 {
     let res = unsafe {
         let s = &mut *addr_of_mut!(SCHED);
         let cur = s.current_slot;
@@ -846,8 +846,14 @@ pub fn block_current() -> i64 {
         schedule_locked(false);
         s.threads[cur].wake_result
     };
-    irq_restore(daif);
+    irq_restore(saved_daif);
     res
+}
+
+/// Block current thread until woken by `wake_thread(tid, result)`. Returns `wake_result`.
+pub fn block_current() -> i64 {
+    let daif = irq_save();
+    block_current_locked(daif)
 }
 
 /// Wake a blocked or sleeping thread by TID, passing a wake result code.

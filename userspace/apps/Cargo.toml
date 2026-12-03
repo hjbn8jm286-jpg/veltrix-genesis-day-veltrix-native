@@ -3,7 +3,7 @@ name = "veltrix-user-apps"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Veltrix Native Life 0.0.3 real EL0 ELF64 user programs"
+description = "Veltrix Native Life 0.0.3 & Nexus 0.0.4 real EL0 ELF64 user programs and system services"
 
 [dependencies]
 libveltrix = { path = "../libveltrix" }
@@ -39,3 +39,27 @@ path = "src/u_fault_wx.rs"
 [[bin]]
 name = "u_fault_badptr"
 path = "src/u_fault_badptr.rs"
+
+[[bin]]
+name = "svc_kv"
+path = "src/svc_kv.rs"
+
+[[bin]]
+name = "svc_echo"
+path = "src/svc_echo.rs"
+
+[[bin]]
+name = "svc_faulty"
+path = "src/svc_faulty.rs"
+
+[[bin]]
+name = "u_nexus_client"
+path = "src/u_nexus_client.rs"
+
+[[bin]]
+name = "u_nexus_unpriv"
+path = "src/u_nexus_unpriv.rs"
+
+[[bin]]
+name = "u_nexus_recovery"
+path = "src/u_nexus_recovery.rs"

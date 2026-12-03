@@ -4,18 +4,18 @@ version = 4
 
 [[package]]
 name = "libveltrix"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "veltrix-abi",
 ]
 
 [[package]]
 name = "veltrix-abi"
-version = "0.0.3"
+version = "0.0.4"
 
 [[package]]
 name = "veltrix-user-apps"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "libveltrix",
 ]

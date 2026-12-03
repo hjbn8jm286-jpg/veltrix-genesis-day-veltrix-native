@@ -1,11 +1,13 @@
 #![no_main]
 #![no_std]
 
-//! Veltrix Kernel — Life **0.0.3** (multitasking, EL0/EL1 isolation, syscalls, ELF64).
-//! Preserves Genesis 0.0.1 (`genesis`) and Pulse 0.0.2 (`pulse`) feature paths.
+//! Veltrix Kernel — Nexus **0.0.4** (native IPC, capabilities, userspace system services, fault isolation).
+//! Preserves Genesis 0.0.1 (`genesis`), Pulse 0.0.2 (`pulse`), and Life 0.0.3 (`life`) feature paths.
 
 #[cfg(feature = "life")]
 mod life_tests;
+#[cfg(feature = "nexus")]
+mod nexus_tests;
 
 use core::fmt::Write;
 use core::sync::atomic::Ordering;
@@ -16,9 +18,14 @@ use veltrix_hal::{Platform, VirtAarch64};
 use veltrix_pmm::{PhysAllocator, Region, PAGE_SIZE};
 use veltrix_uart;
 
-#[cfg(feature = "life")]
+#[cfg(feature = "nexus")]
+const VERSION: &str = "0.0.4";
+#[cfg(feature = "nexus")]
+const CODENAME: &str = "Nexus";
+
+#[cfg(all(feature = "life", not(feature = "nexus")))]
 const VERSION: &str = "0.0.3";
-#[cfg(feature = "life")]
+#[cfg(all(feature = "life", not(feature = "nexus")))]
 const CODENAME: &str = "Life";
 
 #[cfg(all(feature = "pulse", not(feature = "life")))]
@@ -88,7 +95,6 @@ fn main() -> Status {
 #[cfg(feature = "pulse")]
 fn kernel_takeover() -> ! {
     veltrix_uart::print("[pulse] collecting memory map + ExitBootServices\r\n");
-    // SAFETY: single-threaded; no UEFI calls after this.
     let mmap = unsafe { boot::exit_boot_services(MemoryType::LOADER_DATA) };
 
     unsafe {
@@ -156,7 +162,6 @@ fn kernel_takeover() -> ! {
         halt();
     }
 
-    // Carve PMM bitmap from first conventional region (1 MiB max).
     let bitmap_bytes = 1024 * 1024;
     let bm_addr = (regions[0].start + PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
     let bm_pages = (bitmap_bytes + PAGE_SIZE - 1) / PAGE_SIZE;
@@ -168,7 +173,6 @@ fn kernel_takeover() -> ! {
         halt();
     }
 
-    // Reserve active UEFI boot stack window around current SP so PMM never hands out live stack pages.
     let cur_sp: usize;
     unsafe {
         core::arch::asm!("mov {0}, sp", out(reg) cur_sp, options(nostack, preserves_flags));
@@ -191,7 +195,6 @@ fn kernel_takeover() -> ! {
         halt();
     }
 
-    // Pulse 0.0.2 baseline selftests (before arming GIC/timer).
     run_pulse_selftests();
 
     #[cfg(feature = "life")]
@@ -202,9 +205,16 @@ fn kernel_takeover() -> ! {
         veltrix_exception::set_post_irq_hook(veltrix_sched::on_timer_tick);
     }
 
+    #[cfg(feature = "nexus")]
+    {
+        veltrix_nexus::init();
+        veltrix_syscall::set_ext_handler(veltrix_nexus::handle_syscall);
+        veltrix_sched::set_on_process_terminate(veltrix_nexus::on_process_terminate);
+    }
+
     unsafe {
         veltrix_gic::init();
-        veltrix_timer::init(100); // 100 Hz (10ms tick)
+        veltrix_timer::init(100); // 100 Hz
         veltrix_timer::rearm();
         veltrix_exception::enable_irq();
     }
@@ -214,13 +224,20 @@ fn kernel_takeover() -> ! {
 
     #[cfg(feature = "life")]
     {
-        let ok = life_tests::run_life_suite();
-        if ok {
+        let life_ok = life_tests::run_life_suite();
+        if life_ok {
             veltrix_uart::print("[life] LIFE_READY\r\n");
         }
     }
 
-    // Idle loop: timer ticks & live diagnostics.
+    #[cfg(feature = "nexus")]
+    {
+        let nexus_ok = nexus_tests::run_nexus_suite();
+        if nexus_ok {
+            veltrix_uart::print("[nexus] NEXUS_READY\r\n");
+        }
+    }
+
     let mut last_report = 0u64;
     let mut spins = 0u64;
     let mut diag_once = false;
