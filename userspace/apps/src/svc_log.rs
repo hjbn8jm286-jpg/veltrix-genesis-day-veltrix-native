@@ -61,6 +61,76 @@ fn push_u64(dst: &mut [u8], pos: &mut usize, mut v: u64) {
     }
 }
 
+fn eq_ascii_ignore_case(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    for i in 0..a.len() {
+        let ca = if a[i].is_ascii_uppercase() { a[i] + 32 } else { a[i] };
+        let cb = if b[i].is_ascii_uppercase() { b[i] + 32 } else { b[i] };
+        if ca != cb {
+            return false;
+        }
+    }
+    true
+}
+
+fn sanitize_and_redact(text: &mut [u8; 48], tlen: usize) -> usize {
+    // 1) Neutralize all C0/DEL/C1/non-ASCII control bytes (`< 0x20` or `>= 0x7f`).
+    let mut i = 0usize;
+    while i < tlen {
+        let b = text[i];
+        if b < 0x20 || b >= 0x7f {
+            text[i] = b'?';
+        }
+        i += 1;
+    }
+    // 2) Redact any accidental credential/key fragments (`password=...`, `passphrase=...`,
+    //    `secret=...`, `token=...`, `privkey=...`, `BEGIN PRIVATE`).
+    const KEYS: [&[u8]; 6] = [
+        b"password=",
+        b"passphrase=",
+        b"secret=",
+        b"token=",
+        b"privkey=",
+        b"begin private",
+    ];
+    let mut len = tlen;
+    let mut pos = 0usize;
+    while pos < len {
+        let mut matched_end = None;
+        for pat in KEYS.iter() {
+            if pos + pat.len() <= len && eq_ascii_ignore_case(&text[pos..pos + pat.len()], pat) {
+                matched_end = Some(pos + pat.len());
+                break;
+            }
+        }
+        if let Some(vstart) = matched_end {
+            let mut vend = vstart;
+            while vend < len && text[vend] != b' ' {
+                vend += 1;
+            }
+            const REDACT: &[u8] = b"[REDACTED]";
+            let tail_len = len - vend;
+            let new_len = (vstart + REDACT.len() + tail_len).min(47);
+            let copy_tail = new_len.saturating_sub(vstart + REDACT.len());
+            if copy_tail > 0 && vstart + REDACT.len() != vend {
+                let mut tmp = [0u8; 48];
+                tmp[..copy_tail].copy_from_slice(&text[vend..vend + copy_tail]);
+                text[vstart + REDACT.len()..vstart + REDACT.len() + copy_tail]
+                    .copy_from_slice(&tmp[..copy_tail]);
+            }
+            let rlen = REDACT.len().min(47 - vstart);
+            text[vstart..vstart + rlen].copy_from_slice(&REDACT[..rlen]);
+            len = new_len;
+            pos = vstart + rlen;
+        } else {
+            pos += 1;
+        }
+    }
+    len
+}
+
 #[no_mangle]
 #[link_section = ".text._start"]
 pub extern "C" fn _start(_a0: u64, _a1: u64) -> ! {
@@ -115,19 +185,12 @@ pub extern "C" fn _start(_a0: u64, _a1: u64) -> ! {
             LOG_OP_WRITE => {
                 if req.len >= 2 {
                     let lvl = req.data[0];
-                    let tlen = ((req.len as usize) - 1).min(47);
+                    let raw_len = ((req.len as usize) - 1).min(47);
                     let mut text = [0u8; 48];
-                    text[..tlen].copy_from_slice(&req.data[1..1 + tlen]);
-                    // Terminal escapes, newlines, and other controls become '?'.
+                    text[..raw_len].copy_from_slice(&req.data[1..1 + raw_len]);
+                    // Neutralize control bytes (< 0x20, >= 0x7f) and redact credential patterns.
                     // The ring itself is the retention cap; a burst above 20/s is dropped.
-                    let mut i = 0;
-                    while i < tlen {
-                        let b = text[i];
-                        if b < 0x20 || b == 0x7f {
-                            text[i] = b'?';
-                        }
-                        i += 1;
-                    }
+                    let tlen = sanitize_and_redact(&mut text, raw_len);
                     let sec = uptime_ms() / 1000;
                     if sec == burst_sec {
                         burst += 1;

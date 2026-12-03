@@ -100,8 +100,19 @@ pub fn run_awakening_suite() -> bool {
 
     #[cfg(feature = "interactive")]
     {
+        let vmail_net_pid = if has_net {
+            spawn_disk_elf(
+                "/bin/svc_vmail_net",
+                "svc_vmail_net",
+                RIGHT_SVC_REGISTER | RIGHT_SVC_LOOKUP,
+                false,
+            )
+        } else {
+            None
+        };
+        sleep_ms(120);
         veltrix_uart::print("[awakening] Interactive Veltrix OS Alpha ready — launching V-Shell\r\n");
-        let _ = (pmm_start, vfs_pid, init_pid, log_pid, net_pid);
+        let _ = (pmm_start, vfs_pid, init_pid, log_pid, net_pid, vmail_net_pid);
         loop {
             if let Some(spid) = spawn_disk_elf("/bin/v_shell", "v_shell", RIGHT_SVC_LOOKUP, true) {
                 let _ = wait_proc(spid, u64::MAX / 2);
@@ -287,7 +298,25 @@ pub fn run_awakening_suite() -> bool {
         }
     }
 
+    // Boot and settle V-Mail TLS 1.3 daemon after u_net_nf's zero-socket assertion completes
+    let vmail_net_pid = if has_net {
+        let p = spawn_disk_elf(
+            "/bin/svc_vmail_net",
+            "svc_vmail_net",
+            RIGHT_SVC_REGISTER | RIGHT_SVC_LOOKUP,
+            false,
+        );
+        sleep_ms(450);
+        p
+    } else {
+        None
+    };
+
     // 5. Clean teardown & zero-leak check
+    if let Some(p) = vmail_net_pid {
+        let _ = kill_process(p);
+        sleep_ms(40);
+    }
     if let Some(p) = net_pid {
         let _ = kill_process(p);
     }

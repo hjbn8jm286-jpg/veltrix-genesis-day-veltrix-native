@@ -1,0 +1,41 @@
+Task 6: V-Mail Native Network Upgrade (Persistent Outbox + EL0 TLS 1.3 Peer Delivery + Two-VM Cold-Reboot Recovery)
+Date: 2026-12-04 (UTC+8)
+Branch: net-foundation-0.1
+Environment: QEMU 11.1.3 aarch64 HVF (virt,gic-version=3 + EDK2) — virtualized ARM64 only
+
+1) Host Unit Tests
+   - cargo test -p veltrix-abi --target aarch64-apple-darwin: 10 passed, 0 failed
+     (includes header_sizes_match_abi, peer_sni_and_queue_filename_validation, tls_peer_flag_roundtrip_sealed_envelope)
+   - cargo test -p veltrix-elf --target aarch64-apple-darwin: 11 passed, 0 failed (incl. 50,000 fuzz cases)
+   - cargo test -p veltrix-tls --target aarch64-apple-darwin: 11 passed, 0 failed
+
+2) ./scripts/test_vmail_net.sh (Two Independent QEMU VMs over L2 WireRelay)
+   Result: vmail_net_pass=63 vmail_net_fail=0 mitm_flipped=1 wire_7525_bytes=5408
+   Raw log: reports/vmail-net-20261204-040759.txt
+   Verified:
+   - Bidirectional TLS 1.3 peer-to-peer V-Mail send & decryption (VM-A <-> VM-B)
+   - Lazy listener bind on 0.0.0.0:7525 (0 sockets when no mailbox/outbox exists)
+   - Spoofed SNI rejected (tls_rejects>=1, failed_perm>=1, pending=0)
+   - Plaintext HTTP downgrade trap on port 7445 rejected (tls_rejects>=2, failed_perm>=2)
+   - Live L2 MITM 1-bit wire tamper rejected (mitm_flipped=1, tls_rejects>=3, VM-B inbox unpolluted)
+   - Disconnect recovery across cold reboot: offline send persisted to /data/vmail/q_XXXX.vmq (pending=1),
+     survived cold reboot of both VMs, auto-delivered over TLS 1.3 on link restore, decrypted on VM-B
+   - Wire capture audit: 5408 bytes on port 7525, 0 plaintext leaks
+   - Memory & socket audit: svc_vmail_net heap_live=0 on both VMs, 1 listener socket only (0 leaked sockets)
+   - Log sanitization & secret isolation: hidden passphrase prompts not echoed, dmesg free of names/subjects/bodies/secrets
+
+3) Full Regression Suite
+   - ./scripts/test_vmail.sh 1: boot_pass=1 boot_fail=0 persist_ok=1 RESULT=PASS (56 markers + tamper + superblock recovery)
+     Raw log: reports/vmail-acceptance-summary-20261204-040912.txt
+   - ./scripts/test_dist_vmail.sh: dist_vmail_pass=28 dist_vmail_fail=0
+     Raw log: reports/dist-vmail-cold-reboot-20261204-041108.txt
+   - ./scripts/test_awakening.sh 1: awakening_pass=1 awakening_fail=0 dist_ok=1
+   - ./scripts/test_tls.sh: tls_e2e_pass=24 tls_e2e_fail=0 mitm_flipped=1
+     Raw log: reports/tls-e2e-20261204-041222.txt
+   - ./scripts/test_net_two_vm.sh: net2vm_pass=45 net2vm_fail=0 rst_seen=0
+     Raw log: reports/net-two-vm-tcp-20261204-041246.txt
+
+4) Honest Cryptographic & Architectural Boundaries
+   - Transport security: TLS 1.3 (rustls + X.509 CA/SAN + VirtIO-RNG CSPRNG, zero plaintext fallback)
+   - Payload envelope: PBKDF2-HMAC-SHA256 + SHA-256 CTR + HMAC-SHA-256 (pre-shared passphrase)
+   - NOT HPKE / NOT MLS end-to-end key exchange (VMAIL_MODE_TREATY_HPKE_MLS / VMAIL_TRANSPORT_FEDERATION remain E_NOSYS)

@@ -10,7 +10,8 @@
 use core::ptr::{addr_of_mut, write_volatile};
 use libveltrix::vmail_crypto::{
     derive_account_secret, derive_auth_verifier, derive_seal_key, id_slice,
-    open_local_envelope, seal_local_envelope, valid_mailbox_id, VMAIL_KDF_ROUNDS,
+    open_local_envelope, seal_local_envelope, seal_local_envelope_with_flags, valid_mailbox_id,
+    valid_sni, VMAIL_KDF_ROUNDS,
 };
 use libveltrix::*;
 
@@ -1690,7 +1691,9 @@ fn vmail_cmd_send(ep: u32, arg: &[u8]) {
             return;
         }
     };
-    match vmail_send_envelope(ep, &env[..total]) {
+    let rc = vmail_send_envelope(ep, &env[..total]);
+    wipe(&mut env[..total]);
+    match rc {
         Ok(id) => {
             print("vmail: sent id=");
             print_u64(id as u64);
@@ -1699,6 +1702,195 @@ fn vmail_cmd_send(ep: u32, arg: &[u8]) {
             print(" (LOCAL_SEALED, same-machine delivery only; not sent over any network)\n");
         }
         Err(e) => print_err("send", e),
+    }
+}
+
+fn parse_ip_opt_port(s: &[u8], default_port: u16) -> Option<([u8; 4], u16)> {
+    if let Some(pos) = s.iter().position(|&b| b == b':') {
+        let ip = parse_ipv4(&s[..pos])?;
+        let port = parse_u16(&s[pos + 1..])?;
+        if port == 0 {
+            return None;
+        }
+        Some((ip, port))
+    } else {
+        Some((parse_ipv4(s)?, default_port))
+    }
+}
+
+fn print_ip4(ip: [u8; 4]) {
+    print_u64(ip[0] as u64);
+    print(".");
+    print_u64(ip[1] as u64);
+    print(".");
+    print_u64(ip[2] as u64);
+    print(".");
+    print_u64(ip[3] as u64);
+}
+
+fn vmail_cmd_send_tls(ep: u32, arg: &[u8]) {
+    let Some(me) = session_name() else {
+        print("vmail: login first ('vmail login <mailbox>')\n");
+        return;
+    };
+    let (to, rest1) = split_first(arg);
+    let (host, rest2) = split_first(rest1);
+    let (sni, subject) = split_first(rest2);
+    let Some((peer_ip, peer_port)) = parse_ip_opt_port(host, VMAIL_PEER_DEFAULT_PORT) else {
+        print("usage: vmail send-tls <to> <ip>[:port] <sni> <subject (1-64 chars)>\n");
+        return;
+    };
+    if !valid_mailbox_id(to)
+        || !valid_sni(sni)
+        || subject.is_empty()
+        || subject.len() > VMAIL_MAX_SUBJECT_LEN
+    {
+        print("usage: vmail send-tls <to> <ip>[:port] <sni> <subject (1-64 chars)>\n");
+        return;
+    }
+    let body = unsafe { &mut *addr_of_mut!(BODY_BUF) };
+    print("body (end with a line containing only '.', max 2048 bytes):\n");
+    let mut blen = 0usize;
+    let mut too_long = false;
+    loop {
+        let mut line = [0u8; MAX_LINE];
+        let mut over = false;
+        let n = read_line(&mut line[..], true, &mut over);
+        if n == 1 && line[0] == b'.' {
+            break;
+        }
+        if over || blen + n + 1 > VMAIL_MAX_BODY_LEN {
+            too_long = true;
+            continue;
+        }
+        body[blen..blen + n].copy_from_slice(&line[..n]);
+        blen += n;
+        body[blen] = b'\n';
+        blen += 1;
+    }
+    if too_long {
+        wipe(&mut body[..]);
+        print("vmail: body too long or line over 128 chars; nothing sent\n");
+        return;
+    }
+    let mut pass = [0u8; MAX_SECRET_LEN];
+    let Some(pn) = prompt_secret("shared passphrase (told to recipient out-of-band): ", &mut pass, true) else {
+        wipe(&mut pass);
+        wipe(&mut body[..]);
+        return;
+    };
+    let mut key = derive_seal_key(&pass[..pn], me, to, VMAIL_KDF_ROUNDS);
+    wipe(&mut pass);
+    let mut nonce = [0u8; 16];
+    if getrandom(&mut nonce) != 16 {
+        wipe(&mut key);
+        wipe(&mut body[..]);
+        print("vmail: ERR no trusted entropy (CSPRNG offline)\n");
+        return;
+    }
+    let env = unsafe { &mut *addr_of_mut!(ENV_BUF) };
+    let res = seal_local_envelope_with_flags(
+        &key,
+        &nonce,
+        me,
+        to,
+        subject,
+        &body[..blen],
+        VMAIL_FLAG_SEALED | VMAIL_FLAG_TLS_PEER,
+        &mut env[..],
+    );
+    wipe(&mut nonce);
+    wipe(&mut key);
+    wipe(&mut body[..]);
+    let total = match res {
+        Ok(t) => t,
+        Err(e) => {
+            print_err("seal", e);
+            return;
+        }
+    };
+    let sni_str = core::str::from_utf8(sni).unwrap_or("");
+    let rc = vmail_peer_send_envelope(ep, peer_ip, peer_port, sni_str, &env[..total]);
+    wipe(&mut env[..total]);
+    match rc {
+        Ok(job_id) => {
+            print("vmail: queued job=");
+            print_u64(job_id as u64);
+            print(" to ");
+            print_bytes(to);
+            print("@");
+            print_ip4(peer_ip);
+            print(":");
+            print_u64(peer_port as u64);
+            print(" sni=");
+            print_bytes(sni);
+            print(" (TLS_PEER+LOCAL_SEALED; not HPKE/MLS)\n");
+        }
+        Err(e) => print_err("send-tls", e),
+    }
+}
+
+fn vmail_cmd_outbox(ep: u32) {
+    match vmail_peer_outbox_stat(ep) {
+        Ok(st) => {
+            print("vmail: outbox pending=");
+            print_u64(st.pending as u64);
+            print(" delivered=");
+            print_u64(st.delivered as u64);
+            print(" failed_perm=");
+            print_u64(st.failed_perm as u64);
+            print(" tls_online=");
+            print_u64(st.tls_online as u64);
+            print(" tls_rejects=");
+            print_u64(st.tls_rejects as u64);
+            print(" tx_bytes=");
+            print_u64(st.tx_bytes as u64);
+            print(" rx_bytes=");
+            print_u64(st.rx_bytes as u64);
+            print("\n");
+        }
+        Err(e) => {
+            print_err("outbox", e);
+            return;
+        }
+    }
+    if session_name().is_some() {
+        let mut idx = 0u32;
+        while let Ok((jid, att, ip, port, slen, sni)) = vmail_peer_outbox_list(ep, idx) {
+            print("  job=");
+            print_u64(jid as u64);
+            print(" attempts=");
+            print_u64(att as u64);
+            print(" dst=");
+            print_ip4(ip);
+            print(":");
+            print_u64(port as u64);
+            print(" sni=");
+            print_bytes(&sni[..slen]);
+            print("\n");
+            idx += 1;
+        }
+    }
+    let net_cap = svc_lookup("veltrix.vmail.net");
+    if net_cap > 0 {
+        if let Ok(nst) = vmail_net_daemon_status(net_cap as u32) {
+            print("vmail-net: tls13=");
+            print_u64(nst.tls_ready as u64);
+            print(" port=");
+            print_u64(nst.listen_port as u64);
+            print(" tx_ok=");
+            print_u64(nst.tx_ok as u64);
+            print(" rx_ok=");
+            print_u64(nst.rx_ok as u64);
+            print(" tls_rejects=");
+            print_u64(nst.tls_rejects as u64);
+            print(" heap_live=");
+            print_u64(nst.heap_live as u64);
+            print(" heap_peak=");
+            print_u64(nst.heap_peak as u64);
+            print("\n");
+        }
+        let _ = cap_close(net_cap as u32);
     }
 }
 
@@ -1775,15 +1967,18 @@ fn vmail_cmd_read(ep: u32, arg: &[u8]) {
     let pn = read_line(&mut pass[..], false, &mut over);
     if over || pn == 0 {
         wipe(&mut pass);
+        let env = unsafe { &mut *addr_of_mut!(ENV_BUF) };
+        wipe(&mut env[..got]);
         print("vmail: no passphrase given\n");
         return;
     }
     let mut key = derive_seal_key(&pass[..pn], id_slice(&hdr.sender), id_slice(&hdr.recipient), VMAIL_KDF_ROUNDS);
     wipe(&mut pass);
-    let env = unsafe { &*addr_of_mut!(ENV_BUF) };
+    let env = unsafe { &mut *addr_of_mut!(ENV_BUF) };
     let subj = unsafe { &mut *addr_of_mut!(SUBJ_BUF) };
     let body = unsafe { &mut *addr_of_mut!(BODY_BUF) };
     let res = open_local_envelope(&key, &env[..got], &mut subj[..], &mut body[..]);
+    wipe(&mut env[..got]);
     wipe(&mut key);
     match res {
         Ok((h, sl, bl)) => {
@@ -1858,10 +2053,11 @@ fn vmail_cmd_search(ep: u32, arg: &[u8]) {
             continue;
         };
         let mut key = derive_seal_key(&pass[..pn], id_slice(&hdr.sender), id_slice(&hdr.recipient), VMAIL_KDF_ROUNDS);
-        let env = unsafe { &*addr_of_mut!(ENV_BUF) };
+        let env = unsafe { &mut *addr_of_mut!(ENV_BUF) };
         let subj = unsafe { &mut *addr_of_mut!(SUBJ_BUF) };
         let body = unsafe { &mut *addr_of_mut!(BODY_BUF) };
         let res = open_local_envelope(&key, &env[..got], &mut subj[..], &mut body[..]);
+        wipe(&mut env[..got]);
         wipe(&mut key);
         match res {
             Ok((_h, sl, bl)) => {
@@ -1927,6 +2123,8 @@ fn vmail_help() {
     print("  vmail rm <id|last>           delete a message from your inbox\n");
     print("  vmail search from:<box>      filter by sender (metadata)\n");
     print("  vmail search <text>          decrypt-and-match subject/body (needs passphrase)\n");
+    print("  vmail send-tls <to> <ip>[:port] <sni> <subject>  queue sealed mail via TLS 1.3\n");
+    print("  vmail outbox                 show persistent TLS peer outbox & daemon status\n");
 }
 
 fn cmd_vmail(arg: &[u8]) {
@@ -1954,6 +2152,8 @@ fn cmd_vmail(arg: &[u8]) {
             None => print("(not logged in)\n"),
         },
         b"send" => vmail_cmd_send(ep, rest),
+        b"send-tls" => vmail_cmd_send_tls(ep, rest),
+        b"outbox" => vmail_cmd_outbox(ep),
         b"list" => vmail_cmd_list(ep, None),
         b"read" => vmail_cmd_read(ep, rest),
         b"rm" | b"delete" => vmail_cmd_rm(ep, rest),

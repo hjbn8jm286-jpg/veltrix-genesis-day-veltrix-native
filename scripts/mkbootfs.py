@@ -108,6 +108,7 @@ def build_bootfs(root: Path, out_img: Path) -> None:
         "u_vmail_tl",
         "u_tls_srv",
         "u_tls_test",
+        "svc_vmail_net",
     ]
     for name in ext_bins:
         p = bin_dir / name

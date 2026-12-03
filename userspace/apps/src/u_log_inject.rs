@@ -1,9 +1,21 @@
 #![no_std]
 #![no_main]
 
-//! Confirms svc_log turns newlines and terminal escapes into '?'.
+//! Confirms svc_log turns C0/DEL/C1 control sequences into '?' and redacts secret markers.
 
 use libveltrix::*;
+
+fn has_sub(hay: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() || hay.len() < needle.len() {
+        return false;
+    }
+    for i in 0..=hay.len() - needle.len() {
+        if &hay[i..i + needle.len()] == needle {
+            return true;
+        }
+    }
+    false
+}
 
 #[no_mangle]
 pub extern "C" fn _start() -> ! {
@@ -11,7 +23,7 @@ pub extern "C" fn _start() -> ! {
         print("[log:inject] FAIL lookup\n");
         exit(1);
     };
-    let raw = b"ok\nINJECT\x1b[2J";
+    let raw = b"ok\nINJECT\x1b[2J\x9b";
     let mut req = IpcMsg::empty();
     req.tag = LOG_OP_WRITE;
     req.data[0] = LOG_LEVEL_INFO;
@@ -22,6 +34,18 @@ pub extern "C" fn _start() -> ! {
         print("[log:inject] FAIL write\n");
         exit(1);
     }
+
+    let sec_raw = b"probe password=leakXYZ99 token=tokABC11 ok";
+    let mut req2 = IpcMsg::empty();
+    req2.tag = LOG_OP_WRITE;
+    req2.data[0] = LOG_LEVEL_WARN;
+    req2.data[1..1 + sec_raw.len()].copy_from_slice(sec_raw);
+    req2.len = (1 + sec_raw.len()) as u32;
+    if ipc_call(ep, &req2, &mut rep) != E_OK || rep.tag != 0 {
+        print("[log:inject] FAIL write2\n");
+        exit(1);
+    }
+
     let shm = shm_create(4096);
     if shm <= 0 {
         print("[log:inject] FAIL shm\n");
@@ -43,22 +67,18 @@ pub extern "C" fn _start() -> ! {
         exit(1);
     }
     let view = unsafe { core::slice::from_raw_parts(va as *const u8, n.min(4096)) };
-    let mut esc = false;
-    let mut saw = false;
+    let mut ctrl = false;
     for &b in view {
-        if b == 0x1b || b == 0x7f {
-            esc = true;
+        if b != b'\n' && (b < 0x20 || b >= 0x7f) {
+            ctrl = true;
         }
     }
-    let needle = b"ok?INJECT?";
-    for i in 0..view.len().saturating_sub(needle.len() - 1) {
-        if &view[i..i + needle.len()] == needle {
-            saw = true;
-        }
-    }
+    let saw_ctrl = has_sub(view, b"ok?INJECT?[2J?");
+    let saw_redact = has_sub(view, b"password=[REDACTED]");
+    let leaked = has_sub(view, b"leakXYZ99") || has_sub(view, b"tokABC11");
     let _ = shm_unmap(va as usize);
     let _ = cap_close(cap);
-    if esc || !saw {
+    if ctrl || !saw_ctrl || !saw_redact || leaked {
         print("[log:inject] FAIL sanitize\n");
         exit(1);
     }

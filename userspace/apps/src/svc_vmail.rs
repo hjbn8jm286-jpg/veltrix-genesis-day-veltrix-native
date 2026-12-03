@@ -12,8 +12,8 @@
 use core::ptr::addr_of_mut;
 use libveltrix::vmail_crypto::{
     auth_backoff_ms, compute_envelope_crc32, ct_eq_32, derive_auth_verifier, id_slice,
-    msg_id_from_filename, next_free_msg_id, valid_mailbox_id, VMAIL_MAX_MSG_ID,
-    VMAIL_MAX_PER_SENDER, VMAIL_MAX_REG_PER_PID,
+    msg_id_from_filename, next_free_msg_id, queue_id_from_filename, valid_mailbox_id, valid_sni,
+    VMAIL_MAX_MSG_ID, VMAIL_MAX_PER_SENDER, VMAIL_MAX_REG_PER_PID,
 };
 use libveltrix::*;
 
@@ -21,6 +21,11 @@ const MAX_BOXES: usize = 8;
 const MAX_SESSIONS: usize = 16;
 const MAX_MESSAGES: usize = 32;
 const MAX_GUARDS: usize = 16;
+const MAX_OUTBOX: usize = 8;
+const MAX_OUTBOX_PER_SENDER: usize = 4;
+const MAX_OUTBOX_ATTEMPTS: u32 = 12;
+const QUEUE_MAGIC: [u8; 4] = *b"VMQ1";
+const QUEUE_FILE_HDR: usize = 12;
 
 const BOXES_PATH: &str = "/data/vmail/boxes.bin";
 const BOXES_MAGIC: [u8; 4] = *b"VMBX";
@@ -104,6 +109,8 @@ struct MsgIndex {
     security_mode: u32,
     sender: [u8; VMAIL_MAX_ID_LEN],
     recipient: [u8; VMAIL_MAX_ID_LEN],
+    nonce: [u8; 16],
+    tag_prefix: [u8; 8],
 }
 
 impl MsgIndex {
@@ -116,6 +123,27 @@ impl MsgIndex {
             security_mode: 0,
             sender: [0; VMAIL_MAX_ID_LEN],
             recipient: [0; VMAIL_MAX_ID_LEN],
+            nonce: [0; 16],
+            tag_prefix: [0; 8],
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct OutboxJob {
+    used: bool,
+    hdr: VmailPeerJobHeader,
+    sender: [u8; VMAIL_MAX_ID_LEN],
+    env: [u8; VMAIL_MAX_ENVELOPE_LEN],
+}
+
+impl OutboxJob {
+    const fn empty() -> Self {
+        Self {
+            used: false,
+            hdr: VmailPeerJobHeader::empty(),
+            sender: [0; VMAIL_MAX_ID_LEN],
+            env: [0; VMAIL_MAX_ENVELOPE_LEN],
         }
     }
 }
@@ -125,10 +153,17 @@ struct VmailState {
     owner_pid: u32,
     storage_ok: bool,
     next_msg_id: u32,
+    next_job_id: u32,
     boxes: [Mailbox; MAX_BOXES],
     sessions: [Session; MAX_SESSIONS],
     messages: [MsgIndex; MAX_MESSAGES],
+    outbox: [OutboxJob; MAX_OUTBOX],
     guards: [PidGuard; MAX_GUARDS],
+    peer_delivered: u32,
+    peer_failed_perm: u32,
+    peer_tx_bytes: u32,
+    peer_rx_bytes: u32,
+    peer_tls_rejects: u32,
     // ---- svc_log (Awakening syslog) integration; best-effort, metadata only ----
     log_ep: u32,
     log_next_lookup_ms: u64,
@@ -201,10 +236,17 @@ static mut STATE: VmailState = VmailState {
     owner_pid: 0,
     storage_ok: false,
     next_msg_id: 1,
+    next_job_id: 1,
     boxes: [Mailbox::empty(); MAX_BOXES],
     sessions: [Session::empty(); MAX_SESSIONS],
     messages: [MsgIndex::empty(); MAX_MESSAGES],
+    outbox: [OutboxJob::empty(); MAX_OUTBOX],
     guards: [PidGuard::empty(); MAX_GUARDS],
+    peer_delivered: 0,
+    peer_failed_perm: 0,
+    peer_tx_bytes: 0,
+    peer_rx_bytes: 0,
+    peer_tls_rejects: 0,
     log_ep: CAP_NONE,
     log_next_lookup_ms: 0,
     log_window_start_ms: 0,
@@ -213,8 +255,16 @@ static mut STATE: VmailState = VmailState {
     log_hello_sent: false,
 };
 
-// Single-threaded service scratch buffer (keeps stack usage minimal).
+// Single-threaded service scratch buffers (keep EL0 stack usage minimal).
 static mut WORK_BUF: [u8; VMAIL_MAX_ENVELOPE_LEN] = [0; VMAIL_MAX_ENVELOPE_LEN];
+static mut WORK_PEER_BUF: [u8; QUEUE_FILE_HDR + VMAIL_MAX_PEER_JOB_LEN] =
+    [0; QUEUE_FILE_HDR + VMAIL_MAX_PEER_JOB_LEN];
+
+fn wipe_slice(buf: &mut [u8]) {
+    for b in buf.iter_mut() {
+        unsafe { core::ptr::write_volatile(b, 0) };
+    }
+}
 
 fn rd_u32(b: &[u8], off: usize) -> u32 {
     u32::from_le_bytes([b[off], b[off + 1], b[off + 2], b[off + 3]])
@@ -238,6 +288,44 @@ fn format_msg_path(msg_id: u32, out: &mut [u8; 24]) -> &str {
     out[17] = b'0' + (id % 10) as u8;
     out[18..22].copy_from_slice(b".vml");
     core::str::from_utf8(&out[0..22]).unwrap_or("")
+}
+
+/// Format `/data/vmail/q_XXXX.vmq` (22 bytes).
+fn format_queue_path(job_id: u32, out: &mut [u8; 24]) -> &str {
+    out[0..14].copy_from_slice(b"/data/vmail/q_");
+    let id = job_id % 10_000;
+    out[14] = b'0' + ((id / 1000) % 10) as u8;
+    out[15] = b'0' + ((id / 100) % 10) as u8;
+    out[16] = b'0' + ((id / 10) % 10) as u8;
+    out[17] = b'0' + (id % 10) as u8;
+    out[18..22].copy_from_slice(b".vmq");
+    core::str::from_utf8(&out[0..22]).unwrap_or("")
+}
+
+fn is_vmail_net_pid(sender_pid: u32) -> bool {
+    for slot in 0..16usize {
+        let mut si = SvcInfo::empty();
+        if sysinfo_service(slot, &mut si) == E_OK && si.used != 0 {
+            let nlen = (si.name_len as usize).min(si.name.len());
+            if &si.name[..nlen] == b"veltrix.vmail.net" {
+                return si.owner_pid == sender_pid;
+            }
+        }
+    }
+    false
+}
+
+fn vmail_net_is_online() -> bool {
+    for slot in 0..16usize {
+        let mut si = SvcInfo::empty();
+        if sysinfo_service(slot, &mut si) == E_OK && si.used != 0 {
+            let nlen = (si.name_len as usize).min(si.name.len());
+            if &si.name[..nlen] == b"veltrix.vmail.net" && pid_is_alive(si.owner_pid) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn pid_is_alive(pid: u32) -> bool {
@@ -450,6 +538,8 @@ impl VmailState {
             if compute_envelope_crc32(&hdr, cipher) != hdr.envelope_crc32 {
                 continue;
             }
+            let mut tag_prefix = [0u8; 8];
+            tag_prefix.copy_from_slice(&hdr.auth_tag[..8]);
             self.messages[msg_slot] = MsgIndex {
                 used: true,
                 msg_id: hdr.msg_id,
@@ -458,6 +548,8 @@ impl VmailState {
                 security_mode: hdr.security_mode,
                 sender: hdr.sender,
                 recipient: hdr.recipient,
+                nonce: hdr.nonce,
+                tag_prefix,
             };
             msg_slot += 1;
             if hdr.msg_id >= self.next_msg_id {
@@ -467,6 +559,142 @@ impl VmailState {
         if self.next_msg_id == 0 || self.next_msg_id > VMAIL_MAX_MSG_ID {
             self.next_msg_id = 1;
         }
+    }
+
+    fn scan_outbox(&mut self) {
+        let mut idx = 0u32;
+        let mut name_buf = [0u8; 40];
+        let mut qslot = 0usize;
+        while let Ok((nlen, _sz, _flags)) =
+            vfs_listdir(self.vfs_ep, "/data/vmail", idx, &mut name_buf)
+        {
+            idx += 1;
+            let short = &name_buf[..nlen];
+            let Some(file_jid) = queue_id_from_filename(short) else {
+                continue;
+            };
+            if qslot >= MAX_OUTBOX {
+                continue;
+            }
+            let mut path_buf = [0u8; 24];
+            path_buf[0..12].copy_from_slice(b"/data/vmail/");
+            path_buf[12..22].copy_from_slice(short);
+            let Ok(path) = core::str::from_utf8(&path_buf[0..22]) else {
+                continue;
+            };
+            let wbuf = unsafe { &mut *addr_of_mut!(WORK_PEER_BUF) };
+            let Ok(got) = self.vfs_read_file_to_buf(path, wbuf) else {
+                continue;
+            };
+            if got < QUEUE_FILE_HDR + VmailPeerJobHeader::SIZE + VmailEnvelopeHeader::SIZE {
+                continue;
+            }
+            if &wbuf[0..4] != &QUEUE_MAGIC {
+                continue;
+            }
+            let stored_crc = rd_u32(wbuf, 4);
+            let total_len = rd_u32(wbuf, 8) as usize;
+            if total_len != got || crc32(&wbuf[QUEUE_FILE_HDR..got]) != stored_crc {
+                continue;
+            }
+            let mut jhdr = VmailPeerJobHeader::empty();
+            unsafe {
+                core::ptr::copy_nonoverlapping(
+                    wbuf[QUEUE_FILE_HDR..].as_ptr(),
+                    (&mut jhdr as *mut VmailPeerJobHeader) as *mut u8,
+                    VmailPeerJobHeader::SIZE,
+                );
+            }
+            let elen = jhdr.env_len as usize;
+            if jhdr.job_id != file_jid
+                || jhdr.attempts >= MAX_OUTBOX_ATTEMPTS
+                || jhdr.peer_ip == [0; 4]
+                || jhdr.peer_port == 0
+                || jhdr.sni_len == 0
+                || (jhdr.sni_len as usize) > VMAIL_MAX_SNI_LEN
+                || !valid_sni(&jhdr.sni[..jhdr.sni_len as usize])
+                || QUEUE_FILE_HDR + VmailPeerJobHeader::SIZE + elen != got
+                || elen < VmailEnvelopeHeader::SIZE
+                || elen > VMAIL_MAX_ENVELOPE_LEN
+            {
+                continue;
+            }
+            let env_slice = &wbuf[QUEUE_FILE_HDR + VmailPeerJobHeader::SIZE..got];
+            let mut ehdr = VmailEnvelopeHeader::empty();
+            unsafe {
+                core::ptr::copy_nonoverlapping(
+                    env_slice.as_ptr(),
+                    (&mut ehdr as *mut VmailEnvelopeHeader) as *mut u8,
+                    VmailEnvelopeHeader::SIZE,
+                );
+            }
+            let clen = ehdr.cipher_len as usize;
+            if ehdr.magic != VMAIL_MAGIC
+                || ehdr.version != VMAIL_VERSION
+                || ehdr.security_mode != VMAIL_MODE_LOCAL_SEALED
+                || clen < 2
+                || clen > VMAIL_MAX_CIPHER_LEN
+                || VmailEnvelopeHeader::SIZE + clen != elen
+                || !valid_mailbox_id(id_slice(&ehdr.sender))
+                || !valid_mailbox_id(id_slice(&ehdr.recipient))
+                || compute_envelope_crc32(&ehdr, &env_slice[VmailEnvelopeHeader::SIZE..])
+                    != ehdr.envelope_crc32
+            {
+                continue;
+            }
+            jhdr.next_retry_ms = 0; // Ready immediately after reboot/recovery
+            self.outbox[qslot].used = true;
+            self.outbox[qslot].hdr = jhdr;
+            self.outbox[qslot].sender = ehdr.sender;
+            self.outbox[qslot].env[..elen].copy_from_slice(env_slice);
+            qslot += 1;
+            if file_jid >= self.next_job_id {
+                self.next_job_id = file_jid.saturating_add(1);
+            }
+        }
+        if self.next_job_id == 0 || self.next_job_id > VMAIL_MAX_MSG_ID {
+            self.next_job_id = 1;
+        }
+    }
+
+    fn persist_outbox_slot(&self, slot: usize) -> Result<(), i64> {
+        let job = &self.outbox[slot];
+        let elen = job.hdr.env_len as usize;
+        let total = QUEUE_FILE_HDR + VmailPeerJobHeader::SIZE + elen;
+        let wbuf = unsafe { &mut *addr_of_mut!(WORK_PEER_BUF) };
+        wbuf[0..4].copy_from_slice(&QUEUE_MAGIC);
+        wr_u32(wbuf, 8, total as u32);
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                (&job.hdr as *const VmailPeerJobHeader) as *const u8,
+                wbuf[QUEUE_FILE_HDR..].as_mut_ptr(),
+                VmailPeerJobHeader::SIZE,
+            );
+        }
+        wbuf[QUEUE_FILE_HDR + VmailPeerJobHeader::SIZE..total].copy_from_slice(&job.env[..elen]);
+        let c = crc32(&wbuf[QUEUE_FILE_HDR..total]);
+        wr_u32(wbuf, 4, c);
+        let mut pbuf = [0u8; 24];
+        let path = format_queue_path(job.hdr.job_id, &mut pbuf);
+        let res = self.vfs_write_file_from_buf(path, &wbuf[..total]);
+        wipe_slice(&mut wbuf[..total]);
+        res
+    }
+
+    fn wipe_and_unlink_queue(&mut self, slot: usize) {
+        let jid = self.outbox[slot].hdr.job_id;
+        let elen = self.outbox[slot].hdr.env_len as usize;
+        let wipe_len = (QUEUE_FILE_HDR + VmailPeerJobHeader::SIZE + elen)
+            .min(QUEUE_FILE_HDR + VMAIL_MAX_PEER_JOB_LEN);
+        let mut pbuf = [0u8; 24];
+        let path = format_queue_path(jid, &mut pbuf);
+        let wbuf = unsafe { &mut *addr_of_mut!(WORK_PEER_BUF) };
+        wipe_slice(&mut wbuf[..wipe_len]);
+        let _ = self.vfs_write_file_from_buf(path, &wbuf[..wipe_len]);
+        let _ = vfs_unlink(self.vfs_ep, path);
+        let _ = vfs_sync(self.vfs_ep);
+        wipe_slice(&mut self.outbox[slot].env);
+        self.outbox[slot] = OutboxJob::empty();
     }
 
     /// Find (or allocate) the abuse-guard slot for a live caller PID.
@@ -673,7 +901,7 @@ impl VmailState {
             next_msg_id: self.next_msg_id,
             security_mode: VMAIL_MODE_LOCAL_SEALED,
             storage_ok: if self.storage_ok { 1 } else { 0 },
-            network_online: 0, // Honest Foundation 0.0.5 local-only boundary
+            network_online: if vmail_net_is_online() { 1 } else { 0 },
             owner_pid: self.owner_pid,
             _pad: 0,
         };
@@ -909,6 +1137,8 @@ impl VmailState {
         self.vfs_write_file_from_buf(path, &work[..total])?;
 
         self.next_msg_id = if msg_id >= VMAIL_MAX_MSG_ID { 1 } else { msg_id + 1 };
+        let mut tag_prefix = [0u8; 8];
+        tag_prefix.copy_from_slice(&hdr.auth_tag[..8]);
         self.messages[slot] = MsgIndex {
             used: true,
             msg_id,
@@ -917,7 +1147,10 @@ impl VmailState {
             security_mode: hdr.security_mode,
             sender: hdr.sender,
             recipient: hdr.recipient,
+            nonce: hdr.nonce,
+            tag_prefix,
         };
+        wipe_slice(&mut work[..total]);
         Ok(msg_id)
     }
 
@@ -1185,6 +1418,507 @@ impl VmailState {
         }
         Ok(n)
     }
+
+    fn outbox_pending_count(&self) -> u32 {
+        let mut n = 0u32;
+        for j in self.outbox.iter() {
+            if j.used {
+                n += 1;
+            }
+        }
+        n
+    }
+
+    fn handle_peer_send_shm(
+        &mut self,
+        sender_pid: u32,
+        shm_cap: u32,
+        len: u32,
+    ) -> Result<u32, i64> {
+        if shm_cap == CAP_NONE {
+            return Err(E_BADCAP);
+        }
+        let total = len as usize;
+        if total < VmailPeerJobHeader::SIZE + VmailEnvelopeHeader::SIZE
+            || total > VMAIL_MAX_PEER_JOB_LEN
+        {
+            let _ = cap_close(shm_cap);
+            return Err(E_INVAL);
+        }
+        let Some(caller_bi) = self.find_session_box(sender_pid) else {
+            let _ = cap_close(shm_cap);
+            return Err(E_PERM);
+        };
+        if !self.storage_ok {
+            let _ = cap_close(shm_cap);
+            return Err(E_IO);
+        }
+        let mut sinfo = ShmInfo::empty();
+        if shm_info(shm_cap, &mut sinfo) != E_OK || (sinfo.size_bytes as usize) < total {
+            let _ = cap_close(shm_cap);
+            return Err(E_BADCAP);
+        }
+        let va = shm_map(shm_cap, 0, SHM_MAP_READ);
+        if va < 0 {
+            let _ = cap_close(shm_cap);
+            return Err(va);
+        }
+        let wbuf = unsafe { &mut *addr_of_mut!(WORK_PEER_BUF) };
+        unsafe {
+            core::ptr::copy_nonoverlapping(va as *const u8, wbuf.as_mut_ptr(), total);
+        }
+        let _ = shm_unmap(va as usize);
+        let _ = cap_close(shm_cap);
+
+        let mut jhdr = VmailPeerJobHeader::empty();
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                wbuf.as_ptr(),
+                (&mut jhdr as *mut VmailPeerJobHeader) as *mut u8,
+                VmailPeerJobHeader::SIZE,
+            );
+        }
+        let elen = jhdr.env_len as usize;
+        let slen = jhdr.sni_len as usize;
+        if jhdr.peer_ip == [0; 4]
+            || jhdr.peer_port == 0
+            || slen == 0
+            || slen > VMAIL_MAX_SNI_LEN
+            || !valid_sni(&jhdr.sni[..slen])
+            || VmailPeerJobHeader::SIZE + elen != total
+            || elen < VmailEnvelopeHeader::SIZE
+            || elen > VMAIL_MAX_ENVELOPE_LEN
+        {
+            wipe_slice(&mut wbuf[..total]);
+            return Err(E_INVAL);
+        }
+
+        let env_slice = &mut wbuf[VmailPeerJobHeader::SIZE..total];
+        let mut ehdr = VmailEnvelopeHeader::empty();
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                env_slice.as_ptr(),
+                (&mut ehdr as *mut VmailEnvelopeHeader) as *mut u8,
+                VmailEnvelopeHeader::SIZE,
+            );
+        }
+        if ehdr.magic != VMAIL_MAGIC
+            || ehdr.version != VMAIL_VERSION
+            || ehdr.security_mode != VMAIL_MODE_LOCAL_SEALED
+        {
+            wipe_slice(&mut wbuf[..total]);
+            return Err(E_INVAL);
+        }
+        let clen = ehdr.cipher_len as usize;
+        if clen < 2
+            || clen > VMAIL_MAX_CIPHER_LEN
+            || VmailEnvelopeHeader::SIZE + clen != elen
+            || compute_envelope_crc32(&ehdr, &env_slice[VmailEnvelopeHeader::SIZE..])
+                != ehdr.envelope_crc32
+        {
+            wipe_slice(&mut wbuf[..total]);
+            return Err(E_INVAL);
+        }
+        let sender_id = id_slice(&ehdr.sender);
+        if sender_id != self.boxes[caller_bi].name_bytes() {
+            wipe_slice(&mut wbuf[..total]);
+            return Err(E_PERM);
+        }
+        if !valid_mailbox_id(id_slice(&ehdr.recipient)) {
+            wipe_slice(&mut wbuf[..total]);
+            return Err(E_INVAL);
+        }
+
+        let mut sender_q = 0usize;
+        for q in self.outbox.iter() {
+            if q.used && id_slice(&q.sender) == sender_id {
+                sender_q += 1;
+            }
+        }
+        if sender_q >= MAX_OUTBOX_PER_SENDER {
+            wipe_slice(&mut wbuf[..total]);
+            return Err(E_NOSPC);
+        }
+        let mut qslot = None;
+        for i in 0..MAX_OUTBOX {
+            if !self.outbox[i].used {
+                qslot = Some(i);
+                break;
+            }
+        }
+        let Some(slot) = qslot else {
+            wipe_slice(&mut wbuf[..total]);
+            return Err(E_NOSPC);
+        };
+        let q_ref = &self.outbox;
+        let Some(job_id) = next_free_msg_id(self.next_job_id, |id| {
+            q_ref.iter().any(|q| q.used && q.hdr.job_id == id)
+        }) else {
+            wipe_slice(&mut wbuf[..total]);
+            return Err(E_NOSPC);
+        };
+
+        if (ehdr.flags & VMAIL_FLAG_SEALED) == 0 || (ehdr.flags & VMAIL_FLAG_TLS_PEER) == 0 {
+            wipe_slice(&mut wbuf[..total]);
+            return Err(E_INVAL);
+        }
+        ehdr.timestamp_ms = uptime_ms();
+        ehdr.envelope_crc32 =
+            compute_envelope_crc32(&ehdr, &env_slice[VmailEnvelopeHeader::SIZE..]);
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                (&ehdr as *const VmailEnvelopeHeader) as *const u8,
+                env_slice.as_mut_ptr(),
+                VmailEnvelopeHeader::SIZE,
+            );
+        }
+
+        jhdr.job_id = job_id;
+        jhdr.attempts = 0;
+        jhdr.next_retry_ms = 0;
+        jhdr.flags = VMAIL_FLAG_TLS_PEER;
+        self.outbox[slot].used = true;
+        self.outbox[slot].hdr = jhdr;
+        self.outbox[slot].sender = ehdr.sender;
+        self.outbox[slot].env[..elen].copy_from_slice(env_slice);
+        wipe_slice(&mut wbuf[..total]);
+
+        if let Err(e) = self.persist_outbox_slot(slot) {
+            wipe_slice(&mut self.outbox[slot].env);
+            self.outbox[slot] = OutboxJob::empty();
+            return Err(e);
+        }
+        self.next_job_id = if job_id >= VMAIL_MAX_MSG_ID {
+            1
+        } else {
+            job_id + 1
+        };
+        Ok(job_id)
+    }
+
+    fn handle_peer_outbox_stat(&self, out: &mut IpcMsg) {
+        let st = VmailPeerStats {
+            pending: self.outbox_pending_count(),
+            delivered: self.peer_delivered,
+            failed_perm: self.peer_failed_perm,
+            tls_online: if vmail_net_is_online() { 1 } else { 0 },
+            tx_bytes: self.peer_tx_bytes,
+            rx_bytes: self.peer_rx_bytes,
+            tls_rejects: self.peer_tls_rejects,
+        };
+        out.tag = 0;
+        out.len = VmailPeerStats::SIZE as u32;
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                (&st as *const VmailPeerStats) as *const u8,
+                out.data.as_mut_ptr(),
+                VmailPeerStats::SIZE,
+            );
+        }
+    }
+
+    fn handle_peer_outbox_list(
+        &mut self,
+        sender_pid: u32,
+        req_idx: u32,
+        out: &mut IpcMsg,
+    ) -> i64 {
+        let Some(caller_bi) = self.find_session_box(sender_pid) else {
+            return E_PERM;
+        };
+        let caller_name = self.boxes[caller_bi].name_bytes();
+        let mut seen = 0u32;
+        for q in self.outbox.iter() {
+            if q.used && id_slice(&q.sender) == caller_name {
+                if seen == req_idx {
+                    out.tag = 0;
+                    wr_u32(&mut out.data, 0, q.hdr.job_id);
+                    wr_u32(&mut out.data, 4, q.hdr.attempts);
+                    out.data[8..12].copy_from_slice(&q.hdr.peer_ip);
+                    out.data[12..14].copy_from_slice(&q.hdr.peer_port.to_le_bytes());
+                    out.data[14..16].copy_from_slice(&q.hdr.sni_len.to_le_bytes());
+                    let sl = (q.hdr.sni_len as usize).min(24);
+                    out.data[16..16 + sl].copy_from_slice(&q.hdr.sni[..sl]);
+                    out.len = 40;
+                    return E_OK;
+                }
+                seen += 1;
+            }
+        }
+        E_NOTFOUND
+    }
+
+    fn handle_peer_queue_pull(
+        &self,
+        sender_pid: u32,
+        max_len: u32,
+        shm_cap: u32,
+    ) -> Result<u32, i64> {
+        if !is_vmail_net_pid(sender_pid) {
+            if shm_cap != CAP_NONE {
+                let _ = cap_close(shm_cap);
+            }
+            return Err(E_PERM);
+        }
+        if shm_cap == CAP_NONE {
+            return Err(E_BADCAP);
+        }
+        let now = uptime_ms();
+        let mut pick: Option<usize> = None;
+        for i in 0..MAX_OUTBOX {
+            let q = &self.outbox[i];
+            if q.used && q.hdr.attempts < MAX_OUTBOX_ATTEMPTS && now >= q.hdr.next_retry_ms {
+                let better = match pick {
+                    None => true,
+                    Some(pi) => q.hdr.next_retry_ms < self.outbox[pi].hdr.next_retry_ms,
+                };
+                if better {
+                    pick = Some(i);
+                }
+            }
+        }
+        let Some(slot) = pick else {
+            let _ = cap_close(shm_cap);
+            return Err(E_NOTFOUND);
+        };
+        let q = &self.outbox[slot];
+        let elen = q.hdr.env_len as usize;
+        let total = VmailPeerJobHeader::SIZE + elen;
+        if total > max_len as usize {
+            let _ = cap_close(shm_cap);
+            return Err(E_INVAL);
+        }
+        let mut sinfo = ShmInfo::empty();
+        if shm_info(shm_cap, &mut sinfo) != E_OK || (sinfo.size_bytes as usize) < total {
+            let _ = cap_close(shm_cap);
+            return Err(E_BADCAP);
+        }
+        let va = shm_map(shm_cap, 0, SHM_MAP_READ | SHM_MAP_WRITE);
+        if va < 0 {
+            let _ = cap_close(shm_cap);
+            return Err(va);
+        }
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                (&q.hdr as *const VmailPeerJobHeader) as *const u8,
+                va as *mut u8,
+                VmailPeerJobHeader::SIZE,
+            );
+            core::ptr::copy_nonoverlapping(
+                q.env.as_ptr(),
+                (va as usize + VmailPeerJobHeader::SIZE) as *mut u8,
+                elen,
+            );
+        }
+        let _ = shm_unmap(va as usize);
+        let _ = cap_close(shm_cap);
+        Ok(total as u32)
+    }
+
+    fn handle_peer_queue_ack(&mut self, sender_pid: u32, job_id: u32, bytes_tx: u32) -> i64 {
+        if !is_vmail_net_pid(sender_pid) {
+            return E_PERM;
+        }
+        for i in 0..MAX_OUTBOX {
+            if self.outbox[i].used && self.outbox[i].hdr.job_id == job_id {
+                self.wipe_and_unlink_queue(i);
+                self.peer_delivered = self.peer_delivered.saturating_add(1);
+                self.peer_tx_bytes = self.peer_tx_bytes.saturating_add(bytes_tx);
+                return E_OK;
+            }
+        }
+        E_NOTFOUND
+    }
+
+    fn handle_peer_queue_nack(
+        &mut self,
+        sender_pid: u32,
+        job_id: u32,
+        is_tls_reject: u32,
+    ) -> Result<u32, i64> {
+        if !is_vmail_net_pid(sender_pid) {
+            return Err(E_PERM);
+        }
+        if is_tls_reject != 0 {
+            self.peer_tls_rejects = self.peer_tls_rejects.saturating_add(1);
+            for i in 0..MAX_OUTBOX {
+                if self.outbox[i].used && self.outbox[i].hdr.job_id == job_id {
+                    self.wipe_and_unlink_queue(i);
+                    self.peer_failed_perm = self.peer_failed_perm.saturating_add(1);
+                    return Ok(1);
+                }
+            }
+            return Err(E_NOTFOUND);
+        }
+        let now = uptime_ms();
+        for i in 0..MAX_OUTBOX {
+            if self.outbox[i].used && self.outbox[i].hdr.job_id == job_id {
+                self.outbox[i].hdr.attempts = self.outbox[i].hdr.attempts.saturating_add(1);
+                let att = self.outbox[i].hdr.attempts;
+                if att >= MAX_OUTBOX_ATTEMPTS {
+                    self.wipe_and_unlink_queue(i);
+                    self.peer_failed_perm = self.peer_failed_perm.saturating_add(1);
+                    return Ok(att);
+                }
+                let backoff = 800u64 << (att.saturating_sub(1)).min(3);
+                self.outbox[i].hdr.next_retry_ms = now.saturating_add(backoff);
+                let _ = self.persist_outbox_slot(i);
+                return Ok(att);
+            }
+        }
+        Err(E_NOTFOUND)
+    }
+
+    fn handle_peer_deliver_inbound(
+        &mut self,
+        sender_pid: u32,
+        shm_cap: u32,
+        len: u32,
+        bytes_rx: u32,
+    ) -> Result<u32, i64> {
+        if !is_vmail_net_pid(sender_pid) {
+            if shm_cap != CAP_NONE {
+                let _ = cap_close(shm_cap);
+            }
+            return Err(E_PERM);
+        }
+        if shm_cap == CAP_NONE {
+            return Err(E_BADCAP);
+        }
+        let total = len as usize;
+        if total < VmailEnvelopeHeader::SIZE || total > VMAIL_MAX_ENVELOPE_LEN {
+            let _ = cap_close(shm_cap);
+            return Err(E_INVAL);
+        }
+        if !self.storage_ok {
+            let _ = cap_close(shm_cap);
+            return Err(E_IO);
+        }
+        let mut sinfo = ShmInfo::empty();
+        if shm_info(shm_cap, &mut sinfo) != E_OK || (sinfo.size_bytes as usize) < total {
+            let _ = cap_close(shm_cap);
+            return Err(E_BADCAP);
+        }
+        let va = shm_map(shm_cap, 0, SHM_MAP_READ);
+        if va < 0 {
+            let _ = cap_close(shm_cap);
+            return Err(va);
+        }
+        let work = unsafe { &mut *addr_of_mut!(WORK_BUF) };
+        unsafe {
+            core::ptr::copy_nonoverlapping(va as *const u8, work.as_mut_ptr(), total);
+        }
+        let _ = shm_unmap(va as usize);
+        let _ = cap_close(shm_cap);
+
+        let mut hdr = VmailEnvelopeHeader::empty();
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                work.as_ptr(),
+                (&mut hdr as *mut VmailEnvelopeHeader) as *mut u8,
+                VmailEnvelopeHeader::SIZE,
+            );
+        }
+        if hdr.magic != VMAIL_MAGIC
+            || hdr.version != VMAIL_VERSION
+            || hdr.security_mode != VMAIL_MODE_LOCAL_SEALED
+            || (hdr.flags & VMAIL_FLAG_SEALED) == 0
+        {
+            wipe_slice(&mut work[..total]);
+            return Err(E_INVAL);
+        }
+        let clen = hdr.cipher_len as usize;
+        if clen < 2
+            || clen > VMAIL_MAX_CIPHER_LEN
+            || VmailEnvelopeHeader::SIZE + clen != total
+            || compute_envelope_crc32(&hdr, &work[VmailEnvelopeHeader::SIZE..total])
+                != hdr.envelope_crc32
+        {
+            wipe_slice(&mut work[..total]);
+            return Err(E_INVAL);
+        }
+        let sender_id = id_slice(&hdr.sender);
+        let recip_id = id_slice(&hdr.recipient);
+        if !valid_mailbox_id(sender_id)
+            || !valid_mailbox_id(recip_id)
+            || self.find_box(recip_id).is_none()
+        {
+            wipe_slice(&mut work[..total]);
+            return Err(E_NOTFOUND);
+        }
+
+        // Idempotent deduplication: if network dropped before VMOK reached sender and sender
+        // retried the identical sealed envelope, return the existing msg_id without duplicating.
+        let mut tag_prefix = [0u8; 8];
+        tag_prefix.copy_from_slice(&hdr.auth_tag[..8]);
+        for m in self.messages.iter() {
+            if m.used
+                && id_slice(&m.sender) == sender_id
+                && id_slice(&m.recipient) == recip_id
+                && m.nonce == hdr.nonce
+                && m.tag_prefix == tag_prefix
+            {
+                wipe_slice(&mut work[..total]);
+                return Ok(m.msg_id);
+            }
+        }
+
+        let mut msg_slot = None;
+        for i in 0..MAX_MESSAGES {
+            if !self.messages[i].used {
+                msg_slot = Some(i);
+                break;
+            }
+        }
+        let Some(slot) = msg_slot else {
+            wipe_slice(&mut work[..total]);
+            return Err(E_NOSPC);
+        };
+        let msgs_ref = &self.messages;
+        let Some(msg_id) = next_free_msg_id(self.next_msg_id, |id| {
+            msgs_ref.iter().any(|m| m.used && m.msg_id == id)
+        }) else {
+            wipe_slice(&mut work[..total]);
+            return Err(E_NOSPC);
+        };
+        let ts = uptime_ms();
+        hdr.msg_id = msg_id;
+        hdr.timestamp_ms = ts;
+        hdr.flags = VMAIL_FLAG_SEALED | VMAIL_FLAG_TLS_PEER;
+        hdr.envelope_crc32 =
+            compute_envelope_crc32(&hdr, &work[VmailEnvelopeHeader::SIZE..total]);
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                (&hdr as *const VmailEnvelopeHeader) as *const u8,
+                work.as_mut_ptr(),
+                VmailEnvelopeHeader::SIZE,
+            );
+        }
+        let mut pbuf = [0u8; 24];
+        let path = format_msg_path(msg_id, &mut pbuf);
+        let wres = self.vfs_write_file_from_buf(path, &work[..total]);
+        wipe_slice(&mut work[..total]);
+        wres?;
+
+        self.next_msg_id = if msg_id >= VMAIL_MAX_MSG_ID {
+            1
+        } else {
+            msg_id + 1
+        };
+        self.messages[slot] = MsgIndex {
+            used: true,
+            msg_id,
+            timestamp_ms: ts,
+            cipher_len: hdr.cipher_len,
+            security_mode: hdr.security_mode,
+            sender: hdr.sender,
+            recipient: hdr.recipient,
+            nonce: hdr.nonce,
+            tag_prefix,
+        };
+        self.peer_rx_bytes = self.peer_rx_bytes.saturating_add(bytes_rx);
+        Ok(msg_id)
+    }
 }
 
 #[no_mangle]
@@ -1212,6 +1946,7 @@ pub extern "C" fn _start() -> ! {
     if st.storage_ok {
         st.load_boxes();
         st.scan_messages();
+        st.scan_outbox();
     }
 
     print("[svc:vmail] online pid=");
@@ -1350,6 +2085,132 @@ pub extern "C" fn _start() -> ! {
                     let mut l = Line::new("vmail: delete ok id=");
                     l.n(msg_id as u64).s(" by=").n(req.sender_pid as u64);
                     st.vlog(LOG_LEVEL_INFO, &l);
+                }
+            }
+            VMAIL_OP_PEER_SEND_SHM => {
+                let len = rd_u32(&req.data, 0);
+                match st.handle_peer_send_shm(req.sender_pid, req.cap, len) {
+                    Ok(job_id) => {
+                        rep.tag = 0;
+                        wr_u32(&mut rep.data, 0, job_id);
+                        rep.len = 4;
+                        let mut l = Line::new("vmail: peer q job=");
+                        l.n(job_id as u64).s(" by=").n(req.sender_pid as u64);
+                        st.vlog(LOG_LEVEL_INFO, &l);
+                    }
+                    Err(e) => {
+                        rep.tag = e as u64;
+                        let mut l = Line::new("vmail: peer deny by=");
+                        l.n(req.sender_pid as u64).s(" rc=").i(e);
+                        st.vlog(LOG_LEVEL_WARN, &l);
+                    }
+                }
+            }
+            VMAIL_OP_PEER_OUTBOX_STAT => {
+                if req.cap != CAP_NONE {
+                    let _ = cap_close(req.cap);
+                }
+                st.handle_peer_outbox_stat(&mut rep);
+            }
+            VMAIL_OP_PEER_OUTBOX_LIST => {
+                if req.cap != CAP_NONE {
+                    let _ = cap_close(req.cap);
+                }
+                let idx = rd_u32(&req.data, 0);
+                let rc = st.handle_peer_outbox_list(req.sender_pid, idx, &mut rep);
+                if rc != E_OK {
+                    rep.tag = rc as u64;
+                }
+            }
+            VMAIL_OP_PEER_QUEUE_PULL => {
+                let max_len = rd_u32(&req.data, 0);
+                match st.handle_peer_queue_pull(req.sender_pid, max_len, req.cap) {
+                    Ok(n) => {
+                        rep.tag = 0;
+                        wr_u32(&mut rep.data, 0, n);
+                        rep.len = 4;
+                    }
+                    Err(e) => {
+                        rep.tag = e as u64;
+                    }
+                }
+            }
+            VMAIL_OP_PEER_QUEUE_ACK => {
+                if req.cap != CAP_NONE {
+                    let _ = cap_close(req.cap);
+                }
+                let job_id = rd_u32(&req.data, 0);
+                let remote_id = rd_u32(&req.data, 4);
+                let bytes_tx = rd_u32(&req.data, 8);
+                let rc = st.handle_peer_queue_ack(req.sender_pid, job_id, bytes_tx);
+                rep.tag = rc as u64;
+                if rc == E_OK {
+                    let mut l = Line::new("vmail: tx_tls ok job=");
+                    l.n(job_id as u64).s(" rid=").n(remote_id as u64);
+                    st.vlog(LOG_LEVEL_INFO, &l);
+                }
+            }
+            VMAIL_OP_PEER_QUEUE_NACK => {
+                if req.cap != CAP_NONE {
+                    let _ = cap_close(req.cap);
+                }
+                let job_id = rd_u32(&req.data, 0);
+                let err_i = rd_u32(&req.data, 4) as i32 as i64;
+                let is_tls_rej = rd_u32(&req.data, 8);
+                match st.handle_peer_queue_nack(req.sender_pid, job_id, is_tls_rej) {
+                    Ok(att) => {
+                        rep.tag = 0;
+                        let mut l = Line::new(if is_tls_rej != 0 {
+                            "vmail: tls_tx rej job="
+                        } else {
+                            "vmail: tx_tls retry job="
+                        });
+                        l.n(job_id as u64).s(" n=").n(att as u64).s(" e=").i(err_i);
+                        st.vlog(LOG_LEVEL_WARN, &l);
+                    }
+                    Err(e) => {
+                        rep.tag = e as u64;
+                    }
+                }
+            }
+            VMAIL_OP_PEER_DELIVER_INBOUND => {
+                let len = rd_u32(&req.data, 0);
+                let bytes_rx = rd_u32(&req.data, 4);
+                match st.handle_peer_deliver_inbound(req.sender_pid, req.cap, len, bytes_rx) {
+                    Ok(msg_id) => {
+                        rep.tag = 0;
+                        wr_u32(&mut rep.data, 0, msg_id);
+                        rep.len = 4;
+                        let mut l = Line::new("vmail: rx_tls ok id=");
+                        l.n(msg_id as u64).s(" sz=").n(len as u64);
+                        st.vlog(LOG_LEVEL_INFO, &l);
+                    }
+                    Err(e) => {
+                        rep.tag = e as u64;
+                        let mut l = Line::new("vmail: rx_tls deny rc=");
+                        l.i(e);
+                        st.vlog(LOG_LEVEL_WARN, &l);
+                    }
+                }
+            }
+            VMAIL_OP_PEER_TLS_REJECT => {
+                if req.cap != CAP_NONE {
+                    let _ = cap_close(req.cap);
+                }
+                if !is_vmail_net_pid(req.sender_pid) {
+                    rep.tag = E_PERM as u64;
+                } else {
+                    let dir_in = rd_u32(&req.data, 0) != 0;
+                    let err_i = rd_u32(&req.data, 4) as i32 as i64;
+                    st.peer_tls_rejects = st.peer_tls_rejects.saturating_add(1);
+                    let mut l = Line::new(if dir_in {
+                        "vmail: tls_rx rej rc="
+                    } else {
+                        "vmail: tls_tx rej rc="
+                    });
+                    l.i(err_i);
+                    st.vlog(LOG_LEVEL_WARN, &l);
+                    rep.tag = E_OK as u64;
                 }
             }
             _ => {

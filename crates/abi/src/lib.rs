@@ -548,10 +548,27 @@ pub const VMAIL_OP_NET_INFO: u64 = 9;          // [] -> VmailNetInfo (24B)
 pub const VMAIL_OP_NET_SYNTH_SEND: u64 = 10;   // [transport: u8, ip: 4B, port_be: 2B, len: u32] + cap=SHM(R)
 pub const VMAIL_OP_NET_SYNTH_RECV: u64 = 11;   // [transport: u8, port_be: 2B, tmo_le: u16] + cap=SHM(RW) -> [len: u32]
 
+/// Native TLS 1.3 peer-to-peer V-Mail transport opcodes (Task 6).
+/// Client sealing remains pre-shared passphrase Encrypt-then-MAC (`VMAIL_MODE_LOCAL_SEALED` +
+/// `VMAIL_FLAG_TLS_PEER`), transported strictly over authenticated TLS 1.3 (`svc_vmail_net`).
+/// Does NOT claim asymmetric HPKE/MLS E2EE (`VMAIL_MODE_TREATY_HPKE_MLS` remains `E_NOSYS`).
+pub const VMAIL_OP_PEER_SEND_SHM: u64 = 12;        // [len: u32] + cap=SHM(R: VmailPeerJobHeader + VML1) -> [job_id: u32]
+pub const VMAIL_OP_PEER_OUTBOX_STAT: u64 = 13;     // [] -> 28B [pending, delivered, failed_perm, tls_online, tx_bytes, rx_bytes, tls_rejects]
+pub const VMAIL_OP_PEER_QUEUE_PULL: u64 = 14;      // [max_len: u32] + cap=SHM(RW) -> [total_len: u32] (svc_vmail_net ONLY)
+pub const VMAIL_OP_PEER_QUEUE_ACK: u64 = 15;       // [job_id: u32, remote_msg_id: u32, bytes_tx: u32] (svc_vmail_net ONLY)
+pub const VMAIL_OP_PEER_QUEUE_NACK: u64 = 16;      // [job_id: u32, err_i32: u32, is_tls_reject: u32] (svc_vmail_net ONLY)
+pub const VMAIL_OP_PEER_DELIVER_INBOUND: u64 = 17; // [len: u32, bytes_rx: u32] + cap=SHM(R: VML1) -> [msg_id: u32] (svc_vmail_net ONLY)
+pub const VMAIL_OP_PEER_OUTBOX_LIST: u64 = 18;     // [idx: u32] -> [job_id, attempts, peer_ip, peer_port, sni_len, sni[..24]]
+pub const VMAIL_OP_PEER_TLS_REJECT: u64 = 19;      // [dir: u32, err_i32: u32] (svc_vmail_net ONLY: records TLS rejection metric)
+
+pub const VMAIL_NET_OP_STATUS: u64 = 1;            // [] -> VmailNetDaemonStatus (32B)
+pub const VMAIL_NET_OP_FLUSH: u64 = 2;             // [] -> triggers immediate outbox pump
+pub const VMAIL_PEER_DEFAULT_PORT: u16 = 7525;
+
 pub const VMAIL_TRANSPORT_LOCAL_OFFLINE: u8 = 0;
 pub const VMAIL_TRANSPORT_EXP_UDP: u8 = 1;
 pub const VMAIL_TRANSPORT_EXP_TCP: u8 = 2;
-pub const VMAIL_TRANSPORT_TLS: u8 = 3;         // Reserved -> E_NOSYS
+pub const VMAIL_TRANSPORT_TLS: u8 = 3;         // Reserved on SYNTH path -> E_NOSYS
 pub const VMAIL_TRANSPORT_FEDERATION: u8 = 4;  // Reserved -> E_NOSYS
 
 /// Mandatory magic header for synthetic plaintext transport tests (prevents real user mail over plaintext).
@@ -559,6 +576,8 @@ pub const VMAIL_SYNTH_MAGIC: [u8; 8] = *b"VMSYNTH1";
 
 pub const VMAIL_FLAG_SEALED: u32 = 1 << 0;
 pub const VMAIL_FLAG_OFFLINE_LOCAL: u32 = 1 << 1;
+pub const VMAIL_FLAG_TLS_PEER: u32 = 1 << 2;
+pub const VMAIL_MAX_SNI_LEN: usize = 64;
 
 pub const VMAIL_MAX_ID_LEN: usize = 24;
 pub const VMAIL_MAX_SUBJECT_LEN: usize = 64;
@@ -661,4 +680,96 @@ impl VmailStatus {
         }
     }
 }
+
+/// Header describing a queued or active peer-to-peer V-Mail delivery job over TLS 1.3 (96 bytes).
+/// Stored at the beginning of a V-SHM buffer followed immediately by `env_len` bytes of `VML1`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VmailPeerJobHeader {
+    pub job_id: u32,
+    pub attempts: u32,
+    pub next_retry_ms: u64,
+    pub peer_ip: [u8; 4],
+    pub peer_port: u16,
+    pub sni_len: u16,
+    pub env_len: u32,
+    pub flags: u32,
+    pub sni: [u8; VMAIL_MAX_SNI_LEN],
+}
+
+impl VmailPeerJobHeader {
+    pub const SIZE: usize = core::mem::size_of::<Self>();
+    pub const fn empty() -> Self {
+        Self {
+            job_id: 0,
+            attempts: 0,
+            next_retry_ms: 0,
+            peer_ip: [0; 4],
+            peer_port: 0,
+            sni_len: 0,
+            env_len: 0,
+            flags: 0,
+            sni: [0; VMAIL_MAX_SNI_LEN],
+        }
+    }
+}
+
+pub const VMAIL_MAX_PEER_JOB_LEN: usize = VmailPeerJobHeader::SIZE + VMAIL_MAX_ENVELOPE_LEN;
+
+/// Inline 28-byte summary returned by `VMAIL_OP_PEER_OUTBOX_STAT`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VmailPeerStats {
+    pub pending: u32,
+    pub delivered: u32,
+    pub failed_perm: u32,
+    pub tls_online: u32,
+    pub tx_bytes: u32,
+    pub rx_bytes: u32,
+    pub tls_rejects: u32,
+}
+
+impl VmailPeerStats {
+    pub const SIZE: usize = core::mem::size_of::<Self>();
+    pub const fn empty() -> Self {
+        Self {
+            pending: 0,
+            delivered: 0,
+            failed_perm: 0,
+            tls_online: 0,
+            tx_bytes: 0,
+            rx_bytes: 0,
+            tls_rejects: 0,
+        }
+    }
+}
+
+/// Inline 28-byte status returned by `"veltrix.vmail.net"` (`VMAIL_NET_OP_STATUS`).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VmailNetDaemonStatus {
+    pub tls_ready: u32,
+    pub listen_port: u32,
+    pub tx_ok: u32,
+    pub rx_ok: u32,
+    pub tls_rejects: u32,
+    pub heap_live: u32,
+    pub heap_peak: u32,
+}
+
+impl VmailNetDaemonStatus {
+    pub const SIZE: usize = core::mem::size_of::<Self>();
+    pub const fn empty() -> Self {
+        Self {
+            tls_ready: 0,
+            listen_port: 0,
+            tx_ok: 0,
+            rx_ok: 0,
+            tls_rejects: 0,
+            heap_live: 0,
+            heap_peak: 0,
+        }
+    }
+}
+
 

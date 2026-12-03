@@ -1265,6 +1265,316 @@ pub fn vmail_delete(vmail_ep: u32, msg_id: u32) -> i64 {
     }
 }
 
+pub fn vmail_peer_send_envelope(
+    vmail_ep: u32,
+    peer_ip: [u8; 4],
+    peer_port: u16,
+    sni: &str,
+    envelope: &[u8],
+) -> Result<u32, i64> {
+    let sni_b = sni.as_bytes();
+    if sni_b.is_empty()
+        || sni_b.len() > VMAIL_MAX_SNI_LEN
+        || envelope.is_empty()
+        || envelope.len() > VMAIL_MAX_ENVELOPE_LEN
+    {
+        return Err(E_INVAL);
+    }
+    let total = VmailPeerJobHeader::SIZE + envelope.len();
+    let shm = shm_create(total);
+    if shm < 0 {
+        return Err(shm);
+    }
+    let shm_cap = shm as u32;
+    let va = shm_map(shm_cap, 0, SHM_MAP_READ | SHM_MAP_WRITE);
+    if va < 0 {
+        let _ = cap_close(shm_cap);
+        return Err(va);
+    }
+    let mut hdr = VmailPeerJobHeader::empty();
+    hdr.peer_ip = peer_ip;
+    hdr.peer_port = peer_port;
+    hdr.sni_len = sni_b.len() as u16;
+    hdr.env_len = envelope.len() as u32;
+    hdr.sni[..sni_b.len()].copy_from_slice(sni_b);
+    unsafe {
+        core::ptr::copy_nonoverlapping(
+            (&hdr as *const VmailPeerJobHeader) as *const u8,
+            va as *mut u8,
+            VmailPeerJobHeader::SIZE,
+        );
+        core::ptr::copy_nonoverlapping(
+            envelope.as_ptr(),
+            (va as usize + VmailPeerJobHeader::SIZE) as *mut u8,
+            envelope.len(),
+        );
+    }
+    let _ = shm_unmap(va as usize);
+
+    let ro_cap = cap_derive(shm_cap, RIGHT_SHM_READ | RIGHT_GRANT);
+    let _ = cap_close(shm_cap);
+    let tx_cap = if ro_cap > 0 { ro_cap as u32 } else { return Err(ro_cap) };
+
+    let mut req = IpcMsg::empty();
+    req.tag = VMAIL_OP_PEER_SEND_SHM;
+    req.cap = tx_cap;
+    req.len = 4;
+    req.data[0..4].copy_from_slice(&(total as u32).to_le_bytes());
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(vmail_ep, &req, &mut rep);
+    if rc < 0 {
+        let _ = cap_close(tx_cap);
+        return Err(rc);
+    }
+    if rep.tag != 0 {
+        return Err(rep.tag as i64);
+    }
+    Ok(u32::from_le_bytes([
+        rep.data[0],
+        rep.data[1],
+        rep.data[2],
+        rep.data[3],
+    ]))
+}
+
+pub fn vmail_peer_outbox_stat(vmail_ep: u32) -> Result<VmailPeerStats, i64> {
+    let mut req = IpcMsg::empty();
+    req.tag = VMAIL_OP_PEER_OUTBOX_STAT;
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(vmail_ep, &req, &mut rep);
+    if rc < 0 {
+        return Err(rc);
+    }
+    if rep.tag != 0 {
+        return Err(rep.tag as i64);
+    }
+    if (rep.len as usize) < VmailPeerStats::SIZE {
+        return Err(E_IO);
+    }
+    let mut st = VmailPeerStats::empty();
+    unsafe {
+        core::ptr::copy_nonoverlapping(
+            rep.data.as_ptr(),
+            (&mut st as *mut VmailPeerStats) as *mut u8,
+            VmailPeerStats::SIZE,
+        );
+    }
+    Ok(st)
+}
+
+/// List caller mailbox's queued outbound jobs (`idx = 0, 1, ...`).
+/// Returns `(job_id, attempts, peer_ip, peer_port, sni_trunc_len, sni_trunc_24B)`.
+pub fn vmail_peer_outbox_list(
+    vmail_ep: u32,
+    idx: u32,
+) -> Result<(u32, u32, [u8; 4], u16, usize, [u8; 24]), i64> {
+    let mut req = IpcMsg::empty();
+    req.tag = VMAIL_OP_PEER_OUTBOX_LIST;
+    req.len = 4;
+    req.data[0..4].copy_from_slice(&idx.to_le_bytes());
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(vmail_ep, &req, &mut rep);
+    if rc < 0 {
+        return Err(rc);
+    }
+    if rep.tag != 0 {
+        return Err(rep.tag as i64);
+    }
+    if rep.len < 40 {
+        return Err(E_IO);
+    }
+    let job_id = u32::from_le_bytes([rep.data[0], rep.data[1], rep.data[2], rep.data[3]]);
+    let attempts = u32::from_le_bytes([rep.data[4], rep.data[5], rep.data[6], rep.data[7]]);
+    let ip = [rep.data[8], rep.data[9], rep.data[10], rep.data[11]];
+    let port = u16::from_le_bytes([rep.data[12], rep.data[13]]);
+    let slen = u16::from_le_bytes([rep.data[14], rep.data[15]]) as usize;
+    let mut sni = [0u8; 24];
+    sni.copy_from_slice(&rep.data[16..40]);
+    Ok((job_id, attempts, ip, port, slen.min(24), sni))
+}
+
+/// Pull next ready outbound job (ONLY allowed for `"veltrix.vmail.net"` owner PID).
+pub fn vmail_peer_queue_pull(
+    vmail_ep: u32,
+    out_buf: &mut [u8],
+) -> Result<(VmailPeerJobHeader, usize), i64> {
+    if out_buf.len() < VMAIL_MAX_PEER_JOB_LEN {
+        return Err(E_INVAL);
+    }
+    let shm = shm_create(out_buf.len());
+    if shm < 0 {
+        return Err(shm);
+    }
+    let shm_cap = shm as u32;
+    let mut req = IpcMsg::empty();
+    req.tag = VMAIL_OP_PEER_QUEUE_PULL;
+    req.cap = shm_cap;
+    req.len = 4;
+    req.data[0..4].copy_from_slice(&(out_buf.len() as u32).to_le_bytes());
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(vmail_ep, &req, &mut rep);
+    if rc < 0 {
+        let _ = cap_close(shm_cap);
+        return Err(rc);
+    }
+    if rep.tag != 0 {
+        let _ = cap_close(shm_cap);
+        return Err(rep.tag as i64);
+    }
+    let got = u32::from_le_bytes([rep.data[0], rep.data[1], rep.data[2], rep.data[3]]) as usize;
+    if got < VmailPeerJobHeader::SIZE || got > out_buf.len() {
+        let _ = cap_close(shm_cap);
+        return Err(E_IO);
+    }
+    let va = shm_map(shm_cap, 0, SHM_MAP_READ);
+    if va < 0 {
+        let _ = cap_close(shm_cap);
+        return Err(va);
+    }
+    unsafe {
+        core::ptr::copy_nonoverlapping(va as *const u8, out_buf.as_mut_ptr(), got);
+    }
+    let _ = shm_unmap(va as usize);
+    let _ = cap_close(shm_cap);
+    let mut hdr = VmailPeerJobHeader::empty();
+    unsafe {
+        core::ptr::copy_nonoverlapping(
+            out_buf.as_ptr(),
+            (&mut hdr as *mut VmailPeerJobHeader) as *mut u8,
+            VmailPeerJobHeader::SIZE,
+        );
+    }
+    Ok((hdr, got - VmailPeerJobHeader::SIZE))
+}
+
+pub fn vmail_peer_queue_ack(
+    vmail_ep: u32,
+    job_id: u32,
+    remote_msg_id: u32,
+    bytes_tx: u32,
+) -> i64 {
+    let mut req = IpcMsg::empty();
+    req.tag = VMAIL_OP_PEER_QUEUE_ACK;
+    req.len = 12;
+    req.data[0..4].copy_from_slice(&job_id.to_le_bytes());
+    req.data[4..8].copy_from_slice(&remote_msg_id.to_le_bytes());
+    req.data[8..12].copy_from_slice(&bytes_tx.to_le_bytes());
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(vmail_ep, &req, &mut rep);
+    if rc < 0 { rc } else { rep.tag as i64 }
+}
+
+pub fn vmail_peer_queue_nack(
+    vmail_ep: u32,
+    job_id: u32,
+    err: i64,
+    is_tls_reject: bool,
+) -> i64 {
+    let mut req = IpcMsg::empty();
+    req.tag = VMAIL_OP_PEER_QUEUE_NACK;
+    req.len = 12;
+    req.data[0..4].copy_from_slice(&job_id.to_le_bytes());
+    req.data[4..8].copy_from_slice(&(err as i32).to_le_bytes());
+    req.data[8..12].copy_from_slice(&(if is_tls_reject { 1u32 } else { 0 }).to_le_bytes());
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(vmail_ep, &req, &mut rep);
+    if rc < 0 { rc } else { rep.tag as i64 }
+}
+
+pub fn vmail_peer_tls_reject(vmail_ep: u32, dir_inbound: bool, err: i64) -> i64 {
+    let mut req = IpcMsg::empty();
+    req.tag = VMAIL_OP_PEER_TLS_REJECT;
+    req.len = 8;
+    req.data[0..4].copy_from_slice(&(if dir_inbound { 1u32 } else { 0 }).to_le_bytes());
+    req.data[4..8].copy_from_slice(&(err as i32).to_le_bytes());
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(vmail_ep, &req, &mut rep);
+    if rc < 0 { rc } else { rep.tag as i64 }
+}
+
+pub fn vmail_peer_deliver_inbound(
+    vmail_ep: u32,
+    envelope: &[u8],
+    bytes_rx: u32,
+) -> Result<u32, i64> {
+    if envelope.len() < VmailEnvelopeHeader::SIZE || envelope.len() > VMAIL_MAX_ENVELOPE_LEN {
+        return Err(E_INVAL);
+    }
+    let shm = shm_create(envelope.len());
+    if shm < 0 {
+        return Err(shm);
+    }
+    let shm_cap = shm as u32;
+    let va = shm_map(shm_cap, 0, SHM_MAP_READ | SHM_MAP_WRITE);
+    if va < 0 {
+        let _ = cap_close(shm_cap);
+        return Err(va);
+    }
+    unsafe {
+        core::ptr::copy_nonoverlapping(envelope.as_ptr(), va as *mut u8, envelope.len());
+    }
+    let _ = shm_unmap(va as usize);
+
+    let ro_cap = cap_derive(shm_cap, RIGHT_SHM_READ | RIGHT_GRANT);
+    let _ = cap_close(shm_cap);
+    let tx_cap = if ro_cap > 0 { ro_cap as u32 } else { return Err(ro_cap) };
+
+    let mut req = IpcMsg::empty();
+    req.tag = VMAIL_OP_PEER_DELIVER_INBOUND;
+    req.cap = tx_cap;
+    req.len = 8;
+    req.data[0..4].copy_from_slice(&(envelope.len() as u32).to_le_bytes());
+    req.data[4..8].copy_from_slice(&bytes_rx.to_le_bytes());
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(vmail_ep, &req, &mut rep);
+    if rc < 0 {
+        let _ = cap_close(tx_cap);
+        return Err(rc);
+    }
+    if rep.tag != 0 {
+        return Err(rep.tag as i64);
+    }
+    Ok(u32::from_le_bytes([
+        rep.data[0],
+        rep.data[1],
+        rep.data[2],
+        rep.data[3],
+    ]))
+}
+
+pub fn vmail_net_daemon_status(vmail_net_ep: u32) -> Result<VmailNetDaemonStatus, i64> {
+    let mut req = IpcMsg::empty();
+    req.tag = VMAIL_NET_OP_STATUS;
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(vmail_net_ep, &req, &mut rep);
+    if rc < 0 {
+        return Err(rc);
+    }
+    if rep.tag != 0 {
+        return Err(rep.tag as i64);
+    }
+    if (rep.len as usize) < VmailNetDaemonStatus::SIZE {
+        return Err(E_IO);
+    }
+    let mut st = VmailNetDaemonStatus::empty();
+    unsafe {
+        core::ptr::copy_nonoverlapping(
+            rep.data.as_ptr(),
+            (&mut st as *mut VmailNetDaemonStatus) as *mut u8,
+            VmailNetDaemonStatus::SIZE,
+        );
+    }
+    Ok(st)
+}
+
+pub fn vmail_net_daemon_flush(vmail_net_ep: u32) -> i64 {
+    let mut req = IpcMsg::empty();
+    req.tag = VMAIL_NET_OP_FLUSH;
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(vmail_net_ep, &req, &mut rep);
+    if rc < 0 { rc } else { rep.tag as i64 }
+}
+
 #[panic_handler]
 fn panic(_info: &PanicInfo) -> ! {
     print("[user] PANIC\n");

@@ -385,6 +385,42 @@ pub fn valid_mailbox_id(id: &[u8]) -> bool {
     true
 }
 
+/// Validate a TLS peer SNI / DNS / IPv4 identifier (`1..=64` ASCII hostname chars).
+pub fn valid_sni(sni: &[u8]) -> bool {
+    if sni.is_empty() || sni.len() > crate::VMAIL_MAX_SNI_LEN {
+        return false;
+    }
+    for &c in sni {
+        let ok = (c >= b'a' && c <= b'z')
+            || (c >= b'A' && c <= b'Z')
+            || (c >= b'0' && c <= b'9')
+            || c == b'.'
+            || c == b'-';
+        if !ok {
+            return false;
+        }
+    }
+    true
+}
+
+/// Parse a persistent outbox filename `q_XXXX.vmq` (`XXXX` in `0001..=9999`).
+pub fn queue_id_from_filename(name: &[u8]) -> Option<u32> {
+    if name.len() != 10 || &name[0..2] != b"q_" || &name[6..10] != b".vmq" {
+        return None;
+    }
+    let mut v = 0u32;
+    for &c in &name[2..6] {
+        if c < b'0' || c > b'9' {
+            return None;
+        }
+        v = v * 10 + (c - b'0') as u32;
+    }
+    if v == 0 || v > VMAIL_MAX_MSG_ID {
+        return None;
+    }
+    Some(v)
+}
+
 pub fn id_slice(buf: &[u8; VMAIL_MAX_ID_LEN]) -> &[u8] {
     let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
     &buf[..len]
@@ -484,6 +520,29 @@ pub fn seal_local_envelope(
     body: &[u8],
     out_buf: &mut [u8],
 ) -> Result<usize, i64> {
+    seal_local_envelope_with_flags(
+        shared_key,
+        nonce,
+        sender,
+        recipient,
+        subject,
+        body,
+        VMAIL_FLAG_SEALED | VMAIL_FLAG_OFFLINE_LOCAL,
+        out_buf,
+    )
+}
+
+/// Client-side Encrypt-then-MAC sealing with explicit `VmailEnvelopeHeader.flags` included in HMAC.
+pub fn seal_local_envelope_with_flags(
+    shared_key: &[u8; 32],
+    nonce: &[u8; 16],
+    sender: &[u8],
+    recipient: &[u8],
+    subject: &[u8],
+    body: &[u8],
+    flags: u32,
+    out_buf: &mut [u8],
+) -> Result<usize, i64> {
     if !valid_mailbox_id(sender) || !valid_mailbox_id(recipient) {
         return Err(E_INVAL);
     }
@@ -500,7 +559,7 @@ pub fn seal_local_envelope(
     hdr.magic = VMAIL_MAGIC;
     hdr.version = VMAIL_VERSION;
     hdr.security_mode = VMAIL_MODE_LOCAL_SEALED;
-    hdr.flags = VMAIL_FLAG_SEALED | VMAIL_FLAG_OFFLINE_LOCAL;
+    hdr.flags = flags;
     hdr.sender[..sender.len()].copy_from_slice(sender);
     hdr.recipient[..recipient.len()].copy_from_slice(recipient);
     hdr.cipher_len = plain_len as u32;
@@ -895,5 +954,48 @@ mod tests {
         assert_eq!(VmailEnvelopeHeader::SIZE, 136);
         assert_eq!(crate::VmailAuthPayload::SIZE, 64);
         assert_eq!(crate::VmailStatus::SIZE, 32);
+        assert_eq!(crate::VmailPeerJobHeader::SIZE, 96);
+        assert_eq!(crate::VmailPeerStats::SIZE, 28);
+        assert_eq!(crate::VmailNetDaemonStatus::SIZE, 28);
+    }
+
+    #[test]
+    fn peer_sni_and_queue_filename_validation() {
+        assert!(valid_sni(b"vos-peer.local"));
+        assert!(valid_sni(b"10.9.0.2"));
+        assert!(!valid_sni(b""));
+        assert!(!valid_sni(b"bad host!"));
+        assert!(!valid_sni(b"bad\nline"));
+        assert!(!valid_sni(&[b'a'; 65]));
+
+        assert_eq!(queue_id_from_filename(b"q_0001.vmq"), Some(1));
+        assert_eq!(queue_id_from_filename(b"q_9999.vmq"), Some(9999));
+        assert_eq!(queue_id_from_filename(b"q_0000.vmq"), None);
+        assert_eq!(queue_id_from_filename(b"m_0001.vml"), None);
+        assert_eq!(queue_id_from_filename(b"q_001.vmq"), None);
+    }
+
+    #[test]
+    fn tls_peer_flag_roundtrip_sealed_envelope() {
+        let key = derive_seal_key(b"peer-passphrase-123", b"vm1_alice", b"vm2_bob", 32);
+        let nonce = [0x42u8; 16];
+        let mut out = [0u8; 512];
+        let total = seal_local_envelope_with_flags(
+            &key,
+            &nonce,
+            b"vm1_alice",
+            b"vm2_bob",
+            b"TLS Subject",
+            b"TLS Peer Payload",
+            crate::VMAIL_FLAG_SEALED | crate::VMAIL_FLAG_TLS_PEER,
+            &mut out,
+        )
+        .unwrap();
+        let mut subj = [0u8; 64];
+        let mut body = [0u8; 256];
+        let (hdr, sl, bl) = open_local_envelope(&key, &out[..total], &mut subj, &mut body).unwrap();
+        assert_eq!(hdr.flags, crate::VMAIL_FLAG_SEALED | crate::VMAIL_FLAG_TLS_PEER);
+        assert_eq!(&subj[..sl], b"TLS Subject");
+        assert_eq!(&body[..bl], b"TLS Peer Payload");
     }
 }
