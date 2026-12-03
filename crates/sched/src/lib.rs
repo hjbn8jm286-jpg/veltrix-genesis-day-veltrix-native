@@ -928,6 +928,8 @@ unsafe fn schedule_locked(from_irq: bool) {
     if next_slot == old_slot {
         s.threads[old_slot].state = ThreadState::Running;
         s.threads[old_slot].slice_left = DEFAULT_TIME_SLICE;
+        let pslot = s.threads[old_slot].proc_slot;
+        activate_ttbr0(s.procs[pslot].ttbr0());
         return;
     }
 

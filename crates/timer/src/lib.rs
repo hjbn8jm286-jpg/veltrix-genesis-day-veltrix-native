@@ -24,14 +24,17 @@ pub fn irq_fires() -> u64 {
     IRQ_FIRES.load(Ordering::Relaxed)
 }
 
-/// Monotonic nanoseconds since timer init (approx).
+/// Monotonic nanoseconds since timer init (overflow-free for >584 years via sec+rem split).
 pub fn monotonic_ns() -> u64 {
     let f = freq_hz();
     if f == 0 {
         return 0;
     }
     let cnt = read_cntvct();
-    (cnt.saturating_mul(1_000_000_000)) / f
+    let sec = cnt / f;
+    let rem = cnt % f;
+    sec.saturating_mul(1_000_000_000)
+        .saturating_add(rem.saturating_mul(1_000_000_000) / f)
 }
 
 pub fn uptime_ms() -> u64 {
