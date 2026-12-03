@@ -6,9 +6,97 @@
 //! Commands: help, version, ls, cat, ps, mem, uptime, services, run, clear,
 //!           write, rm, mkdir, stat, sync, exit.
 
+use core::ptr::{addr_of_mut, write_volatile};
+use libveltrix::vmail_crypto::{
+    derive_account_secret, derive_auth_verifier, derive_seal_key, derive_synthetic_nonce, id_slice,
+    open_local_envelope, seal_local_envelope, valid_mailbox_id, VMAIL_KDF_ROUNDS,
+};
 use libveltrix::*;
 
 const MAX_LINE: usize = 128;
+const MIN_SECRET_LEN: usize = 8;
+const MAX_SECRET_LEN: usize = 96;
+
+// ---- Shared console input queue (single owner of `console_read`) ----
+// Both the top-level prompt and nested prompts (passwords, message bodies) pull bytes from
+// this one queue, so a pasted/injected multi-line script is never split or lost.
+static mut RXQ: [u8; 64] = [0; 64];
+static mut RXQ_POS: usize = 0;
+static mut RXQ_LEN: usize = 0;
+static mut LAST_WAS_CR: bool = false;
+
+fn next_byte() -> u8 {
+    unsafe {
+        loop {
+            if RXQ_POS < RXQ_LEN {
+                let b = (*addr_of_mut!(RXQ))[RXQ_POS];
+                RXQ_POS += 1;
+                return b;
+            }
+            let rx = &mut *addr_of_mut!(RXQ);
+            let n = console_read(&mut rx[..], true);
+            if n <= 0 {
+                sleep_ms(10);
+                continue;
+            }
+            RXQ_POS = 0;
+            RXQ_LEN = (n as usize).min(rx.len());
+        }
+    }
+}
+
+/// Read one line into `buf`. `echo=false` hides input (passwords). Over-long input is truncated
+/// and `overflow` reports it. Returns the number of bytes stored (LF/CR terminated, CRLF = one line).
+fn read_line(buf: &mut [u8], echo: bool, overflow: &mut bool) -> usize {
+    let mut len = 0usize;
+    *overflow = false;
+    loop {
+        let b = next_byte();
+        let was_cr = unsafe { LAST_WAS_CR };
+        unsafe { LAST_WAS_CR = b == b'\r' };
+        if b == b'\n' && was_cr {
+            continue;
+        }
+        if b == b'\r' || b == b'\n' {
+            print("\n");
+            return len;
+        } else if b == 0x08 || b == 0x7f {
+            if len > 0 {
+                len -= 1;
+                if echo {
+                    print("\x08 \x08");
+                }
+            }
+        } else if b >= 0x20 && b < 0x7f {
+            if len < buf.len() {
+                buf[len] = b;
+                len += 1;
+                if echo {
+                    print_bytes(&[b]);
+                }
+            } else {
+                *overflow = true;
+            }
+        }
+    }
+}
+
+fn wipe(buf: &mut [u8]) {
+    for b in buf.iter_mut() {
+        unsafe { write_volatile(b, 0) };
+    }
+}
+
+/// Print untrusted (decrypted) text with control characters neutralised (no terminal-escape injection).
+fn print_safe(bytes: &[u8]) {
+    for &b in bytes {
+        if b == b'\n' || (b >= 0x20 && b < 0x7f) {
+            print_bytes(&[b]);
+        } else {
+            print_bytes(b"?");
+        }
+    }
+}
 
 fn trim_ascii(s: &[u8]) -> &[u8] {
     let mut start = 0;
@@ -46,7 +134,7 @@ fn cmd_help() {
     print("  mem                  live PMM, SHM & task counters\n");
     print("  uptime               live kernel uptime (ms)\n");
     print("  services             list registered Nexus services\n");
-    print("  vmail [status]       query live V-Mail native service status\n");
+    print("  vmail <subcmd>       local sealed mail (try 'vmail help')\n");
     print("  run <path>           load & execute external ELF64 via V-Loader\n");
     print("  clear                clear terminal\n");
     print("  exit                 exit shell\n");
@@ -392,14 +480,467 @@ fn cmd_run(init_ep: u32, arg: &[u8]) {
     print("\n");
 }
 
-fn cmd_vmail(_arg: &[u8]) {
-    let cap = svc_lookup("veltrix.vmail");
-    if cap <= 0 {
-        print("vmail: service veltrix.vmail unavailable\n");
+// ---- V-Mail interactive commands (LOCAL_SEALED, offline) ----
+
+static mut SESSION_BOX: [u8; VMAIL_MAX_ID_LEN] = [0; VMAIL_MAX_ID_LEN];
+static mut SESSION_LEN: usize = 0;
+static mut SEND_SEQ: u32 = 0;
+static mut ENV_BUF: [u8; VMAIL_MAX_ENVELOPE_LEN] = [0; VMAIL_MAX_ENVELOPE_LEN];
+static mut SUBJ_BUF: [u8; VMAIL_MAX_SUBJECT_LEN] = [0; VMAIL_MAX_SUBJECT_LEN];
+static mut BODY_BUF: [u8; VMAIL_MAX_BODY_LEN] = [0; VMAIL_MAX_BODY_LEN];
+
+fn session_name() -> Option<&'static [u8]> {
+    unsafe {
+        let n = SESSION_LEN;
+        if n == 0 {
+            None
+        } else {
+            let b: &'static [u8; VMAIL_MAX_ID_LEN] = &*addr_of_mut!(SESSION_BOX);
+            Some(&b[..n])
+        }
+    }
+}
+
+fn set_session(name: &[u8]) {
+    unsafe {
+        let b = &mut *addr_of_mut!(SESSION_BOX);
+        *b = [0; VMAIL_MAX_ID_LEN];
+        b[..name.len()].copy_from_slice(name);
+        SESSION_LEN = name.len();
+    }
+}
+
+fn clear_session() {
+    unsafe {
+        *addr_of_mut!(SESSION_BOX) = [0; VMAIL_MAX_ID_LEN];
+        SESSION_LEN = 0;
+    }
+}
+
+fn parse_u32(s: &[u8]) -> Option<u32> {
+    if s.is_empty() || s.len() > 10 {
+        return None;
+    }
+    let mut v: u64 = 0;
+    for &c in s {
+        if c < b'0' || c > b'9' {
+            return None;
+        }
+        v = v * 10 + (c - b'0') as u64;
+    }
+    if v > u32::MAX as u64 {
+        None
+    } else {
+        Some(v as u32)
+    }
+}
+
+fn contains(hay: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() || needle.len() > hay.len() {
+        return false;
+    }
+    for i in 0..=(hay.len() - needle.len()) {
+        if &hay[i..i + needle.len()] == needle {
+            return true;
+        }
+    }
+    false
+}
+
+/// Resolve `<id>` or the keyword `last` (highest message id in the logged-in inbox).
+fn resolve_id(ep: u32, arg: &[u8]) -> Option<u32> {
+    let (tok, _) = split_first(arg);
+    if tok == b"last" {
+        let mut idx = 0u32;
+        let mut best: Option<u32> = None;
+        while let Ok((mid, _ts, _clen, _mode, _s)) = vmail_list(ep, idx) {
+            best = Some(best.map_or(mid, |b| b.max(mid)));
+            idx += 1;
+        }
+        if best.is_none() {
+            print("vmail: (no messages)\n");
+        }
+        return best;
+    }
+    let v = parse_u32(tok);
+    if v.is_none() {
+        print("vmail: expected a message id or 'last'\n");
+    }
+    v
+}
+
+fn print_err(what: &str, e: i64) {
+    print("vmail: ");
+    print(what);
+    print(" failed: ");
+    match e {
+        E_PERM => print("permission denied / not logged in"),
+        E_NOTFOUND => print("not found"),
+        E_EXISTS => print("already exists"),
+        E_NOSPC => print("no space (table full)"),
+        E_INVAL => print("invalid argument"),
+        E_NOSYS => print("not implemented"),
+        _ => {
+            print("err=");
+            print_i64(e);
+        }
+    }
+    print("\n");
+}
+
+/// Read a hidden secret into `buf`; returns length, or None on policy violation.
+fn prompt_secret(label: &str, buf: &mut [u8; MAX_SECRET_LEN], confirm: bool) -> Option<usize> {
+    let mut over = false;
+    print(label);
+    let n = read_line(&mut buf[..], false, &mut over);
+    if over || n < MIN_SECRET_LEN {
+        print("vmail: secret must be 8-96 printable characters\n");
+        return None;
+    }
+    if confirm {
+        let mut again = [0u8; MAX_SECRET_LEN];
+        print("confirm: ");
+        let m = read_line(&mut again[..], false, &mut over);
+        let same = m == n && !over && &again[..m] == &buf[..n];
+        wipe(&mut again);
+        if !same {
+            print("vmail: secrets do not match\n");
+            return None;
+        }
+    }
+    Some(n)
+}
+
+fn vmail_cmd_register(ep: u32, arg: &[u8]) {
+    let (boxname, _) = split_first(arg);
+    if !valid_mailbox_id(boxname) {
+        print("usage: vmail register <mailbox>   (1-24 chars: a-z 0-9 . _ -)\n");
         return;
     }
-    let vmail_ep = cap as u32;
-    match vmail_status(vmail_ep) {
+    let mut pw = [0u8; MAX_SECRET_LEN];
+    let Some(n) = prompt_secret("new password: ", &mut pw, true) else {
+        wipe(&mut pw);
+        return;
+    };
+    let mut secret = derive_account_secret(&pw[..n], boxname, VMAIL_KDF_ROUNDS);
+    wipe(&mut pw);
+    let verifier = derive_auth_verifier(&secret);
+    wipe(&mut secret);
+    let name = core::str::from_utf8(boxname).unwrap_or("");
+    let rc = vmail_register_box(ep, name, &verifier);
+    if rc == E_OK {
+        print("vmail: mailbox registered: ");
+        print(name);
+        print(" (use 'vmail login ");
+        print(name);
+        print("')\n");
+    } else {
+        print_err("register", rc);
+    }
+}
+
+fn vmail_cmd_login(ep: u32, arg: &[u8]) {
+    let (boxname, _) = split_first(arg);
+    if !valid_mailbox_id(boxname) {
+        print("usage: vmail login <mailbox>\n");
+        return;
+    }
+    let mut pw = [0u8; MAX_SECRET_LEN];
+    let mut over = false;
+    print("password: ");
+    let n = read_line(&mut pw[..], false, &mut over);
+    if over || n == 0 {
+        wipe(&mut pw);
+        print("vmail: login failed\n");
+        return;
+    }
+    let mut secret = derive_account_secret(&pw[..n], boxname, VMAIL_KDF_ROUNDS);
+    wipe(&mut pw);
+    let name = core::str::from_utf8(boxname).unwrap_or("");
+    let rc = vmail_auth_box(ep, name, &secret);
+    wipe(&mut secret);
+    if rc == E_OK {
+        set_session(boxname);
+        print("vmail: logged in as ");
+        print(name);
+        print("\n");
+    } else {
+        clear_session();
+        print("vmail: login failed (bad mailbox or password)\n");
+    }
+}
+
+fn vmail_cmd_logout(ep: u32) {
+    let rc = vmail_logout(ep);
+    clear_session();
+    if rc == E_OK {
+        print("vmail: logged out\n");
+    } else {
+        print_err("logout", rc);
+    }
+}
+
+fn vmail_cmd_send(ep: u32, arg: &[u8]) {
+    let Some(me) = session_name() else {
+        print("vmail: login first ('vmail login <mailbox>')\n");
+        return;
+    };
+    let (to, subject) = split_first(arg);
+    if !valid_mailbox_id(to) || subject.is_empty() || subject.len() > VMAIL_MAX_SUBJECT_LEN {
+        print("usage: vmail send <to> <subject (1-64 chars)>\n");
+        return;
+    }
+    let body = unsafe { &mut *addr_of_mut!(BODY_BUF) };
+    print("body (end with a line containing only '.', max 2048 bytes):\n");
+    let mut blen = 0usize;
+    let mut too_long = false;
+    loop {
+        let mut line = [0u8; MAX_LINE];
+        let mut over = false;
+        let n = read_line(&mut line[..], true, &mut over);
+        if n == 1 && line[0] == b'.' {
+            break;
+        }
+        if over || blen + n + 1 > VMAIL_MAX_BODY_LEN {
+            too_long = true;
+            continue;
+        }
+        body[blen..blen + n].copy_from_slice(&line[..n]);
+        blen += n;
+        body[blen] = b'\n';
+        blen += 1;
+    }
+    if too_long {
+        wipe(&mut body[..]);
+        print("vmail: body too long or line over 128 chars; nothing sent\n");
+        return;
+    }
+    let mut pass = [0u8; MAX_SECRET_LEN];
+    let Some(pn) = prompt_secret("shared passphrase (told to recipient out-of-band): ", &mut pass, true) else {
+        wipe(&mut pass);
+        wipe(&mut body[..]);
+        return;
+    };
+    let mut key = derive_seal_key(&pass[..pn], me, to, VMAIL_KDF_ROUNDS);
+    wipe(&mut pass);
+    let mut entropy = [0u8; 16];
+    unsafe {
+        SEND_SEQ = SEND_SEQ.wrapping_add(1);
+        entropy[0..8].copy_from_slice(&uptime_ms().to_le_bytes());
+        entropy[8..12].copy_from_slice(&getpid().to_le_bytes());
+        entropy[12..16].copy_from_slice(&SEND_SEQ.to_le_bytes());
+    }
+    let nonce = derive_synthetic_nonce(&key, &entropy, subject, &body[..blen]);
+    let env = unsafe { &mut *addr_of_mut!(ENV_BUF) };
+    let res = seal_local_envelope(&key, &nonce, me, to, subject, &body[..blen], &mut env[..]);
+    wipe(&mut key);
+    wipe(&mut body[..]);
+    let total = match res {
+        Ok(t) => t,
+        Err(e) => {
+            print_err("seal", e);
+            return;
+        }
+    };
+    match vmail_send_envelope(ep, &env[..total]) {
+        Ok(id) => {
+            print("vmail: sent id=");
+            print_u64(id as u64);
+            print(" to ");
+            print_bytes(to);
+            print(" (LOCAL_SEALED, same-machine delivery only; not sent over any network)\n");
+        }
+        Err(e) => print_err("send", e),
+    }
+}
+
+fn vmail_cmd_list(ep: u32, only_from: Option<&[u8]>) {
+    let mut idx = 0u32;
+    let mut shown = 0u32;
+    loop {
+        match vmail_list(ep, idx) {
+            Ok((mid, ts, clen, _mode, sender)) => {
+                idx += 1;
+                let sid = id_slice(&sender);
+                if let Some(f) = only_from {
+                    if sid != f {
+                        continue;
+                    }
+                }
+                if shown == 0 {
+                    print("ID     FROM                      T_MS        SEALED_BYTES\n");
+                }
+                print_u64(mid as u64);
+                print("      ");
+                print_bytes(sid);
+                print("   ");
+                print_u64(ts);
+                print("   ");
+                print_u64(clen as u64);
+                print("\n");
+                shown += 1;
+            }
+            Err(E_NOTFOUND) => break,
+            Err(e) => {
+                print_err("list", e);
+                return;
+            }
+        }
+    }
+    if shown == 0 {
+        print("(no messages)\n");
+    }
+}
+
+/// Fetch envelope `id` into ENV_BUF and parse its plaintext header.
+fn fetch_header(ep: u32, id: u32) -> Result<(usize, VmailEnvelopeHeader), i64> {
+    let env = unsafe { &mut *addr_of_mut!(ENV_BUF) };
+    let got = vmail_read_envelope(ep, id, &mut env[..])?;
+    if got < VmailEnvelopeHeader::SIZE {
+        return Err(E_IO);
+    }
+    let mut hdr = VmailEnvelopeHeader::empty();
+    unsafe {
+        core::ptr::copy_nonoverlapping(
+            env.as_ptr(),
+            (&mut hdr as *mut VmailEnvelopeHeader) as *mut u8,
+            VmailEnvelopeHeader::SIZE,
+        );
+    }
+    Ok((got, hdr))
+}
+
+fn vmail_cmd_read(ep: u32, arg: &[u8]) {
+    let Some(id) = resolve_id(ep, arg) else {
+        return;
+    };
+    let (got, hdr) = match fetch_header(ep, id) {
+        Ok(v) => v,
+        Err(e) => {
+            print_err("read", e);
+            return;
+        }
+    };
+    let mut pass = [0u8; MAX_SECRET_LEN];
+    let mut over = false;
+    print("shared passphrase: ");
+    let pn = read_line(&mut pass[..], false, &mut over);
+    if over || pn == 0 {
+        wipe(&mut pass);
+        print("vmail: no passphrase given\n");
+        return;
+    }
+    let mut key = derive_seal_key(&pass[..pn], id_slice(&hdr.sender), id_slice(&hdr.recipient), VMAIL_KDF_ROUNDS);
+    wipe(&mut pass);
+    let env = unsafe { &*addr_of_mut!(ENV_BUF) };
+    let subj = unsafe { &mut *addr_of_mut!(SUBJ_BUF) };
+    let body = unsafe { &mut *addr_of_mut!(BODY_BUF) };
+    let res = open_local_envelope(&key, &env[..got], &mut subj[..], &mut body[..]);
+    wipe(&mut key);
+    match res {
+        Ok((h, sl, bl)) => {
+            print("From: ");
+            print_bytes(id_slice(&h.sender));
+            print("\nTo: ");
+            print_bytes(id_slice(&h.recipient));
+            print("\nSubject: ");
+            print_safe(&subj[..sl]);
+            print("\n\n");
+            print_safe(&body[..bl]);
+            if bl == 0 || body[bl - 1] != b'\n' {
+                print("\n");
+            }
+        }
+        Err(_) => print("vmail: cannot open: wrong passphrase or message was tampered with\n"),
+    }
+    wipe(&mut subj[..]);
+    wipe(&mut body[..]);
+}
+
+fn vmail_cmd_rm(ep: u32, arg: &[u8]) {
+    let Some(id) = resolve_id(ep, arg) else {
+        return;
+    };
+    let rc = vmail_delete(ep, id);
+    if rc == E_OK {
+        print("vmail: deleted id=");
+        print_u64(id as u64);
+        print("\n");
+    } else {
+        print_err("delete", rc);
+    }
+}
+
+fn vmail_cmd_search(ep: u32, arg: &[u8]) {
+    let q = trim_ascii(arg);
+    if q.is_empty() || q.len() > VMAIL_MAX_SUBJECT_LEN {
+        print("usage: vmail search from:<mailbox> | vmail search <text>\n");
+        return;
+    }
+    if q.len() > 5 && &q[..5] == b"from:" {
+        vmail_cmd_list(ep, Some(&q[5..]));
+        return;
+    }
+    let mut pass = [0u8; MAX_SECRET_LEN];
+    let mut over = false;
+    print("shared passphrase (text search decrypts each message locally): ");
+    let pn = read_line(&mut pass[..], false, &mut over);
+    if over || pn == 0 {
+        wipe(&mut pass);
+        print("vmail: no passphrase given\n");
+        return;
+    }
+    let mut idx = 0u32;
+    let mut hits = 0u32;
+    let mut unreadable = 0u32;
+    print("ID     FROM        SUBJECT\n");
+    loop {
+        let (mid, sender) = match vmail_list(ep, idx) {
+            Ok((mid, _ts, _clen, _mode, sender)) => (mid, sender),
+            Err(E_NOTFOUND) => break,
+            Err(e) => {
+                wipe(&mut pass);
+                print_err("search", e);
+                return;
+            }
+        };
+        idx += 1;
+        let Ok((got, hdr)) = fetch_header(ep, mid) else {
+            unreadable += 1;
+            continue;
+        };
+        let mut key = derive_seal_key(&pass[..pn], id_slice(&hdr.sender), id_slice(&hdr.recipient), VMAIL_KDF_ROUNDS);
+        let env = unsafe { &*addr_of_mut!(ENV_BUF) };
+        let subj = unsafe { &mut *addr_of_mut!(SUBJ_BUF) };
+        let body = unsafe { &mut *addr_of_mut!(BODY_BUF) };
+        let res = open_local_envelope(&key, &env[..got], &mut subj[..], &mut body[..]);
+        wipe(&mut key);
+        match res {
+            Ok((_h, sl, bl)) => {
+                if contains(&subj[..sl], q) || contains(&body[..bl], q) {
+                    print_u64(mid as u64);
+                    print("      ");
+                    print_bytes(id_slice(&sender));
+                    print("   ");
+                    print_safe(&subj[..sl]);
+                    print("\n");
+                    hits += 1;
+                }
+            }
+            Err(_) => unreadable += 1,
+        }
+        wipe(&mut subj[..]);
+        wipe(&mut body[..]);
+    }
+    wipe(&mut pass);
+    print_u64(hits as u64);
+    print(" match(es); ");
+    print_u64(unreadable as u64);
+    print(" message(s) not readable with this passphrase (case-sensitive search)\n");
+}
+
+fn vmail_cmd_status(ep: u32) {
+    match vmail_status(ep) {
         Ok(st) => {
             print("vmail: mode=");
             match st.security_mode {
@@ -422,13 +963,56 @@ fn cmd_vmail(_arg: &[u8]) {
             print_u64(st.owner_pid as u64);
             print("\n");
         }
-        Err(e) => {
-            print("vmail: status failed err=");
-            print_i64(e);
-            print("\n");
-        }
+        Err(e) => print_err("status", e),
     }
-    let _ = cap_close(vmail_ep);
+}
+
+fn vmail_help() {
+    print("V-Mail (LOCAL_SEALED, this machine only; no network, no SMTP, no HPKE/MLS):\n");
+    print("  vmail status                 live service status\n");
+    print("  vmail register <box>         create mailbox (prompts password twice)\n");
+    print("  vmail login <box>            authenticate this shell (prompts password)\n");
+    print("  vmail logout | whoami\n");
+    print("  vmail send <to> <subject>    compose body, seal with shared passphrase\n");
+    print("  vmail list                   list your inbox (sender/time/size are not encrypted)\n");
+    print("  vmail read <id|last>         decrypt with shared passphrase\n");
+    print("  vmail rm <id|last>           delete a message from your inbox\n");
+    print("  vmail search from:<box>      filter by sender (metadata)\n");
+    print("  vmail search <text>          decrypt-and-match subject/body (needs passphrase)\n");
+}
+
+fn cmd_vmail(arg: &[u8]) {
+    let (sub, rest) = split_first(arg);
+    if sub == b"help" {
+        vmail_help();
+        return;
+    }
+    let cap = svc_lookup("veltrix.vmail");
+    if cap <= 0 {
+        print("vmail: service veltrix.vmail unavailable\n");
+        return;
+    }
+    let ep = cap as u32;
+    match sub {
+        b"" | b"status" => vmail_cmd_status(ep),
+        b"register" => vmail_cmd_register(ep, rest),
+        b"login" => vmail_cmd_login(ep, rest),
+        b"logout" => vmail_cmd_logout(ep),
+        b"whoami" => match session_name() {
+            Some(n) => {
+                print_bytes(n);
+                print("\n");
+            }
+            None => print("(not logged in)\n"),
+        },
+        b"send" => vmail_cmd_send(ep, rest),
+        b"list" => vmail_cmd_list(ep, None),
+        b"read" => vmail_cmd_read(ep, rest),
+        b"rm" | b"delete" => vmail_cmd_rm(ep, rest),
+        b"search" => vmail_cmd_search(ep, rest),
+        _ => vmail_help(),
+    }
+    let _ = cap_close(ep);
 }
 
 fn execute_line(vfs_ep: u32, init_ep: u32, line: &[u8]) -> bool {
@@ -482,36 +1066,16 @@ pub extern "C" fn _start() -> ! {
     print("). Type 'help' for commands.\n");
 
     let mut line = [0u8; MAX_LINE];
-    let mut len = 0usize;
-    let mut rx = [0u8; 32];
-
-    print("veltrix> ");
     loop {
-        let n = console_read(&mut rx, true);
-        if n <= 0 {
-            sleep_ms(10);
+        print("veltrix> ");
+        let mut over = false;
+        let len = read_line(&mut line[..], true, &mut over);
+        if over {
+            print("(line too long; ignored)\n");
             continue;
         }
-        for i in 0..(n as usize) {
-            let b = rx[i];
-            if b == b'\r' || b == b'\n' {
-                print("\n");
-                let keep = execute_line(vfs_ep, init_ep, &line[..len]);
-                len = 0;
-                if !keep {
-                    exit(0);
-                }
-                print("veltrix> ");
-            } else if b == 0x08 || b == 0x7f {
-                if len > 0 {
-                    len -= 1;
-                    print("\x08 \x08");
-                }
-            } else if b >= 0x20 && b < 0x7f && len < MAX_LINE {
-                line[len] = b;
-                len += 1;
-                print_bytes(&[b]);
-            }
+        if !execute_line(vfs_ep, init_ep, &line[..len]) {
+            exit(0);
         }
     }
 }

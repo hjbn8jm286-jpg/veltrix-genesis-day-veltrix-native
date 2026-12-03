@@ -1,0 +1,14 @@
+Veltrix Kernel Foundation 0.0.5 acceptance test
+date=2026-12-03T05:54:02Z
+qemu=/Users/dangzihao/Veltrix-Native-tools/cellar/qemu/11.1.3/bin/qemu-system-aarch64
+rounds=2
+---
+PASS round=1 (all 34 markers verified)
+PASS round=2 (all 34 markers verified)
+PASS persist_boot1 (wrote /data/persist_boot.txt)
+PASS persist_boot2 (survived reboot intact)
+PASS persist_superblock_recovery (backup superblock restored data)
+PASS f03_no_kernel_rebuild (BOOTAA64.EFI sha256 unchanged=4d528af5cba9c8b7e85cb80d352cfb237552bc936731a0ae4c8a4a9673568556)
+---
+boot_pass=2 boot_fail=0 total=2 persist_ok=1 ext_hotupdate_ok=1
+RESULT=PASS

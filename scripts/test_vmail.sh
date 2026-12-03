@@ -55,6 +55,26 @@ REQUIRED_MARKERS=(
   "vmail: mode=LOCAL_SEALED"
   "net_online=0"
   "[foundation] PASS f06_vshell_live_commands"
+  "[foundation] PASS vmail_shell_interactive leaked=0"
+  "V-Mail (LOCAL_SEALED, this machine only; no network, no SMTP, no HPKE/MLS):"
+  "vmail: list failed: permission denied / not logged in"
+  "vmail: login first ('vmail login <mailbox>')"
+  "usage: vmail register <mailbox>"
+  "vmail: login failed (bad mailbox or password)"
+  "vmail: logged in as sh_alice"
+  "vmail: logged in as sh_bob"
+  "vmail: send failed: not found"
+  "vmail: secrets do not match"
+  "vmail: sent id="
+  "(LOCAL_SEALED, same-machine delivery only; not sent over any network)"
+  "Subject: Quarterly plan"
+  "Meet at noon."
+  "Bring the sealed key."
+  "vmail: cannot open: wrong passphrase or message was tampered with"
+  "1 match(es);"
+  "0 match(es);"
+  "vmail: deleted id="
+  "vmail: logged out"
   "[foundation] PASS foundation_teardown_zero_leak"
   "[foundation] FOUNDATION_ALL_PASS"
   "[foundation] FOUNDATION_READY"
@@ -74,6 +94,14 @@ FORBIDDEN_MARKERS=(
   "BREACH"
   "FAIL_ISOLATION"
   "[PANIC]"
+  "alice-Pass-9001"
+  "bob-Pass-4242"
+  "shared-pass-7788"
+  "wrongpass-123"
+  "badpassword-0"
+  "aaaaaaaa1"
+  "bbbbbbbb2"
+  "[foundation] FAIL vmail_shell_interactive"
 )
 
 run_qemu_once() {
@@ -203,10 +231,10 @@ fi
 # Reboot 2 on SAME data.img
 if [[ $persist_ok -eq 1 ]] \
    && run_qemu_once "$pwork" "$BOOTFS" "$pwork/data.img" "$plog2" \
-   && grep -qF "boxes=3 msgs=1" "$plog2" \
+   && grep -qF "boxes=5 msgs=1" "$plog2" \
    && grep -qF "[user:vmail] PERSIST_SURVIVED_REBOOT ok" "$plog2" \
    && grep -qF "[user:vmail] ALL_PASS" "$plog2"; then
-  echo "PASS vmail_persist_boot2 (boxes=3, msgs=1 restored & decrypted after reboot)" | tee -a "$summary"
+  echo "PASS vmail_persist_boot2 (boxes=5, msgs=1 restored & decrypted after reboot)" | tee -a "$summary"
 else
   echo "FAIL vmail_persist_boot2" | tee -a "$summary"
   persist_ok=0

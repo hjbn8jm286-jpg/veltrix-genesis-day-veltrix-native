@@ -1,0 +1,15 @@
+Veltrix Native Foundation 0.0.5 + V-Mail acceptance test
+date=2026-12-03T05:52:56Z
+qemu=/Users/dangzihao/Veltrix-Native-tools/cellar/qemu/11.1.3/bin/qemu-system-aarch64
+rounds=3
+scope=LOCAL_SEALED_OFFLINE_ONLY (SMTP/TLS and Treaty HPKE/MLS reserved -> E_NOSYS)
+---
+PASS round=1 (all 45 markers verified)
+PASS round=2 (all 45 markers verified)
+PASS round=3 (all 45 markers verified)
+PASS vmail_persist_boot1 (registered boxes + sealed persistent envelope persisted)
+PASS vmail_persist_boot2 (boxes=5, msgs=1 restored & decrypted after reboot)
+PASS vmail_persist_superblock_recovery (backup superblock restored V-Mail intact)
+---
+boot_pass=3 boot_fail=0 total=3 persist_ok=1
+RESULT=PASS

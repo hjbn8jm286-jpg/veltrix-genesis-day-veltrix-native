@@ -229,6 +229,77 @@ pub fn derive_auth_verifier(secret: &[u8; 32]) -> [u8; 32] {
     h.finalize()
 }
 
+/// PBKDF2-HMAC-SHA256 (RFC 8018), single 32-byte output block.
+/// Used by the shell to stretch human passwords / passphrases. Not a memory-hard KDF.
+pub fn pbkdf2_hmac_sha256_32(password: &[u8], salt: &[u8], iterations: u32) -> [u8; 32] {
+    let iters = if iterations == 0 { 1 } else { iterations };
+    let mut m = HmacSha256::new(password);
+    m.update(salt);
+    m.update(&1u32.to_be_bytes());
+    let mut u = m.finalize();
+    let mut acc = u;
+    let mut i = 1u32;
+    while i < iters {
+        u = hmac_sha256(password, &u);
+        for j in 0..32 {
+            acc[j] ^= u[j];
+        }
+        i += 1;
+    }
+    acc
+}
+
+/// Number of PBKDF2 rounds for interactive shell passwords / passphrases.
+pub const VMAIL_KDF_ROUNDS: u32 = 4096;
+
+/// Mailbox login secret derived from a user password (domain-separated per mailbox).
+/// The service only ever sees `derive_auth_verifier(secret)` (registration) or `secret` (login).
+pub fn derive_account_secret(password: &[u8], mailbox: &[u8], rounds: u32) -> [u8; 32] {
+    let mut salt = [0u8; 14 + VMAIL_MAX_ID_LEN];
+    salt[..14].copy_from_slice(b"VMAIL_ACCT_V1\0");
+    let n = mailbox.len().min(VMAIL_MAX_ID_LEN);
+    salt[14..14 + n].copy_from_slice(&mailbox[..n]);
+    pbkdf2_hmac_sha256_32(password, &salt[..14 + n], rounds)
+}
+
+/// Local pre-shared seal key derived from a passphrase (domain-separated, bound to the
+/// ordered `(sender, recipient)` pair). Both parties must know the same passphrase out-of-band.
+pub fn derive_seal_key(passphrase: &[u8], sender: &[u8], recipient: &[u8], rounds: u32) -> [u8; 32] {
+    let mut salt = [0u8; 14 + 2 * VMAIL_MAX_ID_LEN + 1];
+    salt[..14].copy_from_slice(b"VMAIL_SEAL_V1\0");
+    let s = sender.len().min(VMAIL_MAX_ID_LEN);
+    let r = recipient.len().min(VMAIL_MAX_ID_LEN);
+    let mut off = 14;
+    salt[off..off + s].copy_from_slice(&sender[..s]);
+    off += s;
+    salt[off] = 0;
+    off += 1;
+    salt[off..off + r].copy_from_slice(&recipient[..r]);
+    off += r;
+    pbkdf2_hmac_sha256_32(passphrase, &salt[..off], rounds)
+}
+
+/// Synthetic-IV nonce: unique per `(key, uptime, pid, seq, plaintext)`. Identical plaintext
+/// under an identical key can only ever repeat an identical nonce, so keystream reuse leaks nothing.
+pub fn derive_synthetic_nonce(
+    seal_key: &[u8; 32],
+    entropy: &[u8],
+    subject: &[u8],
+    body: &[u8],
+) -> [u8; 16] {
+    let mut m = HmacSha256::new(seal_key);
+    m.update(b"VMAIL_NONCE_V1\0");
+    m.update(&(entropy.len() as u32).to_le_bytes());
+    m.update(entropy);
+    m.update(&(subject.len() as u32).to_le_bytes());
+    m.update(subject);
+    m.update(body);
+    let h = m.finalize();
+    let mut n = [0u8; 16];
+    n.copy_from_slice(&h[..16]);
+    n
+}
+
 /// Validate a mailbox identifier (`1..=24` lowercase ASCII alphanumeric / `.` / `_` / `-`).
 pub fn valid_mailbox_id(id: &[u8]) -> bool {
     if id.is_empty() || id.len() > VMAIL_MAX_ID_LEN {
@@ -576,6 +647,55 @@ mod tests {
             open_local_envelope(&key, &aad_tampered[..len], &mut s_out, &mut b_out).err(),
             Some(E_PERM)
         );
+    }
+
+    fn unhex32(h: &str) -> [u8; 32] {
+        let hb = h.as_bytes();
+        let mut out = [0u8; 32];
+        let nib = |c: u8| -> u8 {
+            match c {
+                b'0'..=b'9' => c - b'0',
+                b'a'..=b'f' => c - b'a' + 10,
+                _ => panic!("bad hex"),
+            }
+        };
+        for i in 0..32 {
+            out[i] = (nib(hb[2 * i]) << 4) | nib(hb[2 * i + 1]);
+        }
+        out
+    }
+
+    #[test]
+    fn pbkdf2_matches_rfc7914_and_python_reference() {
+        assert_eq!(
+            &pbkdf2_hmac_sha256_32(b"passwd", b"salt", 1),
+            &unhex32("55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc")
+        );
+        assert_eq!(
+            &derive_account_secret(b"hunter2 horse", b"alice", 2000),
+            &unhex32("579500b6b1c49720dfc173a5fba5700388c6af5c3c827c9b31456b7dec19d150")
+        );
+        assert_eq!(
+            &derive_seal_key(b"pass", b"alice", b"bob", 2000),
+            &unhex32("fe0915ec4d2e42bb878ddd0b4ed22c814dfe56d500e8e0c071c910c098330c89")
+        );
+    }
+
+    #[test]
+    fn kdf_domain_separation_and_nonce_properties() {
+        let a = derive_account_secret(b"pw", b"alice", 8);
+        let b = derive_account_secret(b"pw", b"bob", 8);
+        assert_ne!(a, b);
+        let k_ab = derive_seal_key(b"pw", b"alice", b"bob", 8);
+        let k_ba = derive_seal_key(b"pw", b"bob", b"alice", 8);
+        assert_ne!(k_ab, k_ba);
+        assert_ne!(k_ab, a);
+        let n1 = derive_synthetic_nonce(&k_ab, b"e1", b"s", b"body");
+        let n2 = derive_synthetic_nonce(&k_ab, b"e2", b"s", b"body");
+        let n3 = derive_synthetic_nonce(&k_ab, b"e1", b"s", b"bodz");
+        assert_ne!(n1, n2);
+        assert_ne!(n1, n3);
+        assert_eq!(n1, derive_synthetic_nonce(&k_ab, b"e1", b"s", b"body"));
     }
 
     #[test]

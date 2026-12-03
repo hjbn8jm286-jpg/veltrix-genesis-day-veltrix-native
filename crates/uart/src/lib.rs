@@ -25,7 +25,7 @@ const UARTCR_UARTEN: u32 = 1 << 0;
 const UARTCR_TXE: u32 = 1 << 8;
 const UARTCR_RXE: u32 = 1 << 9;
 
-const RX_BUF_CAP: usize = 512;
+const RX_BUF_CAP: usize = 4096;
 
 struct RxRing {
     buf: [u8; RX_BUF_CAP],
