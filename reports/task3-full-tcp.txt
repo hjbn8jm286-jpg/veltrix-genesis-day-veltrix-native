@@ -1,0 +1,32 @@
+Task 3: Full TCP Implementation & Two-VM Verification Evidence
+Date: 2026-12-04 (UTC+8)
+Branch: net-foundation-0.1
+Environment: QEMU 11.1.3 aarch64 HVF (virt,gic-version=3 + EDK2) — virtualized ARM64 only
+
+1) ./scripts/test_awakening.sh 1
+   Result: PASS (awakening_pass=1 awakening_fail=0 total=1 dist_ok=1)
+   Key verified markers:
+   - [net:nf] PASS tcp_loopback
+   - [net:nf] PASS vshm_tcp_12k
+   - [net:nf] PASS tcp_full_fsm
+     * Zero-window flow control backpressure (5760B fill -> E_AGAIN -> 2880B drain -> Window Update ACK -> 8640B verified)
+     * Half-close (SHUT_WR -> E_PIPE on further write -> peer receives EOF and still sends reply -> client reads in FIN_WAIT_2)
+     * Immediate reconnect on same port 7399 after graceful close
+     * Post-TIME_WAIT stats check: active_sockets=0 active_waiters=0
+   - [awakening] PASS awakening_alpha_teardown_zero_leak pmm_free=129120 leaked=0
+
+2) ./scripts/test_net_two_vm.sh
+   Result: net2vm_pass=45 net2vm_fail=0 frames=52 dropped_data=1 dropped_fin=1 rst_seen=0
+   Report: reports/net-two-vm-tcp-20261204-025425.txt
+   Key verified proofs across two independent QEMU VMs:
+   - UDP + ARP + ICMP baseline
+   - Concurrent multi-connection backlog (2 simultaneous connections from VM-B to VM-A:7401, interleaved bidirectional I/O)
+   - Graceful 4-way FIN close with EOF observed and ZERO RST frames on the wire (rst_seen=0)
+   - Real wire-level packet-loss retransmission (proxy dropped 1 DATA + 1 FIN frame on port 7402; VM-B tcp_retrans >= 2; VM-A received full payload & FIN EOF intact)
+   - Immediate disconnect & reconnect recovery on same port 7401
+   - Post-TIME_WAIT zero leaked sockets/waiters on both VM-A and VM-B (socks=0 waiters=0)
+
+3) Security & Hygiene Checks
+   - ISN derived strictly from SYS_GETRANDOM (VirtIO-RNG ChaCha20 CSPRNG).
+   - App close immediately invalidates handle generation and releases per-PID quota while finishing 4-way FIN handshake under INTERNAL_OWNER (no stale handle reuse, no orphan leaks).
+   - Checksum-invalid segments dropped and counted in bad_packets.

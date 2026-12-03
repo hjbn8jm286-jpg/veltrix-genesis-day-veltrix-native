@@ -462,6 +462,184 @@ pub extern "C" fn _start() -> ! {
     let _ = cap_close(big_rx);
     print("[net:nf] PASS vshm_tcp_12k\n");
 
+    // ---- Task 3: Full TCP flow control, half-close, graceful 4-way FIN & reconnect ----
+    let fshm = shm_create(16384);
+    if fshm <= 0 {
+        fail("tcp_fsm_shm", fshm);
+    }
+    let fshm = fshm as u32;
+    let fva = shm_map(fshm, 0, SHM_MAP_READ | SHM_MAP_WRITE);
+    if fva <= 0 {
+        fail("tcp_fsm_map", fva);
+    }
+    let fva = fva as usize;
+
+    // 3a) Zero-window flow control backpressure & window-update recovery
+    let fl = net_sock_create(ep, NET_PROTO_TCP).unwrap_or_else(|e| fail("fc_l", e));
+    if let Err(e) = net_sock_bind(ep, fl, [0, 0, 0, 0], 7399) {
+        fail("fc_bind", e);
+    }
+    if net_tcp_listen(ep, fl, 4) != E_OK {
+        fail("fc_listen", E_IO);
+    }
+    let fc = net_sock_create(ep, NET_PROTO_TCP).unwrap_or_else(|e| fail("fc_c", e));
+    if net_tcp_connect(ep, fc, [127, 0, 0, 1], 7399, 1000) != E_OK {
+        fail("fc_conn", E_IO);
+    }
+    let (fa, _, _) = net_tcp_accept(ep, fl, 1000).unwrap_or_else(|e| fail("fc_acc", e));
+
+    // Fill all 4 RX segments (5760 bytes) on server without reading -> server advertises wnd=0.
+    unsafe {
+        for i in 0..8640usize {
+            *((fva as *mut u8).add(i)) = ((i.wrapping_mul(13)) ^ 0x3a) as u8;
+        }
+    }
+    match net_tcp_send_shm(ep, fc, fshm, 0, 5760, 1000) {
+        Ok(5760) => {}
+        Ok(n) => fail("fc_fill_n", n as i64),
+        Err(e) => fail("fc_fill", e),
+    }
+    // Peer RX is now full and advertised wnd=0 -> next send MUST hit E_AGAIN backpressure.
+    match net_tcp_send_shm(ep, fc, fshm, 5760, 1440, 200) {
+        Err(E_AGAIN) => {}
+        Ok(n) => fail("fc_backpressure_ok", n as i64),
+        Err(e) => fail("fc_backpressure_err", e),
+    }
+    // Drain 2880 bytes on server -> frees RX slots and triggers immediate Window Update ACK.
+    match net_tcp_recv_shm(ep, fa, fshm, 8192, 2880, 1000) {
+        Ok(2880) => {}
+        Ok(n) => fail("fc_drain1_n", n as i64),
+        Err(e) => fail("fc_drain1", e),
+    }
+    // Client window reopened -> can now send remaining 2880 bytes cleanly.
+    match net_tcp_send_shm(ep, fc, fshm, 5760, 2880, 1000) {
+        Ok(2880) => {}
+        Ok(n) => fail("fc_resume_n", n as i64),
+        Err(e) => fail("fc_resume", e),
+    }
+    // Verify first 2880 bytes and drain remaining 5760 bytes.
+    unsafe {
+        for i in 0..2880usize {
+            let want = ((i.wrapping_mul(13)) ^ 0x3a) as u8;
+            if *((fva as *const u8).add(8192 + i)) != want {
+                fail("fc_chk1", i as i64);
+            }
+        }
+    }
+    let mut got_fc = 0usize;
+    while got_fc < 5760 {
+        match net_tcp_recv_shm(ep, fa, fshm, 8192 + got_fc as u32, (5760 - got_fc) as u32, 1000) {
+            Ok(n) if n > 0 => got_fc += n as usize,
+            Ok(_) => fail("fc_eof_early", got_fc as i64),
+            Err(e) => fail("fc_drain2", e),
+        }
+    }
+    unsafe {
+        for i in 0..5760usize {
+            let idx = 2880 + i;
+            let want = ((idx.wrapping_mul(13)) ^ 0x3a) as u8;
+            if *((fva as *const u8).add(8192 + i)) != want {
+                fail("fc_chk2", idx as i64);
+            }
+        }
+    }
+
+    // 3b) Half-close (SHUT_WR): client closes write side, server reads EOF, server still replies!
+    unsafe {
+        core::ptr::copy_nonoverlapping(b"halfreq".as_ptr(), fva as *mut u8, 7);
+    }
+    match net_tcp_send_shm(ep, fc, fshm, 0, 7, 1000) {
+        Ok(7) => {}
+        Ok(n) => fail("hc_send_n", n as i64),
+        Err(e) => fail("hc_send", e),
+    }
+    if net_tcp_shutdown(ep, fc, NET_SHUT_WR) != E_OK {
+        fail("hc_shut", E_IO);
+    }
+    // Sending after SHUT_WR must fail with E_PIPE.
+    match net_tcp_send_shm(ep, fc, fshm, 0, 1, 200) {
+        Err(E_PIPE) => {}
+        Ok(n) => fail("hc_send_after_ok", n as i64),
+        Err(e) => fail("hc_send_after_err", e),
+    }
+    match net_tcp_recv_shm(ep, fa, fshm, 1024, 64, 1000) {
+        Ok(7) => {}
+        Ok(n) => fail("hc_srv_rx_n", n as i64),
+        Err(e) => fail("hc_srv_rx", e),
+    }
+    match net_tcp_recv_shm(ep, fa, fshm, 1024, 64, 1000) {
+        Ok(0) => {} // EOF received on server (CLOSE_WAIT)
+        Ok(n) => fail("hc_srv_eof_n", n as i64),
+        Err(e) => fail("hc_srv_eof", e),
+    }
+    // Server still sends response while in CLOSE_WAIT; client receives in FIN_WAIT_2.
+    unsafe {
+        core::ptr::copy_nonoverlapping(b"halfrep".as_ptr(), (fva + 2048) as *mut u8, 7);
+    }
+    match net_tcp_send_shm(ep, fa, fshm, 2048, 7, 1000) {
+        Ok(7) => {}
+        Ok(n) => fail("hc_rep_send_n", n as i64),
+        Err(e) => fail("hc_rep_send", e),
+    }
+    match net_tcp_recv_shm(ep, fc, fshm, 3072, 64, 1000) {
+        Ok(7) => {}
+        Ok(n) => fail("hc_cli_rx_n", n as i64),
+        Err(e) => fail("hc_cli_rx", e),
+    }
+    let mut hrep = [0u8; 7];
+    unsafe {
+        core::ptr::copy_nonoverlapping((fva + 3072) as *const u8, hrep.as_mut_ptr(), 7);
+    }
+    if &hrep != b"halfrep" {
+        fail("hc_rep_bytes", E_IO);
+    }
+    // Server closes (LAST_ACK -> FIN|ACK); client reads EOF (TIME_WAIT) then closes.
+    let _ = net_sock_close(ep, fa);
+    match net_tcp_recv_shm(ep, fc, fshm, 3072, 64, 1000) {
+        Ok(0) => {}
+        Ok(n) => fail("hc_cli_eof_n", n as i64),
+        Err(e) => fail("hc_cli_eof", e),
+    }
+    let _ = net_sock_close(ep, fc);
+    let _ = net_sock_close(ep, fl);
+
+    // 3c) Immediate disconnect/reconnect on the SAME port 7399 (TIME_WAIT reuse).
+    let rl = net_sock_create(ep, NET_PROTO_TCP).unwrap_or_else(|e| fail("rc_l", e));
+    if let Err(e) = net_sock_bind(ep, rl, [0, 0, 0, 0], 7399) {
+        fail("rc_bind", e);
+    }
+    if net_tcp_listen(ep, rl, 4) != E_OK {
+        fail("rc_listen", E_IO);
+    }
+    let rc = net_sock_create(ep, NET_PROTO_TCP).unwrap_or_else(|e| fail("rc_c", e));
+    if net_tcp_connect(ep, rc, [127, 0, 0, 1], 7399, 1000) != E_OK {
+        fail("rc_conn", E_IO);
+    }
+    let (ra, _, _) = net_tcp_accept(ep, rl, 1000).unwrap_or_else(|e| fail("rc_acc", e));
+    unsafe {
+        core::ptr::copy_nonoverlapping(b"reconn!".as_ptr(), fva as *mut u8, 7);
+    }
+    if net_tcp_send_shm(ep, rc, fshm, 0, 7, 1000) != Ok(7) {
+        fail("rc_send", E_IO);
+    }
+    if net_tcp_recv_shm(ep, ra, fshm, 512, 64, 1000) != Ok(7) {
+        fail("rc_recv", E_IO);
+    }
+    let _ = net_sock_close(ep, rc);
+    let _ = net_sock_close(ep, ra);
+    let _ = net_sock_close(ep, rl);
+
+    // Allow TIME_WAIT (200ms) to expire and verify 0 active sockets / 0 waiters leaked.
+    sleep_ms(280);
+    match net_daemon_stats(ep) {
+        Ok(st) if st.active_sockets == 0 && st.active_waiters == 0 => {}
+        Ok(st) => fail("tcp_fsm_leak", ((st.active_sockets as i64) << 8) | (st.active_waiters as i64)),
+        Err(e) => fail("tcp_fsm_stats", e),
+    }
+    let _ = shm_unmap(fva);
+    let _ = cap_close(fshm);
+    print("[net:nf] PASS tcp_full_fsm\n");
+
     let _ = shm_unmap(va);
     let _ = cap_close(shm);
     print("[net:nf] PASS\n");

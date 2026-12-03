@@ -3,8 +3,9 @@
 // ipc_try_recv plus a pump means one parked recv does not stall other clients.
 // Handles are (generation << 8) | slot. Generation never wraps; a reused slot fails the old handle.
 
-const NF_SOCKS: usize = 12;
+const NF_SOCKS: usize = 16;
 const NF_PER_PID: usize = 4;
+const NF_BACKLOG: usize = 4;
 const NF_WAITERS: usize = 16;
 const NF_ARP_PEND: usize = 4;
 const INTERNAL_OWNER: u32 = u32::MAX;
@@ -19,10 +20,12 @@ const S_LISTEN: u8 = 2;
 const S_SYN_SENT: u8 = 3;
 const S_SYN_RCVD: u8 = 4;
 const S_ESTAB: u8 = 5;
-const S_FIN_WAIT: u8 = 6;
-const S_CLOSE_WAIT: u8 = 7;
-const S_LAST_ACK: u8 = 8;
-const S_TIME_WAIT: u8 = 9;
+const S_FIN_WAIT_1: u8 = 6;
+const S_FIN_WAIT_2: u8 = 7;
+const S_CLOSING: u8 = 8;
+const S_CLOSE_WAIT: u8 = 9;
+const S_LAST_ACK: u8 = 10;
+const S_TIME_WAIT: u8 = 11;
 
 const W_UDP: u8 = 1;
 const W_UDP_SHM: u8 = 2;
@@ -81,11 +84,12 @@ struct Sock {
     peer_port: u16,
     has_parent: bool,
     parent: u8,
-    child: [u8; 2],
+    child: [u8; NF_BACKLOG],
     child_n: u8,
     snd_una: u32,
     snd_nxt: u32,
     rcv_nxt: u32,
+    peer_wnd: u16,
     retries: u8,
     retrans_at: u64,
     eof: bool,
@@ -117,11 +121,12 @@ impl Sock {
             peer_port: 0,
             has_parent: false,
             parent: 0,
-            child: [0; 2],
+            child: [0; NF_BACKLOG],
             child_n: 0,
             snd_una: 0,
             snd_nxt: 0,
             rcv_nxt: 0,
+            peer_wnd: (NF_TCP_Q * NF_TCP_PAY) as u16,
             retries: 0,
             retrans_at: 0,
             eof: false,
@@ -463,7 +468,14 @@ impl Nf {
         let port = if port == 0 { self.alloc_port()? } else { port };
         let proto = self.socks[idx].proto;
         for (i, s) in self.socks.iter().enumerate() {
-            if i != idx && s.used && s.proto == proto && s.local_port == port && !s.has_parent {
+            if i != idx
+                && s.used
+                && s.proto == proto
+                && s.local_port == port
+                && !s.has_parent
+                && s.state != S_TIME_WAIT
+                && s.owner != INTERNAL_OWNER
+            {
                 return Err(E_BUSY);
             }
         }
@@ -490,7 +502,7 @@ impl Nf {
             let p = parent as usize;
             if p < NF_SOCKS && self.socks[p].used {
                 let mut n = 0u8;
-                let mut kept = [0u8; 2];
+                let mut kept = [0u8; NF_BACKLOG];
                 for i in 0..self.socks[p].child_n as usize {
                     let c = self.socks[p].child[i];
                     if c as usize != idx && (n as usize) < kept.len() {
@@ -751,6 +763,11 @@ impl Nf {
         }
     }
 
+    fn rcv_wnd(&self, idx: usize) -> u16 {
+        let free_slots = NF_TCP_Q.saturating_sub(self.socks[idx].rx_n as usize);
+        (free_slots * NF_TCP_PAY) as u16
+    }
+
     #[inline(never)]
     fn tcp_send_raw(
         &mut self,
@@ -762,6 +779,7 @@ impl Nf {
         seq: u32,
         ack: u32,
         flags: u8,
+        wnd: u16,
         data: &[u8],
     ) -> bool {
         if data.len() > NF_TCP_PAY {
@@ -775,7 +793,7 @@ impl Nf {
         seg[8..12].copy_from_slice(&ack.to_be_bytes());
         seg[12] = 0x50;
         seg[13] = flags;
-        seg[14..16].copy_from_slice(&8192u16.to_be_bytes());
+        seg[14..16].copy_from_slice(&wnd.to_be_bytes());
         seg[20..tlen].copy_from_slice(data);
         let csum = transport_checksum(src, dst, IP_PROTO_TCP, &seg[..tlen]);
         seg[16..18].copy_from_slice(&csum.to_be_bytes());
@@ -805,7 +823,8 @@ impl Nf {
         let sport = self.socks[idx].local_port;
         let dport = self.socks[idx].peer_port;
         let ack = self.socks[idx].rcv_nxt;
-        self.tcp_send_raw(stack, src, dst, sport, dport, seq, ack, flags, data)
+        let wnd = self.rcv_wnd(idx);
+        self.tcp_send_raw(stack, src, dst, sport, dport, seq, ack, flags, wnd, data)
     }
 
     fn iss_for(&self) -> Result<u32, i64> {
@@ -894,6 +913,7 @@ impl Nf {
         let seq = u32::from_be_bytes([seg[4], seg[5], seg[6], seg[7]]);
         let ack = u32::from_be_bytes([seg[8], seg[9], seg[10], seg[11]]);
         let flags = seg[13];
+        let win = u16::from_be_bytes([seg[14], seg[15]]);
         let payload = &seg[doff..];
         self.stats.tcp_rx_segs = self.stats.tcp_rx_segs.saturating_add(1);
 
@@ -911,6 +931,13 @@ impl Nf {
                 break;
             }
         }
+        // Allow fresh SYN reconnect to supersede a lingering TIME_WAIT socket on the same 4-tuple.
+        if let Some(tw) = found {
+            if self.socks[tw].state == S_TIME_WAIT && (flags & F_SYN) != 0 && (flags & F_ACK) == 0 {
+                self.free_sock(tw);
+                found = None;
+            }
+        }
         if found.is_none() && (flags & F_SYN) != 0 && (flags & F_ACK) == 0 {
             for i in 0..NF_SOCKS {
                 let s = &self.socks[i];
@@ -922,12 +949,12 @@ impl Nf {
         }
         let Some(idx) = found else {
             if (flags & F_RST) == 0 {
-                let _ = self.tcp_send_raw(stack, dst, src, dport, sport, ack, seq.wrapping_add(1), F_RST | F_ACK, &[]);
+                let _ = self.tcp_send_raw(stack, dst, src, dport, sport, ack, seq.wrapping_add(1), F_RST | F_ACK, 0, &[]);
             }
             return;
         };
         if self.socks[idx].state == S_LISTEN {
-            self.tcp_on_listen(stack, idx, src, sport, seq, flags);
+            self.tcp_on_listen(stack, idx, src, sport, seq, flags, win);
             return;
         }
         if (flags & F_RST) != 0 {
@@ -935,11 +962,11 @@ impl Nf {
             self.free_sock(idx);
             return;
         }
-        self.tcp_on_conn(stack, idx, seq, ack, flags, payload);
+        self.tcp_on_conn(stack, idx, seq, ack, flags, win, payload);
     }
 
-    fn tcp_on_listen(&mut self, stack: &mut NetStack, idx: usize, src: [u8; 4], sport: u16, seq: u32, flags: u8) {
-        if (flags & F_SYN) == 0 || self.socks[idx].child_n >= 2 {
+    fn tcp_on_listen(&mut self, stack: &mut NetStack, idx: usize, src: [u8; 4], sport: u16, seq: u32, flags: u8, win: u16) {
+        if (flags & F_SYN) == 0 || (self.socks[idx].child_n as usize) >= NF_BACKLOG {
             return;
         }
         let owner = self.socks[idx].owner;
@@ -959,14 +986,29 @@ impl Nf {
         self.socks[c].snd_una = iss;
         self.socks[c].snd_nxt = iss.wrapping_add(1);
         self.socks[c].rcv_nxt = seq.wrapping_add(1);
+        self.socks[c].peer_wnd = win;
+        self.socks[c].retries = 0;
+        self.socks[c].retrans_at = uptime_ms().saturating_add(250);
         let n = self.socks[idx].child_n as usize;
         self.socks[idx].child[n] = c as u8;
         self.socks[idx].child_n += 1;
         let _ = self.tcp_emit(stack, c, F_SYN | F_ACK, iss, &[]);
     }
 
-    fn tcp_on_conn(&mut self, stack: &mut NetStack, idx: usize, seq: u32, ack: u32, flags: u8, payload: &[u8]) {
+    fn tcp_on_conn(&mut self, stack: &mut NetStack, idx: usize, seq: u32, ack: u32, flags: u8, win: u16, payload: &[u8]) {
         let state = self.socks[idx].state;
+        if state == S_TIME_WAIT {
+            if (flags & F_FIN) != 0 {
+                self.socks[idx].retrans_at = uptime_ms().saturating_add(200);
+                let _ = self.tcp_emit(stack, idx, F_ACK, self.socks[idx].snd_nxt, &[]);
+            }
+            return;
+        }
+        if state == S_SYN_RCVD && (flags & F_SYN) != 0 && (flags & F_ACK) == 0 {
+            let seq_syn = self.socks[idx].snd_una;
+            let _ = self.tcp_emit(stack, idx, F_SYN | F_ACK, seq_syn, &[]);
+            return;
+        }
         if (flags & F_ACK) != 0 {
             let una = self.socks[idx].snd_una;
             let nxt = self.socks[idx].snd_nxt;
@@ -976,9 +1018,10 @@ impl Nf {
                 return;
             }
             if covered {
+                self.socks[idx].peer_wnd = win;
                 if ack != una {
                     self.socks[idx].retries = 0;
-                    self.socks[idx].retrans_at = uptime_ms().saturating_add(300);
+                    self.socks[idx].retrans_at = uptime_ms().saturating_add(250);
                 }
                 self.socks[idx].snd_una = ack;
                 while self.socks[idx].tx_n > 0 {
@@ -990,40 +1033,78 @@ impl Nf {
                     self.socks[idx].tx_head = ((h + 1) % NF_TCP_Q) as u8;
                     self.socks[idx].tx_n -= 1;
                 }
+                if state == S_FIN_WAIT_1 && ack == self.socks[idx].snd_nxt {
+                    self.socks[idx].state = S_FIN_WAIT_2;
+                    self.socks[idx].retries = 0;
+                    self.socks[idx].retrans_at = uptime_ms().saturating_add(2000);
+                } else if state == S_CLOSING && ack == self.socks[idx].snd_nxt {
+                    self.socks[idx].state = S_TIME_WAIT;
+                    self.socks[idx].retrans_at = uptime_ms().saturating_add(200);
+                    return;
+                } else if state == S_LAST_ACK && ack == self.socks[idx].snd_nxt {
+                    self.free_sock(idx);
+                    return;
+                }
             }
         }
         if state == S_SYN_SENT && (flags & (F_SYN | F_ACK)) == (F_SYN | F_ACK) && ack == self.socks[idx].snd_nxt {
             self.socks[idx].rcv_nxt = seq.wrapping_add(1);
+            self.socks[idx].peer_wnd = win;
             self.socks[idx].state = S_ESTAB;
+            self.socks[idx].retries = 0;
             let _ = self.tcp_emit(stack, idx, F_ACK, self.socks[idx].snd_nxt, &[]);
             return;
         }
         if state == S_SYN_RCVD && (flags & F_ACK) != 0 && ack == self.socks[idx].snd_nxt {
             self.socks[idx].state = S_ESTAB;
+            self.socks[idx].retries = 0;
         }
-        if self.socks[idx].state == S_ESTAB || self.socks[idx].state == S_FIN_WAIT || self.socks[idx].state == S_CLOSE_WAIT {
-            if !payload.is_empty() && seq == self.socks[idx].rcv_nxt && !self.socks[idx].shut_rd {
-                let n = payload.len().min(NF_TCP_PAY);
-                if (self.socks[idx].rx_n as usize) < NF_TCP_Q {
+        if self.socks[idx].state == S_LAST_ACK {
+            if (flags & F_FIN) != 0 {
+                let fseq = self.socks[idx].snd_nxt.wrapping_sub(1);
+                let _ = self.tcp_emit(stack, idx, F_FIN | F_ACK, fseq, &[]);
+            }
+            return;
+        }
+        let cur = self.socks[idx].state;
+        if cur == S_ESTAB || cur == S_FIN_WAIT_1 || cur == S_FIN_WAIT_2 || cur == S_CLOSE_WAIT {
+            if !payload.is_empty() && seq == self.socks[idx].rcv_nxt {
+                if self.socks[idx].shut_rd {
+                    self.socks[idx].rcv_nxt = self.socks[idx].rcv_nxt.wrapping_add(payload.len() as u32);
+                    let _ = self.tcp_emit(stack, idx, F_ACK, self.socks[idx].snd_nxt, &[]);
+                } else if (self.socks[idx].rx_n as usize) < NF_TCP_Q {
+                    let n = payload.len().min(NF_TCP_PAY);
                     let slot = ((self.socks[idx].rx_head as usize) + (self.socks[idx].rx_n as usize)) % NF_TCP_Q;
                     self.socks[idx].rx[slot].seq = seq;
                     self.socks[idx].rx[slot].len = n as u16;
                     self.socks[idx].rx[slot].data[..n].copy_from_slice(&payload[..n]);
                     self.socks[idx].rx_n += 1;
                     self.socks[idx].rcv_nxt = self.socks[idx].rcv_nxt.wrapping_add(n as u32);
+                    let _ = self.tcp_emit(stack, idx, F_ACK, self.socks[idx].snd_nxt, &[]);
+                } else {
+                    // Receive queue full: hold rcv_nxt and advertise wnd=0 backpressure.
+                    let _ = self.tcp_emit(stack, idx, F_ACK, self.socks[idx].snd_nxt, &[]);
                 }
-                let _ = self.tcp_emit(stack, idx, F_ACK, self.socks[idx].snd_nxt, &[]);
             } else if !payload.is_empty() {
                 let _ = self.tcp_emit(stack, idx, F_ACK, self.socks[idx].snd_nxt, &[]);
             }
             if (flags & F_FIN) != 0 && seq.wrapping_add(payload.len() as u32) == self.socks[idx].rcv_nxt {
                 self.socks[idx].rcv_nxt = self.socks[idx].rcv_nxt.wrapping_add(1);
                 self.socks[idx].eof = true;
-                if self.socks[idx].state == S_ESTAB {
-                    self.socks[idx].state = S_CLOSE_WAIT;
-                } else if self.socks[idx].state == S_FIN_WAIT {
-                    self.socks[idx].state = S_TIME_WAIT;
-                    self.socks[idx].retrans_at = uptime_ms().saturating_add(200);
+                match self.socks[idx].state {
+                    S_ESTAB => {
+                        self.socks[idx].state = S_CLOSE_WAIT;
+                    }
+                    S_FIN_WAIT_1 => {
+                        self.socks[idx].state = S_CLOSING;
+                        self.socks[idx].retries = 0;
+                        self.socks[idx].retrans_at = uptime_ms().saturating_add(250);
+                    }
+                    S_FIN_WAIT_2 => {
+                        self.socks[idx].state = S_TIME_WAIT;
+                        self.socks[idx].retrans_at = uptime_ms().saturating_add(200);
+                    }
+                    _ => {}
                 }
                 let _ = self.tcp_emit(stack, idx, F_ACK, self.socks[idx].snd_nxt, &[]);
             }
@@ -1042,7 +1123,20 @@ impl Nf {
             if self.socks[idx].tx_n as usize >= NF_TCP_Q {
                 break;
             }
-            let n = (data.len() - off).min(NF_TCP_PAY);
+            let in_flight = self.socks[idx].snd_nxt.wrapping_sub(self.socks[idx].snd_una) as usize;
+            let peer_wnd = self.socks[idx].peer_wnd as usize;
+            if in_flight >= peer_wnd {
+                if in_flight == 0 && peer_wnd == 0 {
+                    // Emit zero-window probe ACK to elicit a window update from peer.
+                    let probe_seq = self.socks[idx].snd_nxt.wrapping_sub(1);
+                    let _ = self.tcp_emit(stack, idx, F_ACK, probe_seq, &[]);
+                }
+                break;
+            }
+            let n = (data.len() - off).min(NF_TCP_PAY).min(peer_wnd - in_flight);
+            if n == 0 {
+                break;
+            }
             let seq = self.socks[idx].snd_nxt;
             let slot = ((self.socks[idx].tx_head as usize) + (self.socks[idx].tx_n as usize)) % NF_TCP_Q;
             self.socks[idx].tx[slot].seq = seq;
@@ -1050,7 +1144,7 @@ impl Nf {
             self.socks[idx].tx[slot].data[..n].copy_from_slice(&data[off..off + n]);
             self.socks[idx].tx_n += 1;
             self.socks[idx].snd_nxt = seq.wrapping_add(n as u32);
-            self.socks[idx].retrans_at = uptime_ms().saturating_add(300);
+            self.socks[idx].retrans_at = uptime_ms().saturating_add(250);
             if !self.tcp_emit(stack, idx, F_PSH | F_ACK, seq, &data[off..off + n]) {
                 return Err(E_IO);
             }
@@ -1069,30 +1163,49 @@ impl Nf {
             if !self.socks[i].used {
                 continue;
             }
-            if self.socks[i].state == S_TIME_WAIT && now >= self.socks[i].retrans_at {
+            let st = self.socks[i].state;
+            if st == S_TIME_WAIT && now >= self.socks[i].retrans_at {
+                self.free_sock(i);
+                continue;
+            }
+            if st == S_FIN_WAIT_2 && self.socks[i].owner == INTERNAL_OWNER && now >= self.socks[i].retrans_at {
                 self.free_sock(i);
                 continue;
             }
             if now < self.socks[i].retrans_at {
                 continue;
             }
-            if self.socks[i].state == S_SYN_SENT {
-                if self.socks[i].retries >= 5 {
+            if st == S_SYN_SENT {
+                if self.socks[i].retries >= 6 {
                     self.socks[i].failed = true;
                     continue;
                 }
                 self.socks[i].retries += 1;
-                self.socks[i].retrans_at = now.saturating_add(300);
+                self.socks[i].retrans_at = now.saturating_add(250);
                 self.stats.tcp_retrans = self.stats.tcp_retrans.saturating_add(1);
                 let seq = self.socks[i].snd_una;
                 let _ = self.tcp_emit(stack, i, F_SYN, seq, &[]);
-            } else if self.socks[i].tx_n > 0 && (self.socks[i].state == S_ESTAB || self.socks[i].state == S_CLOSE_WAIT) {
-                if self.socks[i].retries >= 5 {
-                    self.socks[i].failed = true;
+            } else if st == S_SYN_RCVD {
+                if self.socks[i].retries >= 6 {
+                    self.free_sock(i);
                     continue;
                 }
                 self.socks[i].retries += 1;
-                self.socks[i].retrans_at = now.saturating_add(300);
+                self.socks[i].retrans_at = now.saturating_add(250);
+                self.stats.tcp_retrans = self.stats.tcp_retrans.saturating_add(1);
+                let seq = self.socks[i].snd_una;
+                let _ = self.tcp_emit(stack, i, F_SYN | F_ACK, seq, &[]);
+            } else if self.socks[i].tx_n > 0 && (st == S_ESTAB || st == S_CLOSE_WAIT || st == S_FIN_WAIT_1) {
+                if self.socks[i].retries >= 6 {
+                    if self.socks[i].owner == INTERNAL_OWNER {
+                        self.free_sock(i);
+                    } else {
+                        self.socks[i].failed = true;
+                    }
+                    continue;
+                }
+                self.socks[i].retries += 1;
+                self.socks[i].retrans_at = now.saturating_add(250);
                 self.stats.tcp_retrans = self.stats.tcp_retrans.saturating_add(1);
                 let h = self.socks[i].tx_head as usize;
                 let seq = self.socks[i].tx[h].seq;
@@ -1100,6 +1213,23 @@ impl Nf {
                 let mut tmp = [0u8; NF_TCP_PAY];
                 tmp[..n].copy_from_slice(&self.socks[i].tx[h].data[..n]);
                 let _ = self.tcp_emit(stack, i, F_PSH | F_ACK, seq, &tmp[..n]);
+            } else if (st == S_FIN_WAIT_1 || st == S_CLOSING || st == S_LAST_ACK)
+                && self.socks[i].tx_n == 0
+                && self.socks[i].snd_una != self.socks[i].snd_nxt
+            {
+                if self.socks[i].retries >= 6 {
+                    if self.socks[i].owner == INTERNAL_OWNER {
+                        self.free_sock(i);
+                    } else {
+                        self.socks[i].failed = true;
+                    }
+                    continue;
+                }
+                self.socks[i].retries += 1;
+                self.socks[i].retrans_at = now.saturating_add(250);
+                self.stats.tcp_retrans = self.stats.tcp_retrans.saturating_add(1);
+                let fseq = self.socks[i].snd_nxt.wrapping_sub(1);
+                let _ = self.tcp_emit(stack, i, F_FIN | F_ACK, fseq, &[]);
             }
         }
 
@@ -1253,7 +1383,7 @@ impl Nf {
         }
     }
 
-    fn finish_waiters(&mut self) {
+    fn finish_waiters(&mut self, stack: &mut NetStack) {
         let now = uptime_ms();
         for wi in 0..NF_WAITERS {
             if !self.waiters[wi].used {
@@ -1298,7 +1428,7 @@ impl Nf {
                 _ => false,
             };
             if ready {
-                self.complete_ready(wi);
+                self.complete_ready(stack, wi);
             } else if now >= deadline {
                 self.settle(wi, E_TIMEOUT, &[]);
             }
@@ -1350,7 +1480,7 @@ impl Nf {
         drop_cap(shm);
     }
 
-    fn complete_ready(&mut self, wi: usize) {
+    fn complete_ready(&mut self, stack: &mut NetStack, wi: usize) {
         let sock = self.waiters[wi].sock as usize;
         let kind = self.waiters[wi].kind;
         match kind {
@@ -1394,7 +1524,7 @@ impl Nf {
                     self.settle(wi, E_IO, &[]);
                 }
             }
-            W_TCP_RX => self.complete_tcp_rx(wi),
+            W_TCP_RX => self.complete_tcp_rx(stack, wi),
             W_POLL => {
                 let ev = self.events(sock) & self.waiters[wi].want;
                 self.settle(wi, E_OK, &ev.to_le_bytes());
@@ -1409,7 +1539,7 @@ impl Nf {
             return;
         }
         let child = self.socks[parent].child[0];
-        let mut kept = [0u8; 2];
+        let mut kept = [0u8; NF_BACKLOG];
         let mut n = 0u8;
         for i in 1..self.socks[parent].child_n as usize {
             kept[n as usize] = self.socks[parent].child[i];
@@ -1419,9 +1549,9 @@ impl Nf {
         self.socks[parent].child_n = n;
         let ci = child as usize;
         // Only an established child is returned. A SYN-received child stays queued.
-        if self.socks[ci].state != S_ESTAB {
+        if self.socks[ci].state != S_ESTAB && self.socks[ci].state != S_CLOSE_WAIT {
             let slot = self.socks[parent].child_n as usize;
-            if slot < 2 {
+            if slot < NF_BACKLOG {
                 self.socks[parent].child[slot] = child;
                 self.socks[parent].child_n += 1;
             }
@@ -1436,7 +1566,7 @@ impl Nf {
         self.settle(wi, E_OK, &out);
     }
 
-    fn complete_tcp_rx(&mut self, wi: usize) {
+    fn complete_tcp_rx(&mut self, stack: &mut NetStack, wi: usize) {
         let sock = self.waiters[wi].sock as usize;
         let shm = self.waiters[wi].shm;
         let off = self.waiters[wi].off;
@@ -1454,6 +1584,7 @@ impl Nf {
             self.settle(wi, if va == 0 { E_PERM } else { va }, &[]);
             return;
         }
+        let was_full = (self.socks[sock].rx_n as usize) >= NF_TCP_Q;
         let mut copied = 0usize;
         while copied < maxl && self.socks[sock].rx_n > 0 {
             let h = self.socks[sock].rx_head as usize;
@@ -1479,6 +1610,14 @@ impl Nf {
             }
         }
         let _ = shm_unmap(va as usize);
+        if was_full
+            && (self.socks[sock].rx_n as usize) < NF_TCP_Q
+            && matches!(self.socks[sock].state, S_ESTAB | S_CLOSE_WAIT | S_FIN_WAIT_1 | S_FIN_WAIT_2)
+        {
+            // Window opened from 0 -> notify peer immediately so flow control resumes cleanly.
+            let _ = self.tcp_emit(stack, sock, F_ACK, self.socks[sock].snd_nxt, &[]);
+            self.drain(stack);
+        }
         self.settle(wi, E_OK, &(copied as u32).to_le_bytes());
     }
 
@@ -1537,7 +1676,7 @@ impl Nf {
             self.drain(stack);
         }
         self.pump_http(stack);
-        self.finish_waiters();
+        self.finish_waiters(stack);
         rx_cnt
     }
 
@@ -1671,7 +1810,7 @@ fn nf_dispatch(stack: &mut NetStack, req: &IpcMsg, reply_cap: u32) {
     }
     nf.drain(stack);
     nf.pump_http(stack);
-    nf.finish_waiters();
+    nf.finish_waiters(stack);
 }
 
 fn push_u8_dec(buf: &mut [u8], pos: &mut usize, v: u8) {
@@ -1880,7 +2019,9 @@ impl Nf {
                 self.socks[idx].state = S_SYN_SENT;
                 self.socks[idx].snd_una = iss;
                 self.socks[idx].snd_nxt = iss.wrapping_add(1);
-                self.socks[idx].retrans_at = uptime_ms().saturating_add(300);
+                self.socks[idx].peer_wnd = (NF_TCP_Q * NF_TCP_PAY) as u16;
+                self.socks[idx].retries = 0;
+                self.socks[idx].retrans_at = uptime_ms().saturating_add(250);
                 if !self.tcp_emit(stack, idx, F_SYN, iss, &[]) {
                     self.free_sock(idx);
                     drop_cap(req.cap);
@@ -1972,15 +2113,36 @@ impl Nf {
                     let h = u64::from_le_bytes(req.data[0..8].try_into().unwrap());
                     self.lookup(owner, h)?
                 };
-                if self.socks[idx].proto == NET_PROTO_TCP && (self.socks[idx].state == S_ESTAB || self.socks[idx].state == S_CLOSE_WAIT) && !self.socks[idx].shut_wr {
-                    let seq = self.socks[idx].snd_nxt;
-                    self.socks[idx].shut_wr = true;
-                    self.socks[idx].snd_nxt = seq.wrapping_add(1);
-                    self.socks[idx].state = if self.socks[idx].state == S_CLOSE_WAIT { S_LAST_ACK } else { S_FIN_WAIT };
-                    let _ = self.tcp_emit(stack, idx, F_FIN | F_ACK, seq, &[]);
-                    self.drain(stack);
+                let st = self.socks[idx].state;
+                if self.socks[idx].proto == NET_PROTO_TCP
+                    && matches!(
+                        st,
+                        S_ESTAB | S_CLOSE_WAIT | S_FIN_WAIT_1 | S_FIN_WAIT_2 | S_CLOSING | S_LAST_ACK | S_TIME_WAIT
+                    )
+                {
+                    // Hand closing state machine to svc_net so 4-way FIN handshake completes
+                    // cleanly without spurious RST, while immediately freeing app handle & quota.
+                    self.cancel_sock(idx, E_PIPE);
+                    self.socks[idx].owner = INTERNAL_OWNER;
+                    self.next_gen = self.next_gen.wrapping_add(1).max(1);
+                    self.socks[idx].gen = self.next_gen;
+                    self.socks[idx].shut_rd = true;
+                    self.socks[idx].rx_n = 0;
+                    if (st == S_ESTAB || st == S_CLOSE_WAIT) && !self.socks[idx].shut_wr {
+                        let seq = self.socks[idx].snd_nxt;
+                        self.socks[idx].shut_wr = true;
+                        self.socks[idx].snd_nxt = seq.wrapping_add(1);
+                        self.socks[idx].state = if st == S_CLOSE_WAIT { S_LAST_ACK } else { S_FIN_WAIT_1 };
+                        self.socks[idx].retries = 0;
+                        self.socks[idx].retrans_at = uptime_ms().saturating_add(250);
+                        let _ = self.tcp_emit(stack, idx, F_FIN | F_ACK, seq, &[]);
+                        self.drain(stack);
+                    } else if st == S_FIN_WAIT_2 {
+                        self.socks[idx].retrans_at = uptime_ms().saturating_add(1500);
+                    }
+                } else {
+                    self.free_sock(idx);
                 }
-                self.free_sock(idx);
                 reply_now(reply, &IpcMsg::from_bytes(0, &[]));
                 Ok(())
             }
@@ -2111,7 +2273,9 @@ impl Nf {
                 self.socks[idx].state = S_SYN_SENT;
                 self.socks[idx].snd_una = iss;
                 self.socks[idx].snd_nxt = iss.wrapping_add(1);
-                self.socks[idx].retrans_at = uptime_ms().saturating_add(300);
+                self.socks[idx].peer_wnd = (NF_TCP_Q * NF_TCP_PAY) as u16;
+                self.socks[idx].retries = 0;
+                self.socks[idx].retrans_at = uptime_ms().saturating_add(250);
                 if !self.tcp_emit(stack, idx, F_SYN, iss, &[]) {
                     return Err(E_IO);
                 }
@@ -2257,10 +2421,17 @@ impl Nf {
                     self.socks[idx].rx_n = 0;
                 }
                 if how & NET_SHUT_WR != 0 && !self.socks[idx].shut_wr {
-                    let seq = self.socks[idx].snd_nxt;
-                    self.socks[idx].shut_wr = true;
-                    self.socks[idx].snd_nxt = seq.wrapping_add(1);
-                    let _ = self.tcp_emit(stack, idx, F_FIN | F_ACK, seq, &[]);
+                    let st = self.socks[idx].state;
+                    if st == S_ESTAB || st == S_CLOSE_WAIT {
+                        let seq = self.socks[idx].snd_nxt;
+                        self.socks[idx].shut_wr = true;
+                        self.socks[idx].snd_nxt = seq.wrapping_add(1);
+                        self.socks[idx].state = if st == S_CLOSE_WAIT { S_LAST_ACK } else { S_FIN_WAIT_1 };
+                        self.socks[idx].retries = 0;
+                        self.socks[idx].retrans_at = uptime_ms().saturating_add(250);
+                        let _ = self.tcp_emit(stack, idx, F_FIN | F_ACK, seq, &[]);
+                        self.drain(stack);
+                    }
                 }
                 reply_now(reply, &IpcMsg::from_bytes(0, &[]));
                 Ok(())

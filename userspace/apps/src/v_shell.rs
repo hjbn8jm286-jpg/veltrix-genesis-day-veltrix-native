@@ -1116,7 +1116,9 @@ fn cmd_net(net_ep: Option<u32>, arg: &[u8]) {
         b"nconnect" => net_nconnect(ep, rest),
         b"nsend" => net_nsend(ep, rest),
         b"nrecv" => net_nrecv(ep, rest),
+        b"nshut" => net_nshut(ep, rest),
         b"nclose" => net_nclose(ep, rest),
+        b"nstats" => net_nstats(ep),
         b"uclose" => {
             let Some(sock) = parse_u16(trim_ascii(rest)) else {
                 print("usage: net uclose <sock>\n");
@@ -1238,6 +1240,9 @@ fn net_with_msg(ep: u32, h: u64, msg: &[u8], send: bool, tmo: u16) {
     } else {
         let _ = shm_unmap(va as usize);
         match net_tcp_recv_shm(ep, h, cap, 0, 64, tmo) {
+            Ok(0) => {
+                print("[net] tcp recv eof\n");
+            }
             Ok(got) => {
                 let va2 = shm_map(cap, 0, SHM_MAP_READ);
                 print("[net] tcp recv data=");
@@ -1272,6 +1277,18 @@ fn net_nrecv(ep: u32, rest: &[u8]) {
     net_with_msg(ep, h, b"", false, tmo);
 }
 
+fn net_nshut(ep: u32, rest: &[u8]) {
+    let Some(h) = parse_u64(trim_ascii(rest)) else {
+        print("usage: net nshut <handle>\n");
+        return;
+    };
+    if net_tcp_shutdown(ep, h, NET_SHUT_WR) == E_OK {
+        print("[net] tcp shut_wr\n");
+    } else {
+        print("[net] tcp shut failed\n");
+    }
+}
+
 fn net_nclose(ep: u32, rest: &[u8]) {
     let Some(h) = parse_u64(trim_ascii(rest)) else {
         print("usage: net nclose <handle>\n");
@@ -1281,6 +1298,27 @@ fn net_nclose(ep: u32, rest: &[u8]) {
         print("[net] tcp closed\n");
     } else {
         print("[net] tcp close failed\n");
+    }
+}
+
+fn net_nstats(ep: u32) {
+    match net_daemon_stats(ep) {
+        Ok(st) => {
+            print("[net] stats socks=");
+            print_u64(st.active_sockets as u64);
+            print(" waiters=");
+            print_u64(st.active_waiters as u64);
+            print(" tcp_tx=");
+            print_u64(st.tcp_tx_segs as u64);
+            print(" tcp_rx=");
+            print_u64(st.tcp_rx_segs as u64);
+            print(" retrans=");
+            print_u64(st.tcp_retrans as u64);
+            print(" bad=");
+            print_u64(st.bad_packets as u64);
+            print("\n");
+        }
+        Err(_) => print("[net] stats failed\n"),
     }
 }
 

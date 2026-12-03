@@ -118,6 +118,7 @@ sys.exit(0 if done else 1)
     '\[net:nf\] PASS nic_reset_recovery' \
     '\[net:nf\] PASS vshm_perm_bounds' \
     '\[net:nf\] PASS vshm_tcp_12k' \
+    '\[net:nf\] PASS tcp_full_fsm' \
     '\[net:nf\] PASS' \
     '\[net:peer\] PASS' \
     '\[net:conc\] PASS concurrent_nonblocking' \
