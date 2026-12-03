@@ -4,6 +4,8 @@
 //! Veltrix Kernel — Foundation **0.0.5** (VirtIO-blk, V-FS, V-Loader, V-Init, V-SHM, V-Shell, persistence).
 //! Preserves Genesis 0.0.1 (`genesis`), Pulse 0.0.2 (`pulse`), Life 0.0.3 (`life`), and Nexus 0.0.4 (`nexus`).
 
+#[cfg(feature = "awakening")]
+mod awakening_tests;
 #[cfg(feature = "foundation")]
 mod foundation_tests;
 #[cfg(feature = "life")]
@@ -20,9 +22,14 @@ use veltrix_hal::{Platform, VirtAarch64};
 use veltrix_pmm::{PhysAllocator, Region, PAGE_SIZE};
 use veltrix_uart;
 
-#[cfg(feature = "foundation")]
+#[cfg(feature = "awakening")]
+const VERSION: &str = "0.1.0";
+#[cfg(feature = "awakening")]
+const CODENAME: &str = "Awakening";
+
+#[cfg(all(feature = "foundation", not(feature = "awakening")))]
 const VERSION: &str = "0.0.5";
-#[cfg(feature = "foundation")]
+#[cfg(all(feature = "foundation", not(feature = "awakening")))]
 const CODENAME: &str = "Foundation";
 
 #[cfg(all(feature = "nexus", not(feature = "foundation")))]
@@ -239,11 +246,19 @@ fn kernel_takeover() -> ! {
         veltrix_uart::print("\r\n");
     }
 
+    #[cfg(feature = "awakening")]
+    {
+        let has_net = veltrix_virtio::net::init_net();
+        veltrix_uart::print("[awakening] VirtIO network ready=");
+        print_u64(has_net as u64);
+        veltrix_uart::print("\r\n");
+    }
+
     veltrix_uart::print("[pulse] IRQs enabled — timer should fire\r\n");
     veltrix_uart::print("[boot] Genesis milestone: independent start OK\r\n");
     veltrix_uart::print("[pulse] PULSE_READY\r\n");
 
-    #[cfg(feature = "life")]
+    #[cfg(all(feature = "life", not(feature = "interactive")))]
     {
         let life_ok = life_tests::run_life_suite();
         if life_ok {
@@ -251,7 +266,7 @@ fn kernel_takeover() -> ! {
         }
     }
 
-    #[cfg(feature = "nexus")]
+    #[cfg(all(feature = "nexus", not(feature = "interactive")))]
     {
         let nexus_ok = nexus_tests::run_nexus_suite();
         if nexus_ok {
@@ -259,11 +274,19 @@ fn kernel_takeover() -> ! {
         }
     }
 
-    #[cfg(feature = "foundation")]
+    #[cfg(all(feature = "foundation", not(feature = "interactive")))]
     {
         let f_ok = foundation_tests::run_foundation_suite(cur_sp);
         if f_ok {
             veltrix_uart::print("[foundation] FOUNDATION_READY\r\n");
+        }
+    }
+
+    #[cfg(feature = "awakening")]
+    {
+        let a_ok = awakening_tests::run_awakening_suite();
+        if a_ok {
+            veltrix_uart::print("[awakening] AWAKENING_READY\r\n");
         }
     }
 
@@ -272,7 +295,7 @@ fn kernel_takeover() -> ! {
         foundation_tests::run_stability_loop();
     }
 
-    #[cfg(all(feature = "interactive", not(feature = "stability_1h")))]
+    #[cfg(all(feature = "interactive", not(feature = "awakening"), not(feature = "stability_1h")))]
     {
         foundation_tests::launch_interactive_shell();
     }

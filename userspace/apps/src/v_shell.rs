@@ -32,23 +32,23 @@ fn split_first(s: &[u8]) -> (&[u8], &[u8]) {
 }
 
 fn cmd_help() {
-    print("Veltrix V-Shell commands (live system state):\n");
-    print("  help                 show this help\n");
-    print("  version              kernel version & architecture\n");
-    print("  ls [dir]             list directory (/, /boot, /bin, /data)\n");
-    print("  cat <path>           read & print file via V-FS + V-SHM\n");
-    print("  write <path> <text>  create/write file on /data\n");
-    print("  rm <path>            delete file on /data\n");
-    print("  mkdir <path>         create directory entry on /data\n");
-    print("  stat <path>          file metadata & CRC32\n");
-    print("  sync                 flush persistent data volume\n");
-    print("  ps                   list live kernel/user processes\n");
-    print("  mem                  live PMM, SHM & task counters\n");
-    print("  uptime               live kernel uptime (ms)\n");
-    print("  services             list registered Nexus services\n");
-    print("  run <path>           load & execute external ELF64 via V-Loader\n");
-    print("  clear                clear terminal\n");
-    print("  exit                 exit shell\n");
+    print("Veltrix V-Shell 0.1.0 (Awakening Alpha — live system state):\n");
+    print("  help                       show this help\n");
+    print("  version | uname            kernel version & architecture\n");
+    print("  ls [dir]                   list directory (/, /boot, /bin, /data)\n");
+    print("  cat <path>                 read & print file via V-FS + V-SHM\n");
+    print("  write <path> <text>        create/write file on /data\n");
+    print("  cp <src> <dst>             copy file via zero-copy V-SHM\n");
+    print("  mv <src> <dst>             move/rename file on /data\n");
+    print("  rm <path>                  delete file on /data\n");
+    print("  mkdir <path>               create directory on /data\n");
+    print("  stat <path>                file metadata & CRC32\n");
+    print("  sync                       flush persistent data volume\n");
+    print("  pkg list|install|run|uninstall  native app package manager\n");
+    print("  config show|get|set        persistent /data/etc/system.conf\n");
+    print("  net info|ping|arp|udp|http live VirtIO-Net TCP/IP stack\n");
+    print("  dmesg | log dump|stats|write|persist  syslog & diagnostics\n");
+    print("  ps | mem | uptime | services | run <path> | clear | exit\n");
 }
 
 fn cmd_version() {
@@ -391,14 +391,597 @@ fn cmd_run(init_ep: u32, arg: &[u8]) {
     print("\n");
 }
 
-fn execute_line(vfs_ep: u32, init_ep: u32, line: &[u8]) -> bool {
+fn parse_ipv4(s: &[u8]) -> Option<[u8; 4]> {
+    let mut out = [0u8; 4];
+    let mut oct = 0usize;
+    let mut val = 0u32;
+    let mut has_digit = false;
+    for &b in s {
+        if b == b'.' {
+            if !has_digit || oct >= 3 || val > 255 {
+                return None;
+            }
+            out[oct] = val as u8;
+            oct += 1;
+            val = 0;
+            has_digit = false;
+        } else if b >= b'0' && b <= b'9' {
+            val = val * 10 + (b - b'0') as u32;
+            has_digit = true;
+            if val > 255 {
+                return None;
+            }
+        } else {
+            return None;
+        }
+    }
+    if oct != 3 || !has_digit || val > 255 {
+        return None;
+    }
+    out[3] = val as u8;
+    Some(out)
+}
+
+fn parse_u16(s: &[u8]) -> Option<u16> {
+    if s.is_empty() {
+        return None;
+    }
+    let mut v = 0u32;
+    for &b in s {
+        if b < b'0' || b > b'9' {
+            return None;
+        }
+        v = v * 10 + (b - b'0') as u32;
+        if v > 65535 {
+            return None;
+        }
+    }
+    Some(v as u16)
+}
+
+fn vfs_copy_file(vfs_ep: u32, src: &str, dst: &str, verify_elf: bool) -> Result<usize, i64> {
+    let (size, _, _) = vfs_stat(vfs_ep, src)?;
+    if size == 0 || size > 64 * 1024 {
+        return Err(E_INVAL);
+    }
+    let (fd, _, _) = vfs_open(vfs_ep, src)?;
+    let shm_sz = ((size as usize) + 4095) & !4095;
+    let shm = shm_create(shm_sz);
+    if shm <= 0 {
+        let _ = vfs_close(vfs_ep, fd);
+        return Err(E_NOMEM);
+    }
+    let shm_cap = shm as u32;
+    let n = vfs_read_shm(vfs_ep, fd, size, shm_cap);
+    let _ = vfs_close(vfs_ep, fd);
+    let nbytes = match n {
+        Ok(v) if v > 0 => v as usize,
+        Ok(_) => {
+            let _ = cap_close(shm_cap);
+            return Err(E_IO);
+        }
+        Err(e) => {
+            let _ = cap_close(shm_cap);
+            return Err(e);
+        }
+    };
+    let va = shm_map(shm_cap, 0, SHM_MAP_READ);
+    if va <= 0 {
+        let _ = cap_close(shm_cap);
+        return Err(E_FAULT);
+    }
+    let data = unsafe { core::slice::from_raw_parts(va as usize as *const u8, nbytes) };
+    if verify_elf {
+        // Validate ELF64 + AArch64 (EM_AARCH64=183) header before installing
+        if data.len() < 64
+            || data[0..4] != [0x7f, b'E', b'L', b'F']
+            || data[4] != 2
+            || u16::from_le_bytes([data[18], data[19]]) != 183
+        {
+            let _ = shm_unmap(va as usize);
+            let _ = cap_close(shm_cap);
+            return Err(E_INVAL);
+        }
+    }
+    let wrc = vfs_write_file(vfs_ep, dst, data);
+    let _ = shm_unmap(va as usize);
+    let _ = cap_close(shm_cap);
+    if wrc < 0 {
+        return Err(wrc);
+    }
+    Ok(nbytes)
+}
+
+fn cmd_cp(vfs_ep: u32, arg: &[u8]) {
+    let (src_b, dst_b) = split_first(arg);
+    let (Ok(src), Ok(dst)) = (core::str::from_utf8(src_b), core::str::from_utf8(dst_b)) else {
+        print("usage: cp <src> <dst>\n");
+        return;
+    };
+    if src.is_empty() || dst.is_empty() {
+        print("usage: cp <src> <dst>\n");
+        return;
+    }
+    match vfs_copy_file(vfs_ep, src, dst, false) {
+        Ok(n) => {
+            print("copied ");
+            print_u64(n as u64);
+            print(" bytes: ");
+            print(src);
+            print(" -> ");
+            print(dst);
+            print("\n");
+        }
+        Err(e) => {
+            print("cp failed err=");
+            print_i64(e);
+            print("\n");
+        }
+    }
+}
+
+fn cmd_mv(vfs_ep: u32, arg: &[u8]) {
+    let (src_b, dst_b) = split_first(arg);
+    let (Ok(src), Ok(dst)) = (core::str::from_utf8(src_b), core::str::from_utf8(dst_b)) else {
+        print("usage: mv <src> <dst>\n");
+        return;
+    };
+    if src.is_empty() || dst.is_empty() {
+        print("usage: mv <src> <dst>\n");
+        return;
+    }
+    match vfs_copy_file(vfs_ep, src, dst, false) {
+        Ok(n) => {
+            let _ = vfs_unlink(vfs_ep, src);
+            print("moved ");
+            print_u64(n as u64);
+            print(" bytes: ");
+            print(src);
+            print(" -> ");
+            print(dst);
+            print("\n");
+        }
+        Err(e) => {
+            print("mv failed err=");
+            print_i64(e);
+            print("\n");
+        }
+    }
+}
+
+fn ensure_default_config(vfs_ep: u32) {
+    if vfs_stat(vfs_ep, "/data/etc/system.conf").is_err() {
+        let _ = vfs_mkdir(vfs_ep, "/data/etc");
+        let def = b"hostname=veltrix-alpha\nip=10.0.2.15\ngateway=10.0.2.2\nnetmask=255.255.255.0\nlog_level=info\n";
+        let _ = vfs_write_file(vfs_ep, "/data/etc/system.conf", def);
+        let _ = vfs_sync(vfs_ep);
+    }
+}
+
+fn read_small_file(vfs_ep: u32, path: &str, out: &mut [u8]) -> usize {
+    let Ok((fd, _, _)) = vfs_open(vfs_ep, path) else {
+        return 0;
+    };
+    let shm = shm_create(4096);
+    if shm <= 0 {
+        let _ = vfs_close(vfs_ep, fd);
+        return 0;
+    }
+    let n = vfs_read_shm(vfs_ep, fd, out.len().min(4096) as u32, shm as u32);
+    let _ = vfs_close(vfs_ep, fd);
+    let mut got = 0usize;
+    if let Ok(cnt) = n {
+        if cnt > 0 {
+            let va = shm_map(shm as u32, 0, SHM_MAP_READ);
+            if va > 0 {
+                got = (cnt as usize).min(out.len());
+                unsafe {
+                    core::ptr::copy_nonoverlapping(va as usize as *const u8, out.as_mut_ptr(), got);
+                }
+                let _ = shm_unmap(va as usize);
+            }
+        }
+    }
+    let _ = cap_close(shm as u32);
+    got
+}
+
+fn cmd_config(vfs_ep: u32, log_ep: Option<u32>, arg: &[u8]) {
+    ensure_default_config(vfs_ep);
+    let (sub, rest) = split_first(arg);
+    let mut buf = [0u8; 512];
+    let n = read_small_file(vfs_ep, "/data/etc/system.conf", &mut buf);
+    match sub {
+        b"" | b"show" => {
+            print_bytes(&buf[..n]);
+        }
+        b"get" => {
+            let key = trim_ascii(rest);
+            let mut pos = 0usize;
+            while pos < n {
+                let end = buf[pos..n].iter().position(|&b| b == b'\n').map(|p| pos + p).unwrap_or(n);
+                let line = &buf[pos..end];
+                if let Some(eq) = line.iter().position(|&b| b == b'=') {
+                    if &line[..eq] == key {
+                        print_bytes(&line[eq + 1..]);
+                        print("\n");
+                        return;
+                    }
+                }
+                pos = end + 1;
+            }
+            print("config: key not found\n");
+        }
+        b"set" => {
+            let (key, val) = split_first(rest);
+            if key.is_empty() || val.is_empty() {
+                print("usage: config set <key> <value>\n");
+                return;
+            }
+            let mut out = [0u8; 512];
+            let mut opos = 0usize;
+            let mut replaced = false;
+            let mut pos = 0usize;
+            while pos < n {
+                let end = buf[pos..n].iter().position(|&b| b == b'\n').map(|p| pos + p).unwrap_or(n);
+                let line = &buf[pos..end];
+                if !line.is_empty() {
+                    if let Some(eq) = line.iter().position(|&b| b == b'=') {
+                        if &line[..eq] == key {
+                            for &b in key { if opos < out.len() { out[opos] = b; opos += 1; } }
+                            if opos < out.len() { out[opos] = b'='; opos += 1; }
+                            for &b in val { if opos < out.len() { out[opos] = b; opos += 1; } }
+                            if opos < out.len() { out[opos] = b'\n'; opos += 1; }
+                            replaced = true;
+                        } else {
+                            for &b in line { if opos < out.len() { out[opos] = b; opos += 1; } }
+                            if opos < out.len() { out[opos] = b'\n'; opos += 1; }
+                        }
+                    }
+                }
+                pos = end + 1;
+            }
+            if !replaced {
+                for &b in key { if opos < out.len() { out[opos] = b; opos += 1; } }
+                if opos < out.len() { out[opos] = b'='; opos += 1; }
+                for &b in val { if opos < out.len() { out[opos] = b; opos += 1; } }
+                if opos < out.len() { out[opos] = b'\n'; opos += 1; }
+            }
+            if vfs_write_file(vfs_ep, "/data/etc/system.conf", &out[..opos]) >= 0 {
+                let _ = vfs_sync(vfs_ep);
+                print("[config] saved ");
+                print_bytes(key);
+                print("=");
+                print_bytes(val);
+                print("\n");
+                if let Some(lep) = log_ep {
+                    let _ = syslog(lep, LOG_LEVEL_INFO, "config updated /data/etc/system.conf");
+                }
+            } else {
+                print("config: write failed\n");
+            }
+        }
+        _ => print("usage: config show | config get <k> | config set <k> <v>\n"),
+    }
+}
+
+fn cmd_pkg(vfs_ep: u32, init_ep: u32, log_ep: Option<u32>, arg: &[u8]) {
+    let (sub, rest) = split_first(arg);
+    match sub {
+        b"list" => {
+            let mut db = [0u8; 512];
+            let n = read_small_file(vfs_ep, "/data/etc/packages.db", &mut db);
+            if n == 0 {
+                print("(no packages installed)\n");
+            } else {
+                print("INSTALLED APPS:\n");
+                print_bytes(&db[..n]);
+            }
+        }
+        b"install" => {
+            let (src_b, name_b) = split_first(rest);
+            let (Ok(src), Ok(name)) = (core::str::from_utf8(src_b), core::str::from_utf8(name_b)) else {
+                print("usage: pkg install <src_elf> <app_name>\n");
+                return;
+            };
+            if src.is_empty() || name.is_empty() || name.len() > 20 {
+                print("usage: pkg install <src_elf> <app_name>\n");
+                return;
+            }
+            let _ = vfs_mkdir(vfs_ep, "/data/apps");
+            let _ = vfs_mkdir(vfs_ep, "/data/etc");
+            let mut dst = [0u8; 40];
+            let prefix = b"/data/apps/";
+            dst[..prefix.len()].copy_from_slice(prefix);
+            dst[prefix.len()..prefix.len() + name.len()].copy_from_slice(name.as_bytes());
+            let dst_str = core::str::from_utf8(&dst[..prefix.len() + name.len()]).unwrap_or("");
+            match vfs_copy_file(vfs_ep, src, dst_str, true) {
+                Ok(nbytes) => {
+                    // Append to persistent /data/etc/packages.db (deduplicating existing name)
+                    let mut db = [0u8; 512];
+                    let old_n = read_small_file(vfs_ep, "/data/etc/packages.db", &mut db);
+                    let mut new_db = [0u8; 512];
+                    let mut npos = 0usize;
+                    let mut pos = 0usize;
+                    while pos < old_n {
+                        let end = db[pos..old_n].iter().position(|&b| b == b'\n').map(|p| pos + p).unwrap_or(old_n);
+                        let line = &db[pos..end];
+                        if !line.is_empty() && line != name.as_bytes() {
+                            for &b in line { if npos < new_db.len() { new_db[npos] = b; npos += 1; } }
+                            if npos < new_db.len() { new_db[npos] = b'\n'; npos += 1; }
+                        }
+                        pos = end + 1;
+                    }
+                    for &b in name.as_bytes() { if npos < new_db.len() { new_db[npos] = b; npos += 1; } }
+                    if npos < new_db.len() { new_db[npos] = b'\n'; npos += 1; }
+                    let _ = vfs_write_file(vfs_ep, "/data/etc/packages.db", &new_db[..npos]);
+                    let _ = vfs_sync(vfs_ep);
+                    print("[pkg] installed ");
+                    print(name);
+                    print(" -> ");
+                    print(dst_str);
+                    print(" (");
+                    print_u64(nbytes as u64);
+                    print(" bytes)\n");
+                    if let Some(lep) = log_ep {
+                        let _ = syslog(lep, LOG_LEVEL_INFO, "pkg installed native ELF64 app");
+                    }
+                }
+                Err(e) => {
+                    print("[pkg] install rejected err=");
+                    print_i64(e);
+                    print("\n");
+                }
+            }
+        }
+        b"run" => {
+            let name_b = trim_ascii(rest);
+            if name_b.is_empty() || name_b.len() > 20 {
+                print("usage: pkg run <app_name>\n");
+                return;
+            }
+            let mut path = [0u8; 40];
+            let prefix = b"/data/apps/";
+            path[..prefix.len()].copy_from_slice(prefix);
+            path[prefix.len()..prefix.len() + name_b.len()].copy_from_slice(name_b);
+            cmd_run(init_ep, &path[..prefix.len() + name_b.len()]);
+        }
+        b"uninstall" => {
+            let name_b = trim_ascii(rest);
+            let Ok(name) = core::str::from_utf8(name_b) else {
+                print("usage: pkg uninstall <app_name>\n");
+                return;
+            };
+            if name.is_empty() || name.len() > 20 {
+                print("usage: pkg uninstall <app_name>\n");
+                return;
+            }
+            let mut path = [0u8; 40];
+            let prefix = b"/data/apps/";
+            path[..prefix.len()].copy_from_slice(prefix);
+            path[prefix.len()..prefix.len() + name.len()].copy_from_slice(name.as_bytes());
+            let path_str = core::str::from_utf8(&path[..prefix.len() + name.len()]).unwrap_or("");
+            let _ = vfs_unlink(vfs_ep, path_str);
+            let mut db = [0u8; 512];
+            let old_n = read_small_file(vfs_ep, "/data/etc/packages.db", &mut db);
+            let mut new_db = [0u8; 512];
+            let mut npos = 0usize;
+            let mut pos = 0usize;
+            while pos < old_n {
+                let end = db[pos..old_n].iter().position(|&b| b == b'\n').map(|p| pos + p).unwrap_or(old_n);
+                let line = &db[pos..end];
+                if !line.is_empty() && line != name.as_bytes() {
+                    for &b in line { if npos < new_db.len() { new_db[npos] = b; npos += 1; } }
+                    if npos < new_db.len() { new_db[npos] = b'\n'; npos += 1; }
+                }
+                pos = end + 1;
+            }
+            let _ = vfs_write_file(vfs_ep, "/data/etc/packages.db", &new_db[..npos]);
+            let _ = vfs_sync(vfs_ep);
+            print("[pkg] uninstalled ");
+            print(name);
+            print("\n");
+            if let Some(lep) = log_ep {
+                let _ = syslog(lep, LOG_LEVEL_INFO, "pkg uninstalled app");
+            }
+        }
+        _ => print("usage: pkg list | install <src> <name> | run <name> | uninstall <name>\n"),
+    }
+}
+
+fn cmd_net(net_ep: Option<u32>, arg: &[u8]) {
+    let Some(ep) = net_ep else {
+        print("net: veltrix.net service not online\n");
+        return;
+    };
+    let (sub, rest) = split_first(arg);
+    match sub {
+        b"" | b"info" => {
+            let req = IpcMsg::from_bytes(NET_OP_INFO, b"");
+            let mut rep = IpcMsg::empty();
+            if ipc_call(ep, &req, &mut rep) == E_OK && rep.tag == 0 {
+                print("[net] ");
+                print_bytes(rep.as_bytes());
+                print("\n");
+            } else {
+                print("net: info failed\n");
+            }
+        }
+        b"arp" => {
+            let req = IpcMsg::from_bytes(NET_OP_ARP_LIST, b"");
+            let mut rep = IpcMsg::empty();
+            if ipc_call(ep, &req, &mut rep) == E_OK && rep.tag == 0 {
+                print("[net] arp: ");
+                print_bytes(rep.as_bytes());
+                print("\n");
+            } else {
+                print("net: arp failed\n");
+            }
+        }
+        b"ping" => {
+            let Some(ip) = parse_ipv4(trim_ascii(rest)) else {
+                print("usage: net ping <a.b.c.d>\n");
+                return;
+            };
+            let mut req = IpcMsg::empty();
+            req.tag = NET_OP_PING;
+            req.data[0..4].copy_from_slice(&ip);
+            req.data[4..6].copy_from_slice(&1u16.to_le_bytes());
+            req.len = 6;
+            let mut rep = IpcMsg::empty();
+            if ipc_call(ep, &req, &mut rep) == E_OK && rep.tag == 0 && rep.len >= 8 {
+                let rtt = u64::from_le_bytes([
+                    rep.data[0], rep.data[1], rep.data[2], rep.data[3],
+                    rep.data[4], rep.data[5], rep.data[6], rep.data[7],
+                ]);
+                print("[net] PING ");
+                print_bytes(trim_ascii(rest));
+                print(" reply rtt=");
+                print_u64(rtt);
+                print(" ms\n");
+            } else {
+                print("[net] PING timeout\n");
+            }
+        }
+        b"udp" => {
+            let (ip_b, rest2) = split_first(rest);
+            let (port_b, msg_b) = split_first(rest2);
+            let (Some(ip), Some(port)) = (parse_ipv4(ip_b), parse_u16(port_b)) else {
+                print("usage: net udp <a.b.c.d> <port> <msg>\n");
+                return;
+            };
+            let mut req = IpcMsg::empty();
+            req.tag = NET_OP_UDP_ECHO;
+            req.data[0..4].copy_from_slice(&ip);
+            req.data[4..6].copy_from_slice(&port.to_be_bytes());
+            let mlen = msg_b.len().min(42);
+            req.data[6..6 + mlen].copy_from_slice(&msg_b[..mlen]);
+            req.len = (6 + mlen) as u32;
+            let mut rep = IpcMsg::empty();
+            if ipc_call(ep, &req, &mut rep) == E_OK && rep.tag == 0 {
+                print("[net] UDP reply: ");
+                print_bytes(rep.as_bytes());
+                print("\n");
+            } else {
+                print("[net] UDP timeout\n");
+            }
+        }
+        b"http" => {
+            let (ip_b, rest2) = split_first(rest);
+            let (port_b, path_b) = split_first(rest2);
+            let (Some(ip), Some(port)) = (parse_ipv4(ip_b), parse_u16(port_b)) else {
+                print("usage: net http <a.b.c.d> <port> <path>\n");
+                return;
+            };
+            let path = if path_b.is_empty() { b"/" as &[u8] } else { path_b };
+            let shm = shm_create(4096);
+            let mut req = IpcMsg::empty();
+            req.tag = NET_OP_TCP_HTTP;
+            req.cap = if shm > 0 { shm as u32 } else { CAP_NONE };
+            req.data[0..4].copy_from_slice(&ip);
+            req.data[4..6].copy_from_slice(&port.to_be_bytes());
+            let plen = path.len().min(42);
+            req.data[6..6 + plen].copy_from_slice(&path[..plen]);
+            req.len = (6 + plen) as u32;
+            let mut rep = IpcMsg::empty();
+            if ipc_call(ep, &req, &mut rep) == E_OK && rep.tag == 0 && rep.len >= 4 {
+                let n = u32::from_le_bytes([rep.data[0], rep.data[1], rep.data[2], rep.data[3]]) as usize;
+                print("[net] HTTP OK bytes=");
+                print_u64(n as u64);
+                print("\n");
+                if shm > 0 {
+                    let va = shm_map(shm as u32, 0, SHM_MAP_READ);
+                    if va > 0 {
+                        let slice = unsafe { core::slice::from_raw_parts(va as usize as *const u8, n.min(512)) };
+                        print_bytes(slice);
+                        print("\n");
+                        let _ = shm_unmap(va as usize);
+                    }
+                }
+            } else {
+                print("[net] HTTP failed\n");
+            }
+            if shm > 0 {
+                let _ = cap_close(shm as u32);
+            }
+        }
+        _ => print("usage: net info | ping <ip> | arp | udp <ip> <port> <msg> | http <ip> <port> <path>\n"),
+    }
+}
+
+fn cmd_log(log_ep: Option<u32>, arg: &[u8]) {
+    let Some(ep) = log_ep else {
+        print("log: veltrix.log service not online\n");
+        return;
+    };
+    let (sub, rest) = split_first(arg);
+    match sub {
+        b"" | b"dump" => {
+            let shm = shm_create(4096);
+            if shm <= 0 {
+                return;
+            }
+            let mut req = IpcMsg::empty();
+            req.tag = LOG_OP_DUMP_SHM;
+            req.cap = shm as u32;
+            let mut rep = IpcMsg::empty();
+            if ipc_call(ep, &req, &mut rep) == E_OK && rep.tag == 0 && rep.len >= 4 {
+                let n = u32::from_le_bytes([rep.data[0], rep.data[1], rep.data[2], rep.data[3]]) as usize;
+                let va = shm_map(shm as u32, 0, SHM_MAP_READ);
+                if va > 0 {
+                    let s = unsafe { core::slice::from_raw_parts(va as usize as *const u8, n.min(4096)) };
+                    print_bytes(s);
+                    let _ = shm_unmap(va as usize);
+                }
+            }
+            let _ = cap_close(shm as u32);
+        }
+        b"stats" => {
+            let req = IpcMsg::from_bytes(LOG_OP_STATS, b"");
+            let mut rep = IpcMsg::empty();
+            if ipc_call(ep, &req, &mut rep) == E_OK && rep.tag == 0 {
+                print("[log] ");
+                print_bytes(rep.as_bytes());
+                print("\n");
+            }
+        }
+        b"write" => {
+            if let Ok(s) = core::str::from_utf8(rest) {
+                if !s.is_empty() && syslog(ep, LOG_LEVEL_INFO, s) == E_OK {
+                    print("[log] recorded\n");
+                }
+            }
+        }
+        b"persist" => {
+            let req = IpcMsg::from_bytes(LOG_OP_PERSIST, b"");
+            let mut rep = IpcMsg::empty();
+            if ipc_call(ep, &req, &mut rep) == E_OK && rep.tag == 0 {
+                let n = u32::from_le_bytes([rep.data[0], rep.data[1], rep.data[2], rep.data[3]]);
+                print("[log] persisted ");
+                print_u64(n as u64);
+                print(" bytes -> /data/var/syslog.log\n");
+            } else {
+                print("[log] persist failed\n");
+            }
+        }
+        _ => print("usage: log dump | stats | write <msg> | persist\n"),
+    }
+}
+
+fn execute_line(
+    vfs_ep: u32,
+    init_ep: u32,
+    net_ep: Option<u32>,
+    log_ep: Option<u32>,
+    line: &[u8],
+) -> bool {
     let (cmd, arg) = split_first(line);
     if cmd.is_empty() {
         return true;
     }
     match cmd {
         b"help" => cmd_help(),
-        b"version" => cmd_version(),
+        b"version" | b"uname" => cmd_version(),
         b"uptime" => cmd_uptime(),
         b"mem" => cmd_mem(),
         b"ps" => cmd_ps(),
@@ -406,10 +989,17 @@ fn execute_line(vfs_ep: u32, init_ep: u32, line: &[u8]) -> bool {
         b"ls" => cmd_ls(vfs_ep, arg),
         b"cat" => cmd_cat(vfs_ep, arg),
         b"write" => cmd_write(vfs_ep, arg),
+        b"cp" => cmd_cp(vfs_ep, arg),
+        b"mv" => cmd_mv(vfs_ep, arg),
         b"rm" => cmd_rm(vfs_ep, arg),
         b"mkdir" => cmd_mkdir(vfs_ep, arg),
         b"stat" => cmd_stat(vfs_ep, arg),
         b"sync" => cmd_sync(vfs_ep),
+        b"pkg" => cmd_pkg(vfs_ep, init_ep, log_ep, arg),
+        b"config" => cmd_config(vfs_ep, log_ep, arg),
+        b"net" => cmd_net(net_ep, arg),
+        b"dmesg" => cmd_log(log_ep, b"dump"),
+        b"log" => cmd_log(log_ep, arg),
         b"run" => cmd_run(init_ep, arg),
         b"clear" => print("\x1b[2J\x1b[H"),
         b"exit" => {
@@ -435,6 +1025,8 @@ pub extern "C" fn _start() -> ! {
         print("[v_shell] FATAL: veltrix.init unavailable\n");
         exit(2);
     };
+    let net_ep = wait_for_service("veltrix.net", 200);
+    let log_ep = wait_for_service("veltrix.log", 200);
 
     print("[v_shell] Veltrix Shell ready (pid=");
     print_u64(getpid() as u64);
@@ -455,7 +1047,7 @@ pub extern "C" fn _start() -> ! {
             let b = rx[i];
             if b == b'\r' || b == b'\n' {
                 print("\n");
-                let keep = execute_line(vfs_ep, init_ep, &line[..len]);
+                let keep = execute_line(vfs_ep, init_ep, net_ep, log_ep, &line[..len]);
                 len = 0;
                 if !keep {
                     exit(0);

@@ -500,6 +500,67 @@ pub fn vfs_unlink(vfs_ep: u32, path: &str) -> i64 {
     }
 }
 
+pub fn vfs_stat(vfs_ep: u32, path: &str) -> Result<(u32, u32, u32), i64> {
+    let req = IpcMsg::from_bytes(VFS_OP_STAT, path.as_bytes());
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(vfs_ep, &req, &mut rep);
+    if rc < 0 {
+        return Err(rc);
+    }
+    if rep.tag != 0 {
+        return Err(rep.tag as i64);
+    }
+    let size = u32::from_le_bytes([rep.data[0], rep.data[1], rep.data[2], rep.data[3]]);
+    let flags = u32::from_le_bytes([rep.data[4], rep.data[5], rep.data[6], rep.data[7]]);
+    let crc = u32::from_le_bytes([rep.data[8], rep.data[9], rep.data[10], rep.data[11]]);
+    Ok((size, flags, crc))
+}
+
+pub fn vfs_sync(vfs_ep: u32) -> i64 {
+    let req = IpcMsg::from_bytes(VFS_OP_SYNC, b"");
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(vfs_ep, &req, &mut rep);
+    if rc < 0 {
+        rc
+    } else {
+        rep.tag as i64
+    }
+}
+
+/// High-level helper: create/overwrite `path` on `/data` with `data` via V-SHM.
+pub fn vfs_write_file(vfs_ep: u32, path: &str, data: &[u8]) -> i64 {
+    let _ = vfs_create(vfs_ep, path);
+    let Ok((fd, _, _)) = vfs_open(vfs_ep, path) else {
+        return E_IO;
+    };
+    let shm_sz = (data.len().max(1) + 4095) & !4095;
+    let shm = shm_create(shm_sz);
+    if shm <= 0 {
+        let _ = vfs_close(vfs_ep, fd);
+        return E_NOMEM;
+    }
+    let shm_cap = shm as u32;
+    let va = shm_map(shm_cap, 0, SHM_MAP_READ | SHM_MAP_WRITE);
+    if va <= 0 {
+        let _ = cap_close(shm_cap);
+        let _ = vfs_close(vfs_ep, fd);
+        return E_FAULT;
+    }
+    if !data.is_empty() {
+        unsafe {
+            core::ptr::copy_nonoverlapping(data.as_ptr(), va as usize as *mut u8, data.len());
+        }
+    }
+    let _ = shm_unmap(va as usize);
+    let res = match vfs_write_shm(vfs_ep, fd, data.len() as u32, shm_cap) {
+        Ok(n) => n as i64,
+        Err(e) => e,
+    };
+    let _ = cap_close(shm_cap);
+    let _ = vfs_close(vfs_ep, fd);
+    res
+}
+
 pub fn vfs_listdir(vfs_ep: u32, dir: &str, idx: u32, name_out: &mut [u8; 40]) -> Result<(usize, u32, u32), i64> {
     let mut req = IpcMsg::empty();
     req.tag = VFS_OP_LISTDIR;
@@ -522,6 +583,42 @@ pub fn vfs_listdir(vfs_ep: u32, dir: &str, idx: u32, name_out: &mut [u8; 40]) ->
     *name_out = [0; 40];
     name_out[..nlen].copy_from_slice(&rep.data[8..8 + nlen]);
     Ok((nlen, size, flags))
+}
+
+// ---- Awakening 0.1.0 VirtIO-Net & Syslog helpers ----
+
+pub fn net_info(net_cap: u32, out: &mut NetInfo) -> i64 {
+    syscall3(SYS_NET_INFO, net_cap as u64, out as *mut NetInfo as u64, 0)
+}
+
+pub fn net_tx(net_cap: u32, frame: &[u8]) -> i64 {
+    syscall3(
+        SYS_NET_TX,
+        net_cap as u64,
+        frame.as_ptr() as u64,
+        frame.len() as u64,
+    )
+}
+
+pub fn net_rx(net_cap: u32, buf: &mut [u8]) -> i64 {
+    syscall3(
+        SYS_NET_RX,
+        net_cap as u64,
+        buf.as_mut_ptr() as u64,
+        buf.len() as u64,
+    )
+}
+
+pub fn syslog(log_ep: u32, level: u8, text: &str) -> i64 {
+    let mut msg = IpcMsg::empty();
+    msg.tag = LOG_OP_WRITE;
+    msg.data[0] = level;
+    let b = text.as_bytes();
+    let n = b.len().min(47);
+    msg.data[1..1 + n].copy_from_slice(&b[..n]);
+    msg.len = (1 + n) as u32;
+    let mut rep = IpcMsg::empty();
+    ipc_call(log_ep, &msg, &mut rep)
 }
 
 #[panic_handler]

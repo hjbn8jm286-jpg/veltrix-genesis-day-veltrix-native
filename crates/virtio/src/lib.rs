@@ -14,6 +14,8 @@ use veltrix_pmm::{PhysAllocator, PAGE_SIZE};
 use veltrix_timer;
 use veltrix_uart;
 
+pub mod net;
+
 pub const VIRTIO_MMIO_BASE: usize = 0x0A00_0000;
 pub const VIRTIO_MMIO_STRIDE: usize = 0x200;
 pub const VIRTIO_MMIO_SLOTS: usize = 32;
@@ -614,6 +616,9 @@ pub fn init() -> usize {
 pub fn on_irq(irq: u32) -> bool {
     if irq < VIRTIO_MMIO_IRQ_BASE || irq >= VIRTIO_MMIO_IRQ_BASE + VIRTIO_MMIO_SLOTS as u32 {
         return false;
+    }
+    if net::on_net_irq(irq) {
+        return true;
     }
     unsafe {
         let mgr = &*addr_of!(MGR);

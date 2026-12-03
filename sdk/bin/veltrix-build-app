@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Veltrix Native SDK 0.1.0 — Build an external Rust app into an AArch64 ELF64 binary.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+APP_DIR="${1:?Usage: veltrix-build-app <app_dir>}"
+ABS_APP="$(cd "$APP_DIR" && pwd)"
+APP_NAME="$(basename "$ABS_APP")"
+
+mkdir -p "$ROOT/target/sdk-apps"
+(
+  cd "$ABS_APP"
+  RUSTFLAGS="-C link-arg=-T$ROOT/userspace/user.ld -C link-arg=--build-id=none -C link-arg=-z -C link-arg=max-page-size=4096 -C relocation-model=static" \
+    cargo build --release --target aarch64-unknown-none
+)
+ELF_SRC="$ABS_APP/target/aarch64-unknown-none/release/$APP_NAME"
+ELF_DST="$ROOT/target/sdk-apps/${APP_NAME}.elf"
+cp "$ELF_SRC" "$ELF_DST"
+echo "[veltrix-sdk] built $ELF_DST ($(wc -c < "$ELF_DST" | tr -d ' ') bytes)"

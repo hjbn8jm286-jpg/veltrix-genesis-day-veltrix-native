@@ -26,9 +26,9 @@ use veltrix_vmm::{activate_ttbr0, kernel_ttbr0, AddressSpace, PageFlags, ASID_WR
 // Every other Foundation program (`v_shell`, `u_ext_hello`, `u_ext_calc`, `u_ext_crash`,
 // `svc_kv`, `svc_echo`, `u_shm_server`, `u_shm_client`, `u_sec_peer`, `u_sec_hardening`,
 // `u_vfs_test`) is loaded dynamically from the independent VirtIO boot disk (`bootfs.img`)!
-static ELF_SVC_VFS: &[u8] =
+pub(crate) static ELF_SVC_VFS: &[u8] =
     include_bytes!("../../userspace/target/aarch64-unknown-none/release/svc_vfs");
-static ELF_V_INIT: &[u8] =
+pub(crate) static ELF_V_INIT: &[u8] =
     include_bytes!("../../userspace/target/aarch64-unknown-none/release/v_init");
 
 static CONC_BLK_A_OK: AtomicBool = AtomicBool::new(false);
@@ -261,7 +261,7 @@ fn read_bootfs_file(path: &str, out: &mut [u8]) -> Option<usize> {
     None
 }
 
-fn spawn_disk_elf(
+pub(crate) fn spawn_disk_elf(
     path: &str,
     name: &str,
     svc_rights: u32,

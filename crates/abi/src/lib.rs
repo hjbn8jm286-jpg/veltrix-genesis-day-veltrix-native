@@ -40,6 +40,11 @@ pub const SYS_PROC_WAIT: u64 = 49;
 pub const SYS_PROC_KILL: u64 = 50;
 pub const SYS_SYSINFO: u64 = 51;
 
+// ---- Awakening 0.1.0 VirtIO Network syscalls ----
+pub const SYS_NET_INFO: u64 = 56;
+pub const SYS_NET_TX: u64 = 57;
+pub const SYS_NET_RX: u64 = 58;
+
 // ---- Standard negative errno values ----
 pub const E_OK: i64 = 0;
 pub const E_NOSYS: i64 = -1;
@@ -71,6 +76,8 @@ pub const RIGHT_BLK_READ: u32 = 1 << 8;
 pub const RIGHT_BLK_WRITE: u32 = 1 << 9;
 pub const RIGHT_PROC_SPAWN: u32 = 1 << 10;
 pub const RIGHT_PROC_MANAGE: u32 = 1 << 11;
+pub const RIGHT_NET_RX: u32 = 1 << 12;
+pub const RIGHT_NET_TX: u32 = 1 << 13;
 
 pub const RIGHT_ALL: u32 = RIGHT_SEND
     | RIGHT_RECV
@@ -83,7 +90,9 @@ pub const RIGHT_ALL: u32 = RIGHT_SEND
     | RIGHT_BLK_READ
     | RIGHT_BLK_WRITE
     | RIGHT_PROC_SPAWN
-    | RIGHT_PROC_MANAGE;
+    | RIGHT_PROC_MANAGE
+    | RIGHT_NET_RX
+    | RIGHT_NET_TX;
 
 pub const CAP_NONE: u32 = u32::MAX;
 
@@ -97,6 +106,7 @@ pub const SPAWN_GRANT_SVC_REGISTER: u64 = 1 << 1;
 pub const SPAWN_GRANT_CONSOLE: u64 = 1 << 2;
 pub const SPAWN_GRANT_BLK0_RO: u64 = 1 << 3;
 pub const SPAWN_GRANT_BLK1_RW: u64 = 1 << 4;
+pub const SPAWN_GRANT_NET0: u64 = 1 << 5;
 
 // ---- SYS_SYSINFO kinds ----
 pub const SYSINFO_MEM: u64 = 1;
@@ -317,6 +327,50 @@ pub const INIT_OP_STATUS: u64 = 1;
 pub const INIT_OP_RUN_ELF: u64 = 2;
 pub const INIT_OP_SVC_STATE: u64 = 3;
 pub const INIT_OP_PING: u64 = 4;
+
+// ---- Awakening 0.1.0 VirtIO Network metadata & IPC opcodes ("veltrix.net") ----
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct NetInfo {
+    pub mac: [u8; 6],
+    pub link_up: u16,
+    pub mtu: u32,
+    pub tx_packets: u64,
+    pub rx_packets: u64,
+    pub tx_bytes: u64,
+    pub rx_bytes: u64,
+}
+
+impl NetInfo {
+    pub const fn empty() -> Self {
+        Self {
+            mac: [0; 6],
+            link_up: 0,
+            mtu: 1500,
+            tx_packets: 0,
+            rx_packets: 0,
+            tx_bytes: 0,
+            rx_bytes: 0,
+        }
+    }
+}
+
+pub const NET_OP_INFO: u64 = 1;       // returns "ip=... mac=... tx=... rx=..."
+pub const NET_OP_PING: u64 = 2;       // payload: [ip0, ip1, ip2, ip3, seq_lo, seq_hi] -> reply rtt_ms
+pub const NET_OP_UDP_ECHO: u64 = 3;   // payload: [ip0..4, port_be(2), data...] -> reply payload
+pub const NET_OP_TCP_HTTP: u64 = 4;   // payload: [ip0..4, port_be(2), path...] -> reply via SHM cap or inline
+pub const NET_OP_ARP_LIST: u64 = 5;   // returns ARP cache entries via SHM or inline
+pub const NET_OP_SET_CFG: u64 = 6;    // payload: [ip0..4, gw0..4, mask0..4]
+
+// ---- Awakening 0.1.0 System Log & Diagnostics IPC opcodes ("veltrix.log") ----
+pub const LOG_LEVEL_INFO: u8 = 1;
+pub const LOG_LEVEL_WARN: u8 = 2;
+pub const LOG_LEVEL_ERR: u8 = 3;
+
+pub const LOG_OP_WRITE: u64 = 1;      // payload: [level: u8, text...]
+pub const LOG_OP_DUMP_SHM: u64 = 2;   // cap=RW SHM -> fills ring log text, returns bytes written
+pub const LOG_OP_STATS: u64 = 3;      // returns "entries=... info=... warn=... err=..."
+pub const LOG_OP_PERSIST: u64 = 4;    // flushes log ring to /data/var/syslog.log via V-FS
 
 /// Deterministic CRC32 (IEEE 802.3 polynomial 0xEDB88320) shared by host tools & V-FS.
 pub fn crc32(data: &[u8]) -> u32 {

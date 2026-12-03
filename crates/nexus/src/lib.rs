@@ -56,6 +56,7 @@ pub enum KernelObject {
     ServiceAuthority,
     Shm { id: usize, gen: u64 },
     BlockDev { id: usize, gen: u64 },
+    NetDev { id: usize, gen: u64 },
     ProcAuthority,
     ConsoleAuthority,
 }
@@ -561,6 +562,22 @@ pub fn grant_console_authority(pid: u32) -> Option<u32> {
     res
 }
 
+/// Grant a process a `NetDev` capability for VirtIO network device `dev_id`.
+pub fn grant_net_device(pid: u32, dev_id: usize, rights: u32) -> Option<u32> {
+    if dev_id != 0 || !veltrix_virtio::net::is_present() {
+        return None;
+    }
+    let eff = rights & (RIGHT_NET_RX | RIGHT_NET_TX);
+    let daif = irq_save();
+    let res = unsafe {
+        let nx = &mut *addr_of_mut!(NEXUS);
+        nx.get_or_create_cspace(pid)
+            .and_then(|cs| cs.alloc_cap(KernelObject::NetDev { id: dev_id, gen: 1 }, eff))
+    };
+    irq_restore(daif);
+    res
+}
+
 /// Automatic fault & exit cleanup hook registered with `veltrix-sched`.
 /// Tears down endpoints, replies, services, SHM mappings & SHM handle refs, and CSpace.
 pub fn on_process_terminate(dead_pid: u32, faulted: bool) {
@@ -755,6 +772,9 @@ pub fn handle_syscall(nr: u64, frame: &mut TrapFrame) -> Option<i64> {
         SYS_PROC_WAIT => sys_proc_wait(frame.x[0] as u32, frame.x[1] as u32, frame.x[2] != 0),
         SYS_PROC_KILL => sys_proc_kill(frame.x[0] as u32, frame.x[1] as u32),
         SYS_SYSINFO => sys_sysinfo(frame.x[0], frame.x[1] as usize, frame.x[2] as usize),
+        SYS_NET_INFO => sys_net_info(frame.x[0] as u32, frame.x[1] as usize),
+        SYS_NET_TX => sys_net_tx(frame.x[0] as u32, frame.x[1] as usize, frame.x[2] as usize),
+        SYS_NET_RX => sys_net_rx(frame.x[0] as u32, frame.x[1] as usize, frame.x[2] as usize),
         _ => return None,
     };
     Some(res)
@@ -2031,6 +2051,9 @@ fn sys_proc_spawn_shm(
             if (grant_flags & SPAWN_GRANT_BLK1_RW) != 0 {
                 let _ = grant_block_device(child_pid, 1, RIGHT_BLK_READ | RIGHT_BLK_WRITE);
             }
+            if (grant_flags & SPAWN_GRANT_NET0) != 0 {
+                let _ = grant_net_device(child_pid, 0, RIGHT_NET_RX | RIGHT_NET_TX);
+            }
             EXT_PROCS_SPAWNED.fetch_add(1, Ordering::Relaxed);
             child_pid as i64
         }
@@ -2166,4 +2189,95 @@ fn sys_sysinfo(kind: u64, idx: usize, out_ptr: usize) -> i64 {
         }
         _ => E_INVAL,
     }
+}
+
+// ---- Awakening 0.1.0: Capability-gated VirtIO Network syscalls ----
+
+fn lookup_net_cap(pid: u32, net_cap: u32, need_right: u32) -> Result<usize, i64> {
+    let daif = irq_save();
+    let res = unsafe {
+        let nx = &*addr_of!(NEXUS);
+        let Some(ci) = nx.find_cspace(pid) else {
+            return Err(E_BADCAP);
+        };
+        let Some(entry) = nx.cspaces[ci].get(net_cap) else {
+            return Err(E_BADCAP);
+        };
+        let KernelObject::NetDev { id, .. } = entry.obj else {
+            return Err(E_BADCAP);
+        };
+        if (entry.rights & need_right) != need_right {
+            CAP_DENIES.fetch_add(1, Ordering::Relaxed);
+            return Err(E_PERM);
+        }
+        Ok(id)
+    };
+    irq_restore(daif);
+    res
+}
+
+fn sys_net_info(net_cap: u32, out_ptr: usize) -> i64 {
+    if let Err(e) = lookup_net_cap(current_pid(), net_cap, RIGHT_NET_RX) {
+        return e;
+    }
+    let Some(ni) = veltrix_virtio::net::net_info() else {
+        return E_NOTFOUND;
+    };
+    let out = NetInfo {
+        mac: ni.mac,
+        link_up: ni.link_up as u16,
+        mtu: 1500,
+        tx_packets: veltrix_virtio::net::NET_TX_PACKETS.load(Ordering::Relaxed),
+        rx_packets: veltrix_virtio::net::NET_RX_PACKETS.load(Ordering::Relaxed),
+        tx_bytes: veltrix_virtio::net::NET_TX_BYTES.load(Ordering::Relaxed),
+        rx_bytes: veltrix_virtio::net::NET_RX_BYTES.load(Ordering::Relaxed),
+    };
+    match copy_struct_to_user(out_ptr, &out) {
+        Ok(()) => E_OK,
+        Err(e) => e,
+    }
+}
+
+fn sys_net_tx(net_cap: u32, frame_ptr: usize, frame_len: usize) -> i64 {
+    if frame_len < 14 || frame_len > veltrix_virtio::net::MAX_FRAME_LEN {
+        return E_INVAL;
+    }
+    if let Err(e) = lookup_net_cap(current_pid(), net_cap, RIGHT_NET_TX) {
+        return e;
+    }
+    if with_current_address_space(|sp| sp.is_user_range_readable(frame_ptr, frame_len))
+        != Some(true)
+    {
+        return E_FAULT;
+    }
+    let mut kbuf = [0u8; veltrix_virtio::net::MAX_FRAME_LEN];
+    if with_current_address_space(|sp| sp.copy_from_user(frame_ptr, &mut kbuf[..frame_len]))
+        != Some(Ok(()))
+    {
+        return E_FAULT;
+    }
+    match veltrix_virtio::net::tx_frame(&kbuf[..frame_len]) {
+        Ok(n) => n as i64,
+        Err(()) => E_IO,
+    }
+}
+
+fn sys_net_rx(net_cap: u32, out_ptr: usize, max_len: usize) -> i64 {
+    if max_len < 64 || max_len > veltrix_virtio::net::MAX_FRAME_LEN {
+        return E_INVAL;
+    }
+    if let Err(e) = lookup_net_cap(current_pid(), net_cap, RIGHT_NET_RX) {
+        return e;
+    }
+    if with_current_address_space(|sp| sp.is_user_range_writable(out_ptr, max_len)) != Some(true) {
+        return E_FAULT;
+    }
+    let mut kbuf = [0u8; veltrix_virtio::net::MAX_FRAME_LEN];
+    let Some(n) = veltrix_virtio::net::rx_frame(&mut kbuf[..max_len]) else {
+        return E_AGAIN;
+    };
+    if with_current_address_space(|sp| sp.copy_to_user(out_ptr, &kbuf[..n])) != Some(Ok(())) {
+        return E_FAULT;
+    }
+    n as i64
 }

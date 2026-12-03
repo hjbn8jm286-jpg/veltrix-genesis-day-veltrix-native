@@ -57,18 +57,18 @@ def build_bootfs(root: Path, out_img: Path) -> None:
     entries.append((
         "/boot/motd.txt",
         FLAG_FILE,
-        b"Veltrix OS 0.0.5 (Foundation) - Self-developed Rust ARM64 Microkernel\n"
-        b"Boot volume: VFS0 (read-only VirtIO-Block) | Data volume: VFSW (/data)\n",
+        b"Veltrix OS 0.1.0 (Awakening Alpha) - Self-developed Rust ARM64 Microkernel\n"
+        b"Boot volume: VFS0 (RO) | Data volume: VFSW (/data) | Net: VirtIO-Net TCP/IP\n",
     ))
     entries.append((
         "/boot/version.txt",
         FLAG_FILE,
-        b"version=0.0.5\ncodename=Foundation\narch=aarch64\nkernel=veltrix-native\n",
+        b"version=0.1.0\ncodename=Awakening\narch=aarch64\nkernel=veltrix-native\n",
     ))
     entries.append((
         "/boot/config.txt",
         FLAG_FILE,
-        b"init=/bin/v_init\nshell=/bin/v_shell\nservices=svc_kv,svc_echo\nmax_restarts=3\n",
+        b"init=/bin/v_init\nshell=/bin/v_shell\nservices=svc_kv,svc_echo,svc_log,svc_net\nmax_restarts=3\n",
     ))
 
     # Adversarial malformed ELFs for F03 V-Loader rejection tests
@@ -85,6 +85,8 @@ def build_bootfs(root: Path, out_img: Path) -> None:
         "v_shell",
         "svc_kv",
         "svc_echo",
+        "svc_net",
+        "svc_log",
         "u_shm_server",
         "u_shm_client",
         "u_sec_peer",
@@ -97,6 +99,12 @@ def build_bootfs(root: Path, out_img: Path) -> None:
             raise FileNotFoundError(f"Missing external ELF64 binary: {p}")
         data = p.read_bytes()
         entries.append((f"/bin/{name}", FLAG_FILE | FLAG_EXEC, data))
+
+    # Optional native SDK-built sample apps (if built under target/sdk-apps/*.elf)
+    sdk_dir = root / "target" / "sdk-apps"
+    if sdk_dir.is_dir():
+        for elf_p in sorted(sdk_dir.glob("*.elf")):
+            entries.append((f"/bin/{elf_p.stem}", FLAG_FILE | FLAG_EXEC, elf_p.read_bytes()))
 
     dir_sectors = (len(entries) + 7) // 8
     cur_sector = 1 + dir_sectors

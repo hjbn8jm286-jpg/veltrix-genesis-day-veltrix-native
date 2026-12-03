@@ -108,3 +108,12 @@ path = "src/u_sec_hardening.rs"
 [[bin]]
 name = "u_vfs_test"
 path = "src/u_vfs_test.rs"
+
+# ---- Awakening 0.1.0 userspace network & syslog services ----
+[[bin]]
+name = "svc_net"
+path = "src/svc_net.rs"
+
+[[bin]]
+name = "svc_log"
+path = "src/svc_log.rs"

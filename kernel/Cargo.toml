@@ -10,7 +10,7 @@ name = "veltrix-kernel"
 path = "src/main.rs"
 
 [features]
-default = ["foundation"]
+default = ["awakening"]
 # Genesis 0.0.1 Hello-only path (no ExitBootServices).
 genesis = []
 # Pulse 0.0.2 EL1 bring-up only.
@@ -21,10 +21,12 @@ life = ["pulse"]
 nexus = ["life"]
 # Foundation 0.0.5 VirtIO-blk, V-FS, V-Loader, V-Init, V-SHM, V-Shell, persistence, security hardening.
 foundation = ["nexus"]
+# Awakening 0.1.0 Alpha: full shell, pkg manager, persistent config, VirtIO-net TCP/IP, syslog & SDK.
+awakening = ["foundation"]
 # Long-running 1-hour comprehensive stability stress loop (runs after FOUNDATION_READY).
 stability_1h = ["foundation"]
 # Interactive shell mode: skips auto-exit and leaves live V-Shell running on serial console.
-interactive = ["foundation"]
+interactive = ["awakening"]
 force_panic = []
 
 [dependencies]

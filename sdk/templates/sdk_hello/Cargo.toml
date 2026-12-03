@@ -1,0 +1,16 @@
+[workspace]
+
+[package]
+name = "sdk_hello"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+libveltrix = { path = "../../../userspace/libveltrix" }
+
+[profile.release]
+opt-level = "z"
+lto = true
+panic = "abort"
+codegen-units = 1
+strip = true
