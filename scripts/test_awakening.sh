@@ -115,7 +115,11 @@ sys.exit(0 if done else 1)
     '\[net:nf\] PASS quota' \
     '\[net:nf\] PASS reclaim' \
     '\[net:nf\] PASS nic_reset' \
+    '\[net:nf\] PASS nic_reset_recovery' \
     '\[net:nf\] PASS' \
+    '\[net:peer\] PASS' \
+    '\[net:conc\] PASS concurrent_nonblocking' \
+    '\[net:blk\] PASS timeout_nonblocking' \
     '\[log:inject\] PASS sanitize' \
     '\[vmail:net\] PASS udp_synth' \
     '\[vmail:tl\] PASS tcp_recv' \

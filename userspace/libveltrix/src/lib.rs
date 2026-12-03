@@ -989,6 +989,29 @@ pub fn net_nic_reset(net_ep: u32) -> Result<(u32, u32), i64> {
     Ok((resets, link))
 }
 
+pub fn net_ping_ip(net_ep: u32, dst_ip: [u8; 4], seq: u16) -> Result<u64, i64> {
+    let mut req = IpcMsg::empty();
+    req.tag = NET_OP_PING;
+    req.data[0..4].copy_from_slice(&dst_ip);
+    req.data[4..6].copy_from_slice(&seq.to_le_bytes());
+    req.len = 6;
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(net_ep, &req, &mut rep);
+    if rc < 0 {
+        return Err(rc);
+    }
+    if rep.tag != 0 {
+        return Err(rep.tag as i64);
+    }
+    if rep.len < 8 {
+        return Err(E_IO);
+    }
+    Ok(u64::from_le_bytes([
+        rep.data[0], rep.data[1], rep.data[2], rep.data[3],
+        rep.data[4], rep.data[5], rep.data[6], rep.data[7],
+    ]))
+}
+
 pub fn syslog(log_ep: u32, level: u8, text: &str) -> i64 {
     let mut msg = IpcMsg::empty();
     msg.tag = LOG_OP_WRITE;

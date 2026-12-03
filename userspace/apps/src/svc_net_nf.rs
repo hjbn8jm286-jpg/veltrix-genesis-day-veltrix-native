@@ -6,6 +6,8 @@
 const NF_SOCKS: usize = 12;
 const NF_PER_PID: usize = 4;
 const NF_WAITERS: usize = 16;
+const NF_ARP_PEND: usize = 4;
+const INTERNAL_OWNER: u32 = u32::MAX;
 const NF_UDP_Q: usize = 4;
 const NF_UDP_PAY: usize = 1472; // 1500 MTU - 20 IPv4 - 8 UDP. Not the 64 KiB SHM window.
 const NF_TCP_Q: usize = 4;
@@ -28,6 +30,10 @@ const W_ACCEPT: u8 = 3;
 const W_CONNECT: u8 = 4;
 const W_TCP_RX: u8 = 5;
 const W_POLL: u8 = 6;
+const W_ARP_TX: u8 = 7;
+const W_PING: u8 = 8;
+const W_UDP_ECHO: u8 = 9;
+const W_HTTP: u8 = 10;
 
 const F_FIN: u8 = 0x01;
 const F_SYN: u8 = 0x02;
@@ -138,6 +144,7 @@ impl Sock {
 #[derive(Clone, Copy)]
 struct Waiter {
     used: bool,
+    owner: u32,
     reply: u32,
     sock: u8,
     kind: u8,
@@ -146,20 +153,81 @@ struct Waiter {
     off: u32,
     maxl: u32,
     want: u32,
+    aux: u64,
 }
 
 impl Waiter {
     const fn empty() -> Self {
         Self {
             used: false,
+            owner: 0,
             reply: 0,
-            sock: 0,
+            sock: u8::MAX,
             kind: 0,
             deadline: 0,
             shm: CAP_NONE,
             off: 0,
             maxl: 0,
             want: 0,
+            aux: 0,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ArpPend {
+    used: bool,
+    hop: [u8; 4],
+    dst: [u8; 4],
+    proto: u8,
+    len: u16,
+    data: [u8; 1480],
+    next_arp_at: u64,
+    deadline: u64,
+    retries: u8,
+    waiter_idx: u8,
+}
+
+impl ArpPend {
+    const fn empty() -> Self {
+        Self {
+            used: false,
+            hop: [0; 4],
+            dst: [0; 4],
+            proto: 0,
+            len: 0,
+            data: [0; 1480],
+            next_arp_at: 0,
+            deadline: 0,
+            retries: 0,
+            waiter_idx: u8::MAX,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct HttpState {
+    active: bool,
+    sock: u8,
+    waiter: u8,
+    sent_req: bool,
+    req_len: u16,
+    req: [u8; 128],
+    rx_len: u16,
+    rx: [u8; 1024],
+}
+
+impl HttpState {
+    const fn empty() -> Self {
+        Self {
+            active: false,
+            sock: u8::MAX,
+            waiter: u8::MAX,
+            sent_req: false,
+            req_len: 0,
+            req: [0; 128],
+            rx_len: 0,
+            rx: [0; 1024],
         }
     }
 }
@@ -182,6 +250,8 @@ impl Inj {
 struct Nf {
     socks: [Sock; NF_SOCKS],
     waiters: [Waiter; NF_WAITERS],
+    arp_pend: [ArpPend; NF_ARP_PEND],
+    http: HttpState,
     inj: [Inj; NF_INJ],
     inj_n: u8,
     draining: bool,
@@ -196,6 +266,8 @@ impl Nf {
         Self {
             socks: [Sock::empty(); NF_SOCKS],
             waiters: [Waiter::empty(); NF_WAITERS],
+            arp_pend: [ArpPend::empty(); NF_ARP_PEND],
+            http: HttpState::empty(),
             inj: [Inj::empty(); NF_INJ],
             inj_n: 0,
             draining: false,
@@ -334,14 +406,16 @@ impl Nf {
     }
 
     fn alloc(&mut self, owner: u32, proto: u8) -> Result<usize, i64> {
-        let mut n = 0usize;
-        for s in &self.socks {
-            if s.used && s.owner == owner {
-                n += 1;
+        if owner != INTERNAL_OWNER {
+            let mut n = 0usize;
+            for s in &self.socks {
+                if s.used && s.owner == owner {
+                    n += 1;
+                }
             }
-        }
-        if n >= NF_PER_PID {
-            return Err(E_NOSPC);
+            if n >= NF_PER_PID {
+                return Err(E_NOSPC);
+            }
         }
         if self.next_gen == u32::MAX {
             return Err(E_NOMEM);
@@ -358,7 +432,7 @@ impl Nf {
                 self.socks[i].gen = gen;
                 self.socks[i].owner = owner;
                 self.socks[i].proto = proto;
-                self.socks[i].state = if proto == NET_PROTO_UDP { S_UDP } else { S_ESTAB };
+                self.socks[i].state = if proto == NET_PROTO_UDP { S_UDP } else { 0 };
                 return Ok(i);
             }
         }
@@ -389,14 +463,10 @@ impl Nf {
     }
 
     fn cancel_sock(&mut self, idx: usize, err: i64) {
-        for w in &mut self.waiters {
-            if w.used && w.sock as usize == idx {
-                w.used = false;
-                let reply = w.reply;
-                let shm = w.shm;
-                w.shm = CAP_NONE;
-                reply_err(reply, err);
-                drop_cap(shm);
+        for wi in 0..NF_WAITERS {
+            if self.waiters[wi].used && self.waiters[wi].sock as usize == idx {
+                self.clear_arp_pend_for_waiter(wi as u8);
+                self.settle(wi, err, &[]);
             }
         }
     }
@@ -503,7 +573,112 @@ impl Nf {
     }
 
     #[inline(never)]
-    fn udp_output(&mut self, stack: &mut NetStack, idx: usize, dst: [u8; 4], dport: u16, data: &[u8]) -> Result<(), i64> {
+    fn clear_arp_pend_for_waiter(&mut self, wi: u8) {
+        for p in &mut self.arp_pend {
+            if p.used && p.waiter_idx == wi {
+                p.used = false;
+                p.waiter_idx = u8::MAX;
+            }
+        }
+    }
+
+    #[inline(never)]
+    fn send_ipv4_nb(
+        &mut self,
+        stack: &mut NetStack,
+        dst: [u8; 4],
+        proto: u8,
+        data: &[u8],
+        waiter_idx: u8,
+    ) -> Result<bool, i64> {
+        if data.len() > 1480 {
+            return Err(E_OVERFLOW);
+        }
+        let hop = stack.next_hop(dst);
+        if let Some(mac) = stack.arp_lookup(hop) {
+            let (ok, reset) = stack.send_ipv4_recover(mac, dst, proto, data);
+            if reset {
+                self.stats.nic_resets = self.stats.nic_resets.saturating_add(1);
+            }
+            return if ok { Ok(true) } else { Err(E_IO) };
+        }
+        for p in &mut self.arp_pend {
+            if !p.used {
+                let now = uptime_ms();
+                p.used = true;
+                p.hop = hop;
+                p.dst = dst;
+                p.proto = proto;
+                p.len = data.len() as u16;
+                p.data[..data.len()].copy_from_slice(data);
+                p.retries = 0;
+                p.next_arp_at = now.saturating_add(250);
+                p.deadline = now.saturating_add(1200);
+                p.waiter_idx = waiter_idx;
+                stack.send_arp_request(hop);
+                return Ok(false);
+            }
+        }
+        Err(E_BUSY)
+    }
+
+    #[inline(never)]
+    fn flush_arp(&mut self, stack: &mut NetStack, sip: [u8; 4], smac: [u8; 6]) {
+        for i in 0..NF_ARP_PEND {
+            if !self.arp_pend[i].used || self.arp_pend[i].hop != sip {
+                continue;
+            }
+            let dst = self.arp_pend[i].dst;
+            let proto = self.arp_pend[i].proto;
+            let len = self.arp_pend[i].len as usize;
+            let widx = self.arp_pend[i].waiter_idx;
+            let mut pkt = [0u8; 1480];
+            pkt[..len].copy_from_slice(&self.arp_pend[i].data[..len]);
+            self.arp_pend[i].used = false;
+            self.arp_pend[i].waiter_idx = u8::MAX;
+
+            let (ok, reset) = stack.send_ipv4_recover(smac, dst, proto, &pkt[..len]);
+            if reset {
+                self.stats.nic_resets = self.stats.nic_resets.saturating_add(1);
+            }
+            if ok {
+                self.stats.tx_frames = self.stats.tx_frames.saturating_add(1);
+                if proto == IP_PROTO_UDP && widx != u8::MAX {
+                    self.stats.udp_tx = self.stats.udp_tx.saturating_add(1);
+                } else if proto == IP_PROTO_TCP {
+                    self.stats.tcp_tx_segs = self.stats.tcp_tx_segs.saturating_add(1);
+                }
+            }
+            if widx != u8::MAX {
+                let wi = widx as usize;
+                if wi < NF_WAITERS && self.waiters[wi].used && self.waiters[wi].kind == W_ARP_TX {
+                    if ok {
+                        if self.waiters[wi].want == 1 {
+                            let bytes = (self.waiters[wi].aux as u32).to_le_bytes();
+                            self.settle(wi, E_OK, &bytes);
+                        } else {
+                            self.settle(wi, E_OK, &[]);
+                        }
+                    } else {
+                        self.settle(wi, E_IO, &[]);
+                    }
+                }
+            }
+        }
+    }
+
+    #[inline(never)]
+    fn udp_output_nb(
+        &mut self,
+        stack: &mut NetStack,
+        owner: u32,
+        idx: usize,
+        dst: [u8; 4],
+        dport: u16,
+        data: &[u8],
+        reply: u32,
+        is_shm: bool,
+    ) -> Result<(), i64> {
         if data.len() > NF_UDP_PAY {
             return Err(E_OVERFLOW);
         }
@@ -524,24 +699,45 @@ impl Nf {
             if self.udp_enqueue(dport, src_ip, sport, data) {
                 self.stats.udp_tx = self.stats.udp_tx.saturating_add(1);
                 self.stats.udp_rx = self.stats.udp_rx.saturating_add(1);
+                if is_shm {
+                    reply_now(reply, &IpcMsg::from_bytes(0, &(data.len() as u32).to_le_bytes()));
+                } else {
+                    reply_now(reply, &IpcMsg::from_bytes(0, &[]));
+                }
                 Ok(())
             } else {
                 Err(E_TIMEOUT)
             }
-        } else {
-            let Some(mac) = stack.resolve_mac(dst) else {
-                return Err(E_TIMEOUT);
-            };
-            if stack.send_ipv4(mac, dst, IP_PROTO_UDP, &udp[..ulen]) {
-                self.stats.udp_tx = self.stats.udp_tx.saturating_add(1);
-                self.stats.tx_frames = self.stats.tx_frames.saturating_add(1);
-                Ok(())
-            } else if net_reset(stack.net_cap) == E_OK {
-                self.stats.nic_resets = self.stats.nic_resets.saturating_add(1);
-                Err(E_IO)
+        } else if stack.arp_lookup(stack.next_hop(dst)).is_some() {
+            self.send_ipv4_nb(stack, dst, IP_PROTO_UDP, &udp[..ulen], u8::MAX)?;
+            self.stats.udp_tx = self.stats.udp_tx.saturating_add(1);
+            self.stats.tx_frames = self.stats.tx_frames.saturating_add(1);
+            if is_shm {
+                reply_now(reply, &IpcMsg::from_bytes(0, &(data.len() as u32).to_le_bytes()));
             } else {
-                Err(E_IO)
+                reply_now(reply, &IpcMsg::from_bytes(0, &[]));
             }
+            Ok(())
+        } else {
+            let Some(wi) = self.park_ext(
+                owner,
+                reply,
+                idx,
+                W_ARP_TX,
+                1200,
+                CAP_NONE,
+                0,
+                0,
+                is_shm as u32,
+                data.len() as u64,
+            ) else {
+                return Err(E_BUSY);
+            };
+            if let Err(e) = self.send_ipv4_nb(stack, dst, IP_PROTO_UDP, &udp[..ulen], wi as u8) {
+                self.waiters[wi].used = false;
+                return Err(e);
+            }
+            Ok(())
         }
     }
 
@@ -576,15 +772,16 @@ impl Nf {
         if is_local(stack, dst) {
             self.stats.tcp_tx_segs = self.stats.tcp_tx_segs.saturating_add(1);
             self.enqueue_inj(src, dst, IP_PROTO_TCP, &seg[..tlen])
-        } else if let Some(mac) = stack.resolve_mac(dst) {
-            let ok = stack.send_ipv4(mac, dst, IP_PROTO_TCP, &seg[..tlen]);
-            if ok {
-                self.stats.tcp_tx_segs = self.stats.tcp_tx_segs.saturating_add(1);
-                self.stats.tx_frames = self.stats.tx_frames.saturating_add(1);
-            }
-            ok
         } else {
-            false
+            match self.send_ipv4_nb(stack, dst, IP_PROTO_TCP, &seg[..tlen], u8::MAX) {
+                Ok(true) => {
+                    self.stats.tcp_tx_segs = self.stats.tcp_tx_segs.saturating_add(1);
+                    self.stats.tx_frames = self.stats.tx_frames.saturating_add(1);
+                    true
+                }
+                Ok(false) => true, // queued pending ARP without blocking
+                Err(_) => false,
+            }
         }
     }
 
@@ -653,6 +850,19 @@ impl Nf {
         if ulen < 8 || ulen > seg.len() || ulen - 8 > NF_UDP_PAY {
             self.stats.bad_packets = self.stats.bad_packets.saturating_add(1);
             return;
+        }
+        for wi in 0..NF_WAITERS {
+            if self.waiters[wi].used
+                && self.waiters[wi].kind == W_UDP_ECHO
+                && self.waiters[wi].aux as u16 == dport
+            {
+                let n = (ulen - 8).min(48);
+                let mut tmp = [0u8; 48];
+                tmp[..n].copy_from_slice(&seg[8..8 + n]);
+                self.stats.udp_rx = self.stats.udp_rx.saturating_add(1);
+                self.settle(wi, E_OK, &tmp[..n]);
+                return;
+            }
         }
         if self.udp_enqueue(dport, src, sport, &seg[8..ulen]) {
             self.stats.udp_rx = self.stats.udp_rx.saturating_add(1);
@@ -878,6 +1088,116 @@ impl Nf {
                 let _ = self.tcp_emit(stack, i, F_PSH | F_ACK, seq, &tmp[..n]);
             }
         }
+
+        for i in 0..NF_ARP_PEND {
+            if !self.arp_pend[i].used {
+                continue;
+            }
+            if now >= self.arp_pend[i].deadline {
+                self.arp_pend[i].used = false;
+                let widx = self.arp_pend[i].waiter_idx;
+                self.arp_pend[i].waiter_idx = u8::MAX;
+                if widx != u8::MAX {
+                    let wi = widx as usize;
+                    if wi < NF_WAITERS && self.waiters[wi].used && self.waiters[wi].kind == W_ARP_TX {
+                        self.settle(wi, E_TIMEOUT, &[]);
+                    }
+                }
+            } else if now >= self.arp_pend[i].next_arp_at {
+                self.arp_pend[i].retries = self.arp_pend[i].retries.saturating_add(1);
+                self.arp_pend[i].next_arp_at = now.saturating_add(250);
+                stack.send_arp_request(self.arp_pend[i].hop);
+            }
+        }
+    }
+
+    fn abort_http(&mut self) {
+        if !self.http.active {
+            return;
+        }
+        let si = self.http.sock as usize;
+        let wi = self.http.waiter as usize;
+        self.http.active = false;
+        self.http.sock = u8::MAX;
+        self.http.waiter = u8::MAX;
+        if wi < NF_WAITERS && self.waiters[wi].used && self.waiters[wi].kind == W_HTTP {
+            self.settle(wi, E_TIMEOUT, &[]);
+        }
+        if si < NF_SOCKS && self.socks[si].used {
+            self.free_sock(si);
+        }
+    }
+
+    fn complete_http_ok(&mut self, wi: usize) {
+        let n = self.http.rx_len as usize;
+        let shm = self.waiters[wi].shm;
+        if shm != CAP_NONE && n > 0 {
+            let _ = shm_write(shm, 0, &self.http.rx[..n]);
+        }
+        let mut out = [0u8; 48];
+        out[0..4].copy_from_slice(&(n as u32).to_le_bytes());
+        let prev = n.min(44);
+        out[4..4 + prev].copy_from_slice(&self.http.rx[..prev]);
+        self.settle(wi, E_OK, &out[..4 + prev]);
+    }
+
+    #[inline(never)]
+    fn pump_http(&mut self, stack: &mut NetStack) {
+        if !self.http.active {
+            return;
+        }
+        let si = self.http.sock as usize;
+        let wi = self.http.waiter as usize;
+        if si >= NF_SOCKS || !self.socks[si].used || wi >= NF_WAITERS || !self.waiters[wi].used {
+            self.abort_http();
+            return;
+        }
+        if self.socks[si].failed {
+            self.settle(wi, E_IO, &[]);
+            self.http.active = false;
+            self.free_sock(si);
+            return;
+        }
+        if !self.http.sent_req && self.socks[si].state == S_ESTAB {
+            let rlen = self.http.req_len as usize;
+            let mut req_buf = [0u8; 128];
+            req_buf[..rlen].copy_from_slice(&self.http.req[..rlen]);
+            match self.tcp_queue_tx(stack, si, &req_buf[..rlen]) {
+                Ok(_) => {
+                    self.http.sent_req = true;
+                    self.drain(stack);
+                }
+                Err(E_AGAIN) => {}
+                Err(e) => {
+                    self.settle(wi, e, &[]);
+                    self.http.active = false;
+                    self.free_sock(si);
+                    return;
+                }
+            }
+        }
+        while self.socks[si].rx_n > 0 {
+            let h = self.socks[si].rx_head as usize;
+            let seg_len = self.socks[si].rx[h].len as usize;
+            let space = self.http.rx.len().saturating_sub(self.http.rx_len as usize);
+            let copy_n = seg_len.min(space);
+            if copy_n > 0 {
+                let dst_at = self.http.rx_len as usize;
+                self.http.rx[dst_at..dst_at + copy_n].copy_from_slice(&self.socks[si].rx[h].data[..copy_n]);
+                self.http.rx_len = (dst_at + copy_n) as u16;
+            }
+            self.socks[si].rx_head = ((h + 1) % NF_TCP_Q) as u8;
+            self.socks[si].rx_n -= 1;
+        }
+        if self.socks[si].eof && self.socks[si].rx_n == 0 {
+            if self.http.rx_len > 0 {
+                self.complete_http_ok(wi);
+            } else {
+                self.settle(wi, E_TIMEOUT, &[]);
+            }
+            self.http.active = false;
+            self.free_sock(si);
+        }
     }
 
     fn reap(&mut self) {
@@ -886,8 +1206,28 @@ impl Nf {
             return;
         }
         self.next_reap = now.saturating_add(200);
+        for wi in 0..NF_WAITERS {
+            if self.waiters[wi].used
+                && self.waiters[wi].owner != 0
+                && self.waiters[wi].owner != INTERNAL_OWNER
+                && !pid_alive(self.waiters[wi].owner)
+            {
+                self.stats.dead_pid_reclaims = self.stats.dead_pid_reclaims.saturating_add(1);
+                self.clear_arp_pend_for_waiter(wi as u8);
+                let is_http = self.waiters[wi].kind == W_HTTP
+                    && self.http.active
+                    && self.http.waiter == wi as u8;
+                self.settle(wi, E_PIPE, &[]);
+                if is_http {
+                    self.abort_http();
+                }
+            }
+        }
         for i in 0..NF_SOCKS {
-            if self.socks[i].used && !pid_alive(self.socks[i].owner) {
+            if self.socks[i].used
+                && self.socks[i].owner != INTERNAL_OWNER
+                && !pid_alive(self.socks[i].owner)
+            {
                 self.stats.dead_pid_reclaims = self.stats.dead_pid_reclaims.saturating_add(1);
                 self.free_sock(i);
             }
@@ -895,15 +1235,39 @@ impl Nf {
     }
 
     fn finish_waiters(&mut self) {
+        let now = uptime_ms();
         for wi in 0..NF_WAITERS {
             if !self.waiters[wi].used {
                 continue;
             }
-            let sock = self.waiters[wi].sock as usize;
             let kind = self.waiters[wi].kind;
             let deadline = self.waiters[wi].deadline;
+            if kind == W_HTTP {
+                if now >= deadline {
+                    if self.http.active && self.http.waiter == wi as u8 && self.http.rx_len > 0 {
+                        self.complete_http_ok(wi);
+                    }
+                    self.abort_http();
+                }
+                continue;
+            }
+            if kind == W_PING || kind == W_UDP_ECHO {
+                if now >= deadline {
+                    self.settle(wi, E_TIMEOUT, &[]);
+                }
+                continue;
+            }
+            let sock = self.waiters[wi].sock as usize;
             if sock >= NF_SOCKS || !self.socks[sock].used || self.socks[sock].failed {
+                self.clear_arp_pend_for_waiter(wi as u8);
                 self.settle(wi, E_PIPE, &[]);
+                continue;
+            }
+            if kind == W_ARP_TX {
+                if now >= deadline {
+                    self.clear_arp_pend_for_waiter(wi as u8);
+                    self.settle(wi, E_TIMEOUT, &[]);
+                }
                 continue;
             }
             let ready = match kind {
@@ -916,7 +1280,7 @@ impl Nf {
             };
             if ready {
                 self.complete_ready(wi);
-            } else if uptime_ms() >= deadline {
+            } else if now >= deadline {
                 self.settle(wi, E_TIMEOUT, &[]);
             }
         }
@@ -1080,41 +1444,63 @@ impl Nf {
         }
     }
 
-    fn park(&mut self, reply: u32, sock: usize, kind: u8, timeout_ms: u64, shm: u32, off: u32, maxl: u32, want: u32) -> bool {
-        for w in &mut self.waiters {
+    fn park_ext(
+        &mut self,
+        owner: u32,
+        reply: u32,
+        sock: usize,
+        kind: u8,
+        timeout_ms: u64,
+        shm: u32,
+        off: u32,
+        maxl: u32,
+        want: u32,
+        aux: u64,
+    ) -> Option<usize> {
+        for (wi, w) in self.waiters.iter_mut().enumerate() {
             if !w.used {
                 *w = Waiter::empty();
                 w.used = true;
+                w.owner = owner;
                 w.reply = reply;
-                w.sock = sock as u8;
+                w.sock = if sock < NF_SOCKS { sock as u8 } else { u8::MAX };
                 w.kind = kind;
                 w.deadline = uptime_ms().saturating_add(timeout_ms.min(8_000));
                 w.shm = shm;
                 w.off = off;
                 w.maxl = maxl;
                 w.want = want;
-                return true;
+                w.aux = aux;
+                return Some(wi);
             }
         }
-        false
+        None
+    }
+
+    fn park(&mut self, owner: u32, reply: u32, sock: usize, kind: u8, timeout_ms: u64, shm: u32, off: u32, maxl: u32, want: u32) -> bool {
+        self.park_ext(owner, reply, sock, kind, timeout_ms, shm, off, maxl, want, 0).is_some()
     }
 
     #[inline(never)]
-    fn pump(&mut self, stack: &mut NetStack) {
+    fn pump(&mut self, stack: &mut NetStack) -> usize {
         self.reap();
         self.retransmit(stack);
         self.drain(stack);
         let mut frame = [0u8; 1518];
-        for _ in 0..8 {
+        let mut rx_cnt = 0usize;
+        for _ in 0..16 {
             let n = net_rx(stack.net_cap, &mut frame);
             if n < 14 {
                 break;
             }
+            rx_cnt += 1;
             self.on_frame(stack, &frame[..n as usize]);
             self.stats.rx_frames = self.stats.rx_frames.saturating_add(1);
             self.drain(stack);
         }
+        self.pump_http(stack);
         self.finish_waiters();
+        rx_cnt
     }
 
     fn on_frame(&mut self, stack: &mut NetStack, frame: &[u8]) {
@@ -1123,7 +1509,9 @@ impl Nf {
         }
         let et = u16::from_be_bytes([frame[12], frame[13]]);
         if et == ETH_TYPE_ARP {
-            stack.handle_arp(frame);
+            if let Some((sip, smac)) = stack.handle_arp(frame) {
+                self.flush_arp(stack, sip, smac);
+            }
             return;
         }
         if et != ETH_TYPE_IPV4 || frame.len() < 34 {
@@ -1160,7 +1548,25 @@ impl Nf {
             IP_PROTO_UDP => self.input_l4(stack, src, dst, IP_PROTO_UDP, l4),
             IP_PROTO_TCP => self.input_l4(stack, src, dst, IP_PROTO_TCP, l4),
             IP_PROTO_ICMP => {
-                if l4.len() >= 8 && l4[0] == 8 {
+                if l4.len() >= 8 && l4[0] == 0 {
+                    let id = u16::from_be_bytes([l4[4], l4[5]]);
+                    let seq = u16::from_be_bytes([l4[6], l4[7]]);
+                    if id == 0x5654 {
+                        let now = uptime_ms();
+                        for wi in 0..NF_WAITERS {
+                            if self.waiters[wi].used && self.waiters[wi].kind == W_PING {
+                                let want_seq = (self.waiters[wi].aux & 0xffff) as u16;
+                                if want_seq == seq {
+                                    let sent_at = self.waiters[wi].aux >> 16;
+                                    let rtt = now.saturating_sub(sent_at);
+                                    stack.pings_ok = stack.pings_ok.saturating_add(1);
+                                    self.settle(wi, E_OK, &rtt.to_le_bytes());
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                } else if l4.len() >= 8 && l4[0] == 8 {
                     let mut smac = [0u8; 6];
                     smac.copy_from_slice(&frame[6..12]);
                     let mut icmp = [0u8; 64];
@@ -1171,7 +1577,11 @@ impl Nf {
                     icmp[3] = 0;
                     let c = internet_checksum(&icmp[..n]);
                     icmp[2..4].copy_from_slice(&c.to_be_bytes());
-                    let _ = stack.send_ipv4(smac, src, IP_PROTO_ICMP, &icmp[..n]);
+                    let (ok, reset) = stack.send_ipv4_recover(smac, src, IP_PROTO_ICMP, &icmp[..n]);
+                    if reset {
+                        self.stats.nic_resets = self.stats.nic_resets.saturating_add(1);
+                    }
+                    let _ = ok;
                 }
             }
             _ => {}
@@ -1180,8 +1590,8 @@ impl Nf {
 }
 
 #[inline(never)]
-fn nf_pump(stack: &mut NetStack) {
-    nf().pump(stack);
+fn nf_pump(stack: &mut NetStack) -> usize {
+    nf().pump(stack)
 }
 
 fn nf_selftest_bad_packet(stack: &mut NetStack) {
@@ -1222,12 +1632,38 @@ fn nf_dispatch(stack: &mut NetStack, req: &IpcMsg, reply_cap: u32) {
         reply_err(reply_cap, e);
     }
     nf.drain(stack);
+    nf.pump_http(stack);
     nf.finish_waiters();
+}
+
+fn push_u8_dec(buf: &mut [u8], pos: &mut usize, v: u8) {
+    if v >= 100 && *pos < buf.len() {
+        buf[*pos] = b'0' + (v / 100);
+        *pos += 1;
+    }
+    if v >= 10 && *pos < buf.len() {
+        buf[*pos] = b'0' + ((v / 10) % 10);
+        *pos += 1;
+    }
+    if *pos < buf.len() {
+        buf[*pos] = b'0' + (v % 10);
+        *pos += 1;
+    }
 }
 
 impl Nf {
     #[inline(never)]
     fn dispatch_inner(&mut self, stack: &mut NetStack, owner: u32, req: &IpcMsg, reply: u32) -> Result<(), i64> {
+        if !matches!(
+            req.tag,
+            NET_OP_TCP_HTTP
+                | NET_OP_UDP_SEND_SHM
+                | NET_OP_UDP_RECV_SHM
+                | NET_OP_TCP_SEND_SHM
+                | NET_OP_TCP_RECV_SHM
+        ) {
+            drop_cap(req.cap);
+        }
         match req.tag {
             NET_OP_CAPS => {
                 let caps = NetCaps {
@@ -1269,6 +1705,154 @@ impl Nf {
                 reply_now(reply, &IpcMsg::from_bytes(0, &out));
                 Ok(())
             }
+            NET_OP_PING => {
+                if req.len < 6 {
+                    return Err(E_INVAL);
+                }
+                let ip = [req.data[0], req.data[1], req.data[2], req.data[3]];
+                let seq = u16::from_le_bytes([req.data[4], req.data[5]]);
+                if is_local(stack, ip) {
+                    stack.pings_ok = stack.pings_ok.saturating_add(1);
+                    reply_now(reply, &IpcMsg::from_bytes(0, &0u64.to_le_bytes()));
+                    return Ok(());
+                }
+                let mut icmp = [0u8; 40];
+                icmp[0] = 8;
+                icmp[4..6].copy_from_slice(&0x5654u16.to_be_bytes());
+                icmp[6..8].copy_from_slice(&seq.to_be_bytes());
+                for i in 8..40 {
+                    icmp[i] = b'A' + ((i - 8) as u8 % 26);
+                }
+                let c = internet_checksum(&icmp);
+                icmp[2..4].copy_from_slice(&c.to_be_bytes());
+                let sent_at = uptime_ms();
+                let aux = (sent_at << 16) | (seq as u64);
+                let Some(wi) = self.park_ext(owner, reply, usize::MAX, W_PING, 1500, CAP_NONE, 0, 0, 0, aux) else {
+                    return Err(E_BUSY);
+                };
+                match self.send_ipv4_nb(stack, ip, IP_PROTO_ICMP, &icmp, u8::MAX) {
+                    Ok(_) => {
+                        self.stats.tx_frames = self.stats.tx_frames.saturating_add(1);
+                        Ok(())
+                    }
+                    Err(e) => {
+                        self.waiters[wi].used = false;
+                        Err(e)
+                    }
+                }
+            }
+            NET_OP_UDP_ECHO => {
+                if req.len < 6 {
+                    return Err(E_INVAL);
+                }
+                let ip = [req.data[0], req.data[1], req.data[2], req.data[3]];
+                let dport = u16::from_be_bytes([req.data[4], req.data[5]]);
+                let plen = (req.len as usize).min(48) - 6;
+                let payload = &req.data[6..6 + plen];
+                let sport = stack.ephemeral_next();
+                let src_ip = if ip[0] == 127 { [127, 0, 0, 1] } else { stack.ip };
+                let ulen = 8 + plen;
+                let mut udp = [0u8; 64];
+                udp[0..2].copy_from_slice(&sport.to_be_bytes());
+                udp[2..4].copy_from_slice(&dport.to_be_bytes());
+                udp[4..6].copy_from_slice(&(ulen as u16).to_be_bytes());
+                udp[8..ulen].copy_from_slice(payload);
+                let csum = transport_checksum(src_ip, ip, IP_PROTO_UDP, &udp[..ulen]);
+                udp[6..8].copy_from_slice(&csum.to_be_bytes());
+                let Some(wi) = self.park_ext(owner, reply, usize::MAX, W_UDP_ECHO, 2000, CAP_NONE, 0, 0, 0, sport as u64) else {
+                    return Err(E_BUSY);
+                };
+                match self.send_ipv4_nb(stack, ip, IP_PROTO_UDP, &udp[..ulen], u8::MAX) {
+                    Ok(_) => {
+                        self.stats.udp_tx = self.stats.udp_tx.saturating_add(1);
+                        self.stats.tx_frames = self.stats.tx_frames.saturating_add(1);
+                        Ok(())
+                    }
+                    Err(e) => {
+                        self.waiters[wi].used = false;
+                        Err(e)
+                    }
+                }
+            }
+            NET_OP_TCP_HTTP => {
+                if req.len < 6 {
+                    drop_cap(req.cap);
+                    return Err(E_INVAL);
+                }
+                if self.http.active {
+                    drop_cap(req.cap);
+                    return Err(E_BUSY);
+                }
+                let iss = match self.iss_for() {
+                    Ok(v) => v,
+                    Err(e) => {
+                        drop_cap(req.cap);
+                        return Err(e);
+                    }
+                };
+                let idx = match self.alloc(INTERNAL_OWNER, NET_PROTO_TCP) {
+                    Ok(i) => i,
+                    Err(e) => {
+                        drop_cap(req.cap);
+                        return Err(e);
+                    }
+                };
+                if let Err(e) = self.bind_sock(idx, 0) {
+                    self.free_sock(idx);
+                    drop_cap(req.cap);
+                    return Err(e);
+                }
+                let ip = [req.data[0], req.data[1], req.data[2], req.data[3]];
+                let port = u16::from_be_bytes([req.data[4], req.data[5]]);
+                let raw_path = &req.data[6..(req.len as usize).min(48)];
+                let path = if raw_path.is_empty() { b"/" as &[u8] } else { raw_path };
+                self.http.req = [0u8; 128];
+                let mut pos = 0usize;
+                let p1 = b"GET ";
+                self.http.req[pos..pos + p1.len()].copy_from_slice(p1);
+                pos += p1.len();
+                let plen = path.len().min(42);
+                self.http.req[pos..pos + plen].copy_from_slice(&path[..plen]);
+                pos += plen;
+                let p2 = b" HTTP/1.0\r\nHost: ";
+                self.http.req[pos..pos + p2.len()].copy_from_slice(p2);
+                pos += p2.len();
+                for j in 0..4 {
+                    if j > 0 {
+                        self.http.req[pos] = b'.';
+                        pos += 1;
+                    }
+                    push_u8_dec(&mut self.http.req, &mut pos, ip[j]);
+                }
+                let p3 = b"\r\nConnection: close\r\n\r\n";
+                self.http.req[pos..pos + p3.len()].copy_from_slice(p3);
+                pos += p3.len();
+                self.http.req_len = pos as u16;
+                self.http.rx_len = 0;
+                self.http.sent_req = false;
+
+                self.socks[idx].peer_ip = ip;
+                self.socks[idx].peer_port = port;
+                self.socks[idx].state = S_SYN_SENT;
+                self.socks[idx].snd_una = iss;
+                self.socks[idx].snd_nxt = iss.wrapping_add(1);
+                self.socks[idx].retrans_at = uptime_ms().saturating_add(300);
+                if !self.tcp_emit(stack, idx, F_SYN, iss, &[]) {
+                    self.free_sock(idx);
+                    drop_cap(req.cap);
+                    return Err(E_IO);
+                }
+                self.drain(stack);
+                let Some(wi) = self.park_ext(owner, reply, idx, W_HTTP, 3500, req.cap, 0, 0, 0, 0) else {
+                    self.free_sock(idx);
+                    drop_cap(req.cap);
+                    return Err(E_BUSY);
+                };
+                self.http.active = true;
+                self.http.sock = idx as u8;
+                self.http.waiter = wi as u8;
+                Ok(())
+            }
             NET_OP_SOCK_CREATE => {
                 if req.len < 1 {
                     return Err(E_INVAL);
@@ -1281,10 +1865,6 @@ impl Nf {
                     return Err(E_NOTFOUND);
                 }
                 let idx = self.alloc(owner, proto)?;
-                if proto == NET_PROTO_TCP {
-                    self.socks[idx].state = S_ESTAB; // becomes LISTEN or SYN_SENT explicitly
-                    self.socks[idx].state = 0;
-                }
                 let h = take_handle(self, idx);
                 reply_now(reply, &IpcMsg::from_bytes(0, &h.to_le_bytes()));
                 Ok(())
@@ -1303,7 +1883,13 @@ impl Nf {
                     }
                     let h = u64::from_le_bytes(req.data[0..8].try_into().unwrap());
                     let port = u16::from_be_bytes([req.data[12], req.data[13]]);
-                    (self.lookup(owner, h)?, port)
+                    let idx = self.lookup(owner, h)?;
+                    if (self.socks[idx].proto == NET_PROTO_TCP && self.socks[idx].state != 0)
+                        || self.socks[idx].local_port != 0
+                    {
+                        return Err(E_INVAL);
+                    }
+                    (idx, port)
                 };
                 match self.bind_sock(idx, port) {
                     Ok(bound) => {
@@ -1364,9 +1950,7 @@ impl Nf {
                 let plen = (req.len as usize).saturating_sub(7).min(NET_UDP_MAX_PAYLOAD);
                 let mut payload = [0u8; NET_UDP_MAX_PAYLOAD];
                 payload[..plen].copy_from_slice(&req.data[7..7 + plen]);
-                self.udp_output(stack, idx, ip, port, &payload[..plen])?;
-                reply_now(reply, &IpcMsg::from_bytes(0, &[]));
-                Ok(())
+                self.udp_output_nb(stack, owner, idx, ip, port, &payload[..plen], reply, false)
             }
             NET_OP_UDP_SEND_SHM => {
                 if req.len < 22 || req.cap == CAP_NONE {
@@ -1395,9 +1979,7 @@ impl Nf {
                     return Err(e);
                 }
                 drop_cap(req.cap);
-                self.udp_output(stack, idx, ip, port, &payload[..len as usize])?;
-                reply_now(reply, &IpcMsg::from_bytes(0, &len.to_le_bytes()));
-                Ok(())
+                self.udp_output_nb(stack, owner, idx, ip, port, &payload[..len as usize], reply, true)
             }
             NET_OP_UDP_RECV | NET_OP_UDP_RECV_SHM => {
                 let (idx, tmo, shm, off, maxl, kind) = if req.tag == NET_OP_UDP_RECV {
@@ -1430,13 +2012,13 @@ impl Nf {
                     (idx, tmo, req.cap, off, maxl, W_UDP_SHM)
                 };
                 if self.socks[idx].u_n > 0 {
-                    if !self.park(reply, idx, kind, 0, shm, off, maxl, 0) {
+                    if !self.park(owner, reply, idx, kind, 0, shm, off, maxl, 0) {
                         drop_cap(shm);
                         return Err(E_BUSY);
                     }
                     // complete immediately via finish_waiters after return
                     Ok(())
-                } else if !self.park(reply, idx, kind, tmo, shm, off, maxl, 0) {
+                } else if !self.park(owner, reply, idx, kind, tmo, shm, off, maxl, 0) {
                     drop_cap(shm);
                     Err(E_BUSY)
                 } else {
@@ -1449,7 +2031,10 @@ impl Nf {
                 }
                 let h = u64::from_le_bytes(req.data[0..8].try_into().unwrap());
                 let idx = self.lookup(owner, h)?;
-                if self.socks[idx].proto != NET_PROTO_TCP || self.socks[idx].local_port == 0 {
+                if self.socks[idx].proto != NET_PROTO_TCP
+                    || self.socks[idx].local_port == 0
+                    || self.socks[idx].state != 0
+                {
                     return Err(E_INVAL);
                 }
                 self.socks[idx].state = S_LISTEN;
@@ -1465,7 +2050,7 @@ impl Nf {
                 let port = u16::from_be_bytes([req.data[12], req.data[13]]);
                 let tmo = u16::from_le_bytes([req.data[14], req.data[15]]) as u64;
                 let idx = self.lookup(owner, h)?;
-                if self.socks[idx].proto != NET_PROTO_TCP {
+                if self.socks[idx].proto != NET_PROTO_TCP || self.socks[idx].state != 0 {
                     return Err(E_INVAL);
                 }
                 let iss = self.iss_for()?;
@@ -1486,7 +2071,7 @@ impl Nf {
                 if self.socks[idx].state == S_ESTAB {
                     reply_now(reply, &IpcMsg::from_bytes(0, &[]));
                     Ok(())
-                } else if !self.park(reply, idx, W_CONNECT, tmo, CAP_NONE, 0, 0, 0) {
+                } else if !self.park(owner, reply, idx, W_CONNECT, tmo, CAP_NONE, 0, 0, 0) {
                     Err(E_BUSY)
                 } else {
                     Ok(())
@@ -1502,7 +2087,7 @@ impl Nf {
                 if self.socks[idx].state != S_LISTEN {
                     return Err(E_INVAL);
                 }
-                if !self.park(reply, idx, W_ACCEPT, tmo, CAP_NONE, 0, 0, 0) {
+                if !self.park(owner, reply, idx, W_ACCEPT, tmo, CAP_NONE, 0, 0, 0) {
                     return Err(E_BUSY);
                 }
                 Ok(())
@@ -1581,7 +2166,7 @@ impl Nf {
                     drop_cap(req.cap);
                     return Err(E_INVAL);
                 }
-                if !self.park(reply, idx, W_TCP_RX, tmo, req.cap, off, maxl, 0) {
+                if !self.park(owner, reply, idx, W_TCP_RX, tmo, req.cap, off, maxl, 0) {
                     drop_cap(req.cap);
                     return Err(E_BUSY);
                 }
@@ -1619,7 +2204,7 @@ impl Nf {
                 if ev != 0 || tmo == 0 {
                     reply_now(reply, &IpcMsg::from_bytes(0, &ev.to_le_bytes()));
                     Ok(())
-                } else if !self.park(reply, idx, W_POLL, tmo, CAP_NONE, 0, 0, want) {
+                } else if !self.park(owner, reply, idx, W_POLL, tmo, CAP_NONE, 0, 0, want) {
                     Err(E_BUSY)
                 } else {
                     Ok(())

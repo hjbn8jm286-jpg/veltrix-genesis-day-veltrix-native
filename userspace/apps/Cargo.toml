@@ -144,6 +144,18 @@ name = "u_net_evil"
 path = "src/u_net_evil.rs"
 
 [[bin]]
+name = "u_net_blk"
+path = "src/u_net_blk.rs"
+
+[[bin]]
+name = "u_net_peer"
+path = "src/u_net_peer.rs"
+
+[[bin]]
+name = "u_net_conc"
+path = "src/u_net_conc.rs"
+
+[[bin]]
 name = "u_log_inject"
 path = "src/u_log_inject.rs"
 

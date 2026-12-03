@@ -1,7 +1,8 @@
 #![no_std]
 #![no_main]
 
-//! Holds UDP port 7100 so a second process can prove the port and the handle are not shared.
+//! Holds UDP port 7100 and a pending SHM recv waiter so a second process proves
+//! isolation and killing this process tests socket + waiter + SHM reclamation.
 
 use libveltrix::*;
 
@@ -19,8 +20,15 @@ pub extern "C" fn _start() -> ! {
         print("[net:hold] FAIL bind\n");
         exit(1);
     }
+    let shm = shm_create(4096);
+    if shm <= 0 {
+        print("[net:hold] FAIL shm\n");
+        exit(1);
+    }
     print("[net:hold] PASS bound\n");
-    sleep_ms(20_000);
+    // Park an active W_UDP_SHM waiter holding an SHM cap until kernel kills us.
+    let _ = net_udp_recv_shm(ep, sock, shm as u32, 0, 128, 10_000);
+    let _ = cap_close(shm as u32);
     let _ = net_sock_close(ep, sock);
     exit(0);
 }

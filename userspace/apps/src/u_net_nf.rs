@@ -172,6 +172,9 @@ pub extern "C" fn _start() -> ! {
     let _ = net_sock_close(ep, client);
     let _ = net_sock_close(ep, accepted);
     let _ = net_sock_close(ep, listener);
+    if net_tcp_listen(ep, listener, 1) != E_BADCAP {
+        fail("tcp_stale_handle", E_IO);
+    }
     print("[net:nf] PASS tcp_loopback\n");
 
     let mut handles = [0u64; 4];
@@ -192,8 +195,8 @@ pub extern "C" fn _start() -> ! {
     print("[net:nf] PASS quota\n");
 
     match net_daemon_stats(ep) {
-        Ok(st) if st.dead_pid_reclaims >= 1 => {}
-        Ok(_) => fail("reclaim", 0),
+        Ok(st) if st.dead_pid_reclaims >= 2 && st.active_waiters == 0 => {}
+        Ok(st) => fail("reclaim", st.dead_pid_reclaims as i64),
         Err(e) => fail("reclaim", e),
     }
     print("[net:nf] PASS reclaim\n");
@@ -202,6 +205,32 @@ pub extern "C" fn _start() -> ! {
         Ok((_, link)) => fail("nic_reset", link as i64),
         Err(e) => fail("nic_reset", e),
     }
+    if let Err(e) = net_ping_ip(ep, [10, 0, 2, 2], 77) {
+        fail("nic_reset_ping", e);
+    }
+    let rsock = match net_sock_create(ep, NET_PROTO_UDP) {
+        Ok(h) => h,
+        Err(e) => fail("reset_udp_create", e),
+    };
+    if let Err(e) = net_sock_bind(ep, rsock, [0, 0, 0, 0], 7205) {
+        fail("reset_udp_bind", e);
+    }
+    let rmsg = b"after-nic-reset";
+    unsafe {
+        core::ptr::copy_nonoverlapping(rmsg.as_ptr(), va as *mut u8, rmsg.len());
+    }
+    match net_udp_send_shm(ep, rsock, [127, 0, 0, 1], 7205, shm, 0, rmsg.len() as u32) {
+        Ok(n) if n == rmsg.len() as u32 => {}
+        Ok(n) => fail("reset_udp_send", n as i64),
+        Err(e) => fail("reset_udp_send", e),
+    }
+    match net_udp_recv_shm(ep, rsock, shm, 0, 64, 1000) {
+        Ok((_, _, n, _)) if n == rmsg.len() as u32 => {}
+        Ok((_, _, n, _)) => fail("reset_udp_recv", n as i64),
+        Err(e) => fail("reset_udp_recv", e),
+    }
+    let _ = net_sock_close(ep, rsock);
+    print("[net:nf] PASS nic_reset_recovery\n");
 
     let _ = shm_unmap(va);
     let _ = cap_close(shm);

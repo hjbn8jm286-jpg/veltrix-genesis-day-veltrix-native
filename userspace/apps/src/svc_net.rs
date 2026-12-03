@@ -30,41 +30,6 @@ impl ArpEntry {
     }
 }
 
-const UDP_SOCKS: usize = 4;
-const UDP_QUEUE: usize = 4;
-const UDP_QPAYLOAD: usize = 42;
-
-#[derive(Clone, Copy)]
-struct UdpDgram {
-    src_ip: [u8; 4],
-    src_port: u16,
-    len: u8,
-    data: [u8; UDP_QPAYLOAD],
-}
-
-#[derive(Clone, Copy)]
-struct UdpSock {
-    used: bool,
-    owner: u32,
-    port: u16,
-    head: u8,
-    count: u8,
-    q: [UdpDgram; UDP_QUEUE],
-}
-
-impl UdpSock {
-    const fn empty() -> Self {
-        Self {
-            used: false,
-            owner: 0,
-            port: 0,
-            head: 0,
-            count: 0,
-            q: [UdpDgram { src_ip: [0; 4], src_port: 0, len: 0, data: [0; UDP_QPAYLOAD] }; UDP_QUEUE],
-        }
-    }
-}
-
 struct NetStack {
     net_cap: u32,
     mac: [u8; 6],
@@ -77,10 +42,8 @@ struct NetStack {
     pings_ok: u32,
     tcp_ok: u32,
     udp_ok: u32,
-    socks: [UdpSock; UDP_SOCKS],
     dgram_rx: u32,
     dgram_tx: u32,
-    dgram_drop: u32,
 }
 
 impl NetStack {
@@ -98,201 +61,20 @@ impl NetStack {
             pings_ok: 0,
             tcp_ok: 0,
             udp_ok: 0,
-            socks: [UdpSock::empty(); UDP_SOCKS],
             dgram_rx: 0,
             dgram_tx: 0,
-            dgram_drop: 0,
         }
     }
 
-    // ---------------- UDP datagram sockets ----------------
-
     #[inline(never)]
-    fn sock_bind(&mut self, owner: u32, port: u16) -> Result<u8, i64> {
-        if port == 0 {
-            return Err(E_INVAL);
-        }
-        for s in &self.socks {
-            if s.used && s.port == port {
-                return Err(E_BUSY);
-            }
-        }
-        for (i, s) in self.socks.iter_mut().enumerate() {
-            if !s.used {
-                *s = UdpSock::empty();
-                s.used = true;
-                s.owner = owner;
-                s.port = port;
-                return Ok(i as u8);
-            }
-        }
-        Err(E_NOMEM)
-    }
-
-    #[inline(never)]
-    fn sock_owned(&mut self, owner: u32, id: u8) -> Option<&mut UdpSock> {
-        let s = self.socks.get_mut(id as usize)?;
-        if s.used && s.owner == owner {
-            Some(s)
+    fn ephemeral_next(&mut self) -> u16 {
+        let p = self.ephemeral_port;
+        self.ephemeral_port = if self.ephemeral_port >= 65000 {
+            49152
         } else {
-            None
-        }
-    }
-
-    /// Deliver a datagram into the socket bound to `dport` (drops if none bound / queue full).
-    #[inline(never)]
-    fn deliver_udp(&mut self, src_ip: [u8; 4], src_port: u16, dport: u16, payload: &[u8]) -> bool {
-        for s in &mut self.socks {
-            if s.used && s.port == dport {
-                if (s.count as usize) >= UDP_QUEUE {
-                    self.dgram_drop += 1;
-                    return false;
-                }
-                let slot = ((s.head as usize) + (s.count as usize)) % UDP_QUEUE;
-                let n = payload.len().min(UDP_QPAYLOAD);
-                s.q[slot].src_ip = src_ip;
-                s.q[slot].src_port = src_port;
-                s.q[slot].len = n as u8;
-                s.q[slot].data[..n].copy_from_slice(&payload[..n]);
-                s.count += 1;
-                self.dgram_rx += 1;
-                return true;
-            }
-        }
-        self.dgram_drop += 1;
-        false
-    }
-
-    #[inline(never)]
-    fn is_local_dst(&self, ip: [u8; 4]) -> bool {
-        ip[0] == 127 || ip == self.ip
-    }
-
-    /// Send a datagram from bound socket `id`. Loopback (127/8 or our own IP) never touches the NIC.
-    #[inline(never)]
-    fn sock_sendto(&mut self, id: u8, dst_ip: [u8; 4], dst_port: u16, payload: &[u8]) -> bool {
-        let src_port = match self.socks.get(id as usize) {
-            Some(s) if s.used => s.port,
-            _ => return false,
+            self.ephemeral_port + 1
         };
-        if payload.len() > NET_UDP_MAX_PAYLOAD {
-            return false;
-        }
-        if self.is_local_dst(dst_ip) {
-            let src = if dst_ip[0] == 127 { [127, 0, 0, 1] } else { self.ip };
-            self.dgram_tx += 1;
-            return self.deliver_udp(src, src_port, dst_port, payload);
-        }
-        let Some(dst_mac) = self.resolve_mac(dst_ip) else {
-            return false;
-        };
-        let ulen = 8 + payload.len();
-        let mut udp = [0u8; 64];
-        udp[0..2].copy_from_slice(&src_port.to_be_bytes());
-        udp[2..4].copy_from_slice(&dst_port.to_be_bytes());
-        udp[4..6].copy_from_slice(&(ulen as u16).to_be_bytes());
-        udp[8..ulen].copy_from_slice(payload);
-        let csum = transport_checksum(self.ip, dst_ip, IP_PROTO_UDP, &udp[..ulen]);
-        udp[6..8].copy_from_slice(&csum.to_be_bytes());
-        let ok = self.send_ipv4(dst_mac, dst_ip, IP_PROTO_UDP, &udp[..ulen]);
-        if ok {
-            self.dgram_tx += 1;
-        }
-        ok
-    }
-
-    /// Wait up to `timeout_ms` for a datagram on socket `id`, pumping the NIC meanwhile
-    /// (answers ARP requests for our IP, answers ICMP echo, demuxes UDP to every bound socket).
-    #[inline(never)]
-    fn sock_recv(&mut self, owner: u32, id: u8, timeout_ms: u64, out: &mut [u8; 48]) -> Option<usize> {
-        let deadline = uptime_ms() + timeout_ms;
-        let mut rxbuf = [0u8; 1518];
-        loop {
-            if let Some(s) = self.sock_owned(owner, id) {
-                if s.count > 0 {
-                    let d = s.q[s.head as usize];
-                    s.head = ((s.head as usize + 1) % UDP_QUEUE) as u8;
-                    s.count -= 1;
-                    out[0..4].copy_from_slice(&d.src_ip);
-                    out[4..6].copy_from_slice(&d.src_port.to_be_bytes());
-                    let n = d.len as usize;
-                    out[6..6 + n].copy_from_slice(&d.data[..n]);
-                    return Some(6 + n);
-                }
-            } else {
-                return None;
-            }
-            if uptime_ms() >= deadline {
-                return None;
-            }
-            let n = net_rx(self.net_cap, &mut rxbuf);
-            if n < 14 {
-                sleep_ms(2);
-                continue;
-            }
-            self.handle_frame(&rxbuf[..n as usize]);
-        }
-    }
-
-    /// Generic inbound frame handler used by the datagram pump.
-    #[inline(never)]
-    fn handle_frame(&mut self, f: &[u8]) {
-        if f.len() < 14 {
-            return;
-        }
-        let etype = u16::from_be_bytes([f[12], f[13]]);
-        if etype == ETH_TYPE_ARP {
-            self.handle_arp(f);
-            return;
-        }
-        if etype != ETH_TYPE_IPV4 || f.len() < 14 + 20 {
-            return;
-        }
-        let ihl = ((f[14] & 0x0f) as usize) * 4;
-        if ihl < 20 || f.len() < 14 + ihl + 8 {
-            return;
-        }
-        let tot = u16::from_be_bytes([f[16], f[17]]) as usize;
-        let end = (14 + tot).min(f.len());
-        let mut dst = [0u8; 4];
-        let mut src = [0u8; 4];
-        dst.copy_from_slice(&f[30..34]);
-        src.copy_from_slice(&f[26..30]);
-        if dst != self.ip {
-            return;
-        }
-        let off = 14 + ihl;
-        match f[23] {
-            IP_PROTO_UDP => {
-                if end < off + 8 {
-                    return;
-                }
-                let sport = u16::from_be_bytes([f[off], f[off + 1]]);
-                let dport = u16::from_be_bytes([f[off + 2], f[off + 3]]);
-                let ulen = u16::from_be_bytes([f[off + 4], f[off + 5]]) as usize;
-                if ulen < 8 || off + ulen > end {
-                    return;
-                }
-                self.deliver_udp(src, sport, dport, &f[off + 8..off + ulen]);
-            }
-            IP_PROTO_ICMP => {
-                // Answer echo requests so peers can ping us while we are pumping.
-                if end >= off + 8 && f[off] == 8 {
-                    let mut smac = [0u8; 6];
-                    smac.copy_from_slice(&f[6..12]);
-                    let mut icmp = [0u8; 64];
-                    let n = (end - off).min(64);
-                    icmp[..n].copy_from_slice(&f[off..off + n]);
-                    icmp[0] = 0;
-                    icmp[2] = 0;
-                    icmp[3] = 0;
-                    let c = internet_checksum(&icmp[..n]);
-                    icmp[2..4].copy_from_slice(&c.to_be_bytes());
-                    let _ = self.send_ipv4(smac, src, IP_PROTO_ICMP, &icmp[..n]);
-                }
-            }
-            _ => {}
-        }
+        p
     }
 
     #[inline(never)]
@@ -378,9 +160,9 @@ impl NetStack {
     }
 
     #[inline(never)]
-    fn handle_arp(&mut self, frame: &[u8]) {
+    fn handle_arp(&mut self, frame: &[u8]) -> Option<([u8; 4], [u8; 6])> {
         if frame.len() < 42 {
-            return;
+            return None;
         }
         let oper = u16::from_be_bytes([frame[20], frame[21]]);
         let mut smac = [0u8; 6];
@@ -393,34 +175,7 @@ impl NetStack {
         if oper == 1 && tip == self.ip {
             self.send_arp_reply(smac, sip);
         }
-    }
-
-    #[inline(never)]
-    fn resolve_mac(&mut self, dst_ip: [u8; 4]) -> Option<[u8; 6]> {
-        let hop = self.next_hop(dst_ip);
-        if let Some(m) = self.arp_lookup(hop) {
-            return Some(m);
-        }
-        let mut rxbuf = [0u8; 1518];
-        for _attempt in 0..3 {
-            self.send_arp_request(hop);
-            let deadline = uptime_ms() + 400;
-            while uptime_ms() < deadline {
-                let n = net_rx(self.net_cap, &mut rxbuf);
-                if n >= 14 {
-                    let etype = u16::from_be_bytes([rxbuf[12], rxbuf[13]]);
-                    if etype == ETH_TYPE_ARP {
-                        self.handle_arp(&rxbuf[..n as usize]);
-                        if let Some(m) = self.arp_lookup(hop) {
-                            return Some(m);
-                        }
-                    }
-                } else {
-                    sleep_ms(5);
-                }
-            }
-        }
-        None
+        Some((sip, smac))
     }
 
     #[inline(never)]
@@ -455,311 +210,21 @@ impl NetStack {
     }
 
     #[inline(never)]
-    fn do_ping(&mut self, dst_ip: [u8; 4], seq: u16) -> Option<u64> {
-        let dst_mac = self.resolve_mac(dst_ip)?;
-        let mut icmp = [0u8; 24];
-        icmp[0] = 8; // Echo Request
-        icmp[1] = 0;
-        icmp[4..6].copy_from_slice(&0x5654u16.to_be_bytes()); // ID "VT"
-        icmp[6..8].copy_from_slice(&seq.to_be_bytes());
-        icmp[8..24].copy_from_slice(b"VELTRIX_PING_010");
-        let csum = internet_checksum(&icmp);
-        icmp[2..4].copy_from_slice(&csum.to_be_bytes());
-
-        let t0 = uptime_ms();
-        if !self.send_ipv4(dst_mac, dst_ip, IP_PROTO_ICMP, &icmp) {
-            return None;
-        }
-
-        let mut rxbuf = [0u8; 1518];
-        let deadline = t0 + 1500;
-        while uptime_ms() < deadline {
-            let n = net_rx(self.net_cap, &mut rxbuf);
-            if n < 14 {
-                sleep_ms(5);
-                continue;
-            }
-            let flen = n as usize;
-            let etype = u16::from_be_bytes([rxbuf[12], rxbuf[13]]);
-            if etype == ETH_TYPE_ARP {
-                self.handle_arp(&rxbuf[..flen]);
-                continue;
-            }
-            if etype == ETH_TYPE_IPV4 && flen >= 14 + 20 + 8 {
-                let ihl = ((rxbuf[14] & 0x0f) as usize) * 4;
-                if rxbuf[23] == IP_PROTO_ICMP && flen >= 14 + ihl + 8 {
-                    let ip_off = 14 + ihl;
-                    let r_type = rxbuf[ip_off];
-                    let r_id = u16::from_be_bytes([rxbuf[ip_off + 4], rxbuf[ip_off + 5]]);
-                    let r_seq = u16::from_be_bytes([rxbuf[ip_off + 6], rxbuf[ip_off + 7]]);
-                    if r_type == 0 && r_id == 0x5654 && r_seq == seq {
-                        self.pings_ok += 1;
-                        return Some(uptime_ms().saturating_sub(t0));
-                    }
-                }
-            }
-        }
-        None
-    }
-
-    #[inline(never)]
-    fn do_udp_exchange(
-        &mut self,
-        dst_ip: [u8; 4],
-        dst_port: u16,
-        payload: &[u8],
-        out: &mut [u8],
-    ) -> Option<usize> {
-        let dst_mac = self.resolve_mac(dst_ip)?;
-        let src_port = self.ephemeral_port;
-        self.ephemeral_port = self.ephemeral_port.wrapping_add(1).max(49152);
-
-        let ulen = (8 + payload.len()) as u16;
-        let mut udp = [0u8; 128];
-        if (ulen as usize) > udp.len() {
-            return None;
-        }
-        udp[0..2].copy_from_slice(&src_port.to_be_bytes());
-        udp[2..4].copy_from_slice(&dst_port.to_be_bytes());
-        udp[4..6].copy_from_slice(&ulen.to_be_bytes());
-        udp[6..8].copy_from_slice(&[0, 0]);
-        udp[8..8 + payload.len()].copy_from_slice(payload);
-        let csum = transport_checksum(self.ip, dst_ip, IP_PROTO_UDP, &udp[..ulen as usize]);
-        udp[6..8].copy_from_slice(&csum.to_be_bytes());
-
-        if !self.send_ipv4(dst_mac, dst_ip, IP_PROTO_UDP, &udp[..ulen as usize]) {
-            return None;
-        }
-
-        let mut rxbuf = [0u8; 1518];
-        let deadline = uptime_ms() + 1500;
-        while uptime_ms() < deadline {
-            let n = net_rx(self.net_cap, &mut rxbuf);
-            if n < 14 {
-                sleep_ms(5);
-                continue;
-            }
-            let flen = n as usize;
-            let etype = u16::from_be_bytes([rxbuf[12], rxbuf[13]]);
-            if etype == ETH_TYPE_ARP {
-                self.handle_arp(&rxbuf[..flen]);
-                continue;
-            }
-            if etype == ETH_TYPE_IPV4 && flen >= 14 + 20 + 8 {
-                let ihl = ((rxbuf[14] & 0x0f) as usize) * 4;
-                if rxbuf[23] == IP_PROTO_UDP && flen >= 14 + ihl + 8 {
-                    let uoff = 14 + ihl;
-                    let r_dport = u16::from_be_bytes([rxbuf[uoff + 2], rxbuf[uoff + 3]]);
-                    let r_len = u16::from_be_bytes([rxbuf[uoff + 4], rxbuf[uoff + 5]]) as usize;
-                    if r_dport == src_port && r_len >= 8 && uoff + r_len <= flen {
-                        let plen = (r_len - 8).min(out.len());
-                        out[..plen].copy_from_slice(&rxbuf[uoff + 8..uoff + 8 + plen]);
-                        self.udp_ok += 1;
-                        return Some(plen);
-                    }
-                }
-            }
-        }
-        None
-    }
-
-    #[inline(never)]
-    fn send_tcp_seg(
+    fn send_ipv4_recover(
         &mut self,
         dst_mac: [u8; 6],
         dst_ip: [u8; 4],
-        src_port: u16,
-        dst_port: u16,
-        seq: u32,
-        ack: u32,
-        flags: u8,
-        data: &[u8],
-    ) -> bool {
-        let tlen = 20 + data.len();
-        if tlen > 1460 {
-            return false;
+        proto: u8,
+        payload: &[u8],
+    ) -> (bool, bool) {
+        if self.send_ipv4(dst_mac, dst_ip, proto, payload) {
+            return (true, false);
         }
-        let mut seg = [0u8; 1460];
-        seg[0..2].copy_from_slice(&src_port.to_be_bytes());
-        seg[2..4].copy_from_slice(&dst_port.to_be_bytes());
-        seg[4..8].copy_from_slice(&seq.to_be_bytes());
-        seg[8..12].copy_from_slice(&ack.to_be_bytes());
-        seg[12] = 0x50; // data offset = 5 words (20 bytes)
-        seg[13] = flags;
-        seg[14..16].copy_from_slice(&8192u16.to_be_bytes()); // window
-        seg[16..18].copy_from_slice(&[0, 0]);
-        seg[18..20].copy_from_slice(&[0, 0]);
-        seg[20..20 + data.len()].copy_from_slice(data);
-        let csum = transport_checksum(self.ip, dst_ip, IP_PROTO_TCP, &seg[..tlen]);
-        seg[16..18].copy_from_slice(&csum.to_be_bytes());
-        self.send_ipv4(dst_mac, dst_ip, IP_PROTO_TCP, &seg[..tlen])
-    }
-
-    /// Real TCP 3-way handshake + HTTP/1.0 GET + clean FIN close.
-    #[inline(never)]
-    fn do_tcp_http_get(
-        &mut self,
-        dst_ip: [u8; 4],
-        dst_port: u16,
-        path: &[u8],
-        out: &mut [u8],
-    ) -> Option<usize> {
-        let dst_mac = self.resolve_mac(dst_ip)?;
-        let src_port = self.ephemeral_port;
-        self.ephemeral_port = self.ephemeral_port.wrapping_add(1).max(49152);
-        let mut my_seq: u32 = 0x1020_3040 ^ (uptime_ms() as u32);
-        let mut peer_seq: u32 = 0;
-
-        // 1. Send SYN
-        const FIN: u8 = 0x01;
-        const SYN: u8 = 0x02;
-        const RST: u8 = 0x04;
-        const PSH: u8 = 0x08;
-        const ACK: u8 = 0x10;
-
-        if !self.send_tcp_seg(dst_mac, dst_ip, src_port, dst_port, my_seq, 0, SYN, &[]) {
-            return None;
+        if net_reset(self.net_cap) == E_OK {
+            let ok = self.send_ipv4(dst_mac, dst_ip, proto, payload);
+            return (ok, true);
         }
-        my_seq = my_seq.wrapping_add(1);
-
-        let mut rxbuf = [0u8; 1518];
-        let mut established = false;
-        let deadline = uptime_ms() + 2000;
-        while uptime_ms() < deadline {
-            let n = net_rx(self.net_cap, &mut rxbuf);
-            if n < 14 {
-                sleep_ms(5);
-                continue;
-            }
-            let flen = n as usize;
-            let etype = u16::from_be_bytes([rxbuf[12], rxbuf[13]]);
-            if etype == ETH_TYPE_ARP {
-                self.handle_arp(&rxbuf[..flen]);
-                continue;
-            }
-            if etype == ETH_TYPE_IPV4 && flen >= 14 + 20 + 20 {
-                let ihl = ((rxbuf[14] & 0x0f) as usize) * 4;
-                if rxbuf[23] != IP_PROTO_TCP || flen < 14 + ihl + 20 {
-                    continue;
-                }
-                let toff = 14 + ihl;
-                let r_dport = u16::from_be_bytes([rxbuf[toff + 2], rxbuf[toff + 3]]);
-                let r_flags = rxbuf[toff + 13];
-                if r_dport != src_port {
-                    continue;
-                }
-                if (r_flags & RST) != 0 {
-                    return None;
-                }
-                if (r_flags & (SYN | ACK)) == (SYN | ACK) {
-                    let s = u32::from_be_bytes([
-                        rxbuf[toff + 4],
-                        rxbuf[toff + 5],
-                        rxbuf[toff + 6],
-                        rxbuf[toff + 7],
-                    ]);
-                    peer_seq = s.wrapping_add(1);
-                    established = true;
-                    break;
-                }
-            }
-        }
-        if !established {
-            return None;
-        }
-
-        // 2. Send ACK + HTTP GET request
-        let mut req = [0u8; 128];
-        let mut rlen = 0usize;
-        let p1 = b"GET ";
-        req[rlen..rlen + p1.len()].copy_from_slice(p1);
-        rlen += p1.len();
-        let plen = path.len().min(48);
-        req[rlen..rlen + plen].copy_from_slice(&path[..plen]);
-        rlen += plen;
-        let p2 = b" HTTP/1.0\r\nHost: veltrix\r\nConnection: close\r\n\r\n";
-        req[rlen..rlen + p2.len()].copy_from_slice(p2);
-        rlen += p2.len();
-
-        let _ = self.send_tcp_seg(
-            dst_mac,
-            dst_ip,
-            src_port,
-            dst_port,
-            my_seq,
-            peer_seq,
-            PSH | ACK,
-            &req[..rlen],
-        );
-        my_seq = my_seq.wrapping_add(rlen as u32);
-
-        // 3. Receive TCP payload until peer sends FIN or timeout
-        let mut got = 0usize;
-        let rx_deadline = uptime_ms() + 2500;
-        while uptime_ms() < rx_deadline {
-            let n = net_rx(self.net_cap, &mut rxbuf);
-            if n < 14 {
-                sleep_ms(5);
-                continue;
-            }
-            let flen = n as usize;
-            let etype = u16::from_be_bytes([rxbuf[12], rxbuf[13]]);
-            if etype == ETH_TYPE_ARP {
-                self.handle_arp(&rxbuf[..flen]);
-                continue;
-            }
-            if etype != ETH_TYPE_IPV4 || flen < 14 + 20 + 20 {
-                continue;
-            }
-            let ihl = ((rxbuf[14] & 0x0f) as usize) * 4;
-            let ip_total = u16::from_be_bytes([rxbuf[16], rxbuf[17]]) as usize;
-            if rxbuf[23] != IP_PROTO_TCP || flen < 14 + ihl + 20 {
-                continue;
-            }
-            let toff = 14 + ihl;
-            let r_dport = u16::from_be_bytes([rxbuf[toff + 2], rxbuf[toff + 3]]);
-            if r_dport != src_port {
-                continue;
-            }
-            let thl = ((rxbuf[toff + 12] >> 4) as usize) * 4;
-            let r_flags = rxbuf[toff + 13];
-            let data_off = toff + thl;
-            let ip_end = (14 + ip_total).min(flen);
-            let seg_data_len = ip_end.saturating_sub(data_off);
-            if seg_data_len > 0 {
-                let copy_n = seg_data_len.min(out.len().saturating_sub(got));
-                out[got..got + copy_n].copy_from_slice(&rxbuf[data_off..data_off + copy_n]);
-                got += copy_n;
-                peer_seq = peer_seq.wrapping_add(seg_data_len as u32);
-                let _ = self.send_tcp_seg(
-                    dst_mac, dst_ip, src_port, dst_port, my_seq, peer_seq, ACK, &[],
-                );
-            }
-            if (r_flags & FIN) != 0 {
-                peer_seq = peer_seq.wrapping_add(1);
-                let _ = self.send_tcp_seg(
-                    dst_mac,
-                    dst_ip,
-                    src_port,
-                    dst_port,
-                    my_seq,
-                    peer_seq,
-                    FIN | ACK,
-                    &[],
-                );
-                self.tcp_ok += 1;
-                return Some(got);
-            }
-            if (r_flags & RST) != 0 {
-                break;
-            }
-        }
-        if got > 0 {
-            self.tcp_ok += 1;
-            Some(got)
-        } else {
-            None
-        }
+        (false, false)
     }
 }
 
@@ -880,10 +345,12 @@ pub extern "C" fn _start(_a0: u64, _a1: u64) -> ! {
 
     let mut req = IpcMsg::empty();
     loop {
-        nf_pump(&mut stack);
+        let rx = nf_pump(&mut stack);
         let r = ipc_try_recv(ep_cap, &mut req);
         if r == E_AGAIN {
-            sleep_ms(1);
+            if rx == 0 {
+                sleep_ms(1);
+            }
             continue;
         }
         if r < 0 {
@@ -891,14 +358,21 @@ pub extern "C" fn _start(_a0: u64, _a1: u64) -> ! {
         }
         let reply_cap = r as u32;
         if reply_cap == 0 {
+            if req.cap != CAP_NONE {
+                let _ = cap_close(req.cap);
+            }
             continue;
         }
 
         let mut rep = IpcMsg::empty();
         match req.tag {
             NET_OP_INFO => {
+                if req.cap != CAP_NONE {
+                    let _ = cap_close(req.cap);
+                }
                 let mut cur = NetInfo::empty();
                 let _ = net_info(net_cap, &mut cur);
+                let st = nf().stats;
                 let mut out = [0u8; 48];
                 let mut pos = 0usize;
                 fmt_str(b"ip=", &mut out, &mut pos);
@@ -908,83 +382,17 @@ pub extern "C" fn _start(_a0: u64, _a1: u64) -> ! {
                 fmt_str(b" rx=", &mut out, &mut pos);
                 fmt_u64(cur.rx_packets, &mut out, &mut pos);
                 fmt_str(b" tcp=", &mut out, &mut pos);
-                fmt_u64(stack.tcp_ok as u64, &mut out, &mut pos);
+                fmt_u64((stack.tcp_ok + st.tcp_tx_segs) as u64, &mut out, &mut pos);
                 fmt_str(b" dg=", &mut out, &mut pos);
-                fmt_u64(stack.dgram_tx as u64, &mut out, &mut pos);
+                fmt_u64((stack.dgram_tx + st.udp_tx) as u64, &mut out, &mut pos);
                 fmt_str(b"/", &mut out, &mut pos);
-                fmt_u64(stack.dgram_rx as u64, &mut out, &mut pos);
+                fmt_u64((stack.dgram_rx + st.udp_rx) as u64, &mut out, &mut pos);
                 rep = IpcMsg::from_bytes(0, &out[..pos]);
             }
-            NET_OP_PING => {
-                if req.len >= 6 {
-                    let ip = [req.data[0], req.data[1], req.data[2], req.data[3]];
-                    let seq = u16::from_le_bytes([req.data[4], req.data[5]]);
-                    if let Some(rtt) = stack.do_ping(ip, seq) {
-                        rep.tag = 0;
-                        rep.data[0..8].copy_from_slice(&rtt.to_le_bytes());
-                        rep.len = 8;
-                    } else {
-                        rep.tag = E_TIMEOUT as u64;
-                    }
-                } else {
-                    rep.tag = E_INVAL as u64;
-                }
-            }
-            NET_OP_UDP_ECHO => {
-                if req.len >= 7 {
-                    let ip = [req.data[0], req.data[1], req.data[2], req.data[3]];
-                    let port = u16::from_be_bytes([req.data[4], req.data[5]]);
-                    let payload = &req.data[6..(req.len as usize).min(48)];
-                    let mut out = [0u8; 48];
-                    if let Some(n) = stack.do_udp_exchange(ip, port, payload, &mut out) {
-                        rep = IpcMsg::from_bytes(0, &out[..n]);
-                    } else {
-                        rep.tag = E_TIMEOUT as u64;
-                    }
-                } else {
-                    rep.tag = E_INVAL as u64;
-                }
-            }
-            NET_OP_TCP_HTTP => {
-                if req.len >= 7 {
-                    let ip = [req.data[0], req.data[1], req.data[2], req.data[3]];
-                    let port = u16::from_be_bytes([req.data[4], req.data[5]]);
-                    let path = &req.data[6..(req.len as usize).min(48)];
-                    let mut body = [0u8; 1024];
-                    if let Some(n) = stack.do_tcp_http_get(ip, port, path, &mut body) {
-                        if req.cap != CAP_NONE {
-                            let va = shm_map(req.cap, 0, SHM_MAP_READ | SHM_MAP_WRITE);
-                            if va > 0 {
-                                unsafe {
-                                    core::ptr::copy_nonoverlapping(
-                                        body.as_ptr(),
-                                        va as usize as *mut u8,
-                                        n,
-                                    );
-                                }
-                                let _ = shm_unmap(va as usize);
-                            }
-                            let _ = cap_close(req.cap);
-                        }
-                        rep.tag = 0;
-                        rep.data[0..4].copy_from_slice(&(n as u32).to_le_bytes());
-                        let preview = n.min(44);
-                        rep.data[4..4 + preview].copy_from_slice(&body[..preview]);
-                        rep.len = (4 + preview) as u32;
-                    } else {
-                        if req.cap != CAP_NONE {
-                            let _ = cap_close(req.cap);
-                        }
-                        rep.tag = E_TIMEOUT as u64;
-                    }
-                } else {
-                    if req.cap != CAP_NONE {
-                        let _ = cap_close(req.cap);
-                    }
-                    rep.tag = E_INVAL as u64;
-                }
-            }
             NET_OP_ARP_LIST => {
+                if req.cap != CAP_NONE {
+                    let _ = cap_close(req.cap);
+                }
                 let mut out = [0u8; 48];
                 let mut pos = 0usize;
                 for e in &stack.arp {
@@ -998,16 +406,25 @@ pub extern "C" fn _start(_a0: u64, _a1: u64) -> ! {
                 rep = IpcMsg::from_bytes(0, &out[..pos]);
             }
             NET_OP_SET_CFG => {
+                if req.cap != CAP_NONE {
+                    let _ = cap_close(req.cap);
+                }
                 if req.len >= 12 {
                     stack.ip.copy_from_slice(&req.data[0..4]);
                     stack.gw.copy_from_slice(&req.data[4..8]);
                     stack.mask.copy_from_slice(&req.data[8..12]);
+                    for e in &mut stack.arp {
+                        *e = ArpEntry::empty();
+                    }
                     rep.tag = 0;
                 } else {
                     rep.tag = E_INVAL as u64;
                 }
             }
-            NET_OP_UDP_BIND
+            NET_OP_PING
+            | NET_OP_UDP_ECHO
+            | NET_OP_TCP_HTTP
+            | NET_OP_UDP_BIND
             | NET_OP_UDP_SENDTO
             | NET_OP_UDP_RECV
             | NET_OP_UDP_CLOSE

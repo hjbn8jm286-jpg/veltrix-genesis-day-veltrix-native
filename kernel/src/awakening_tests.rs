@@ -201,12 +201,35 @@ pub fn run_awakening_suite() -> bool {
                 shell_ok = false;
             }
             let _ = kill_process(hpid);
-            sleep_ms(150);
+            sleep_ms(260);
         } else {
             shell_ok = false;
         }
         if let Some(npid) = spawn_disk_elf("/bin/u_net_nf", "u_net_nf", RIGHT_SVC_LOOKUP, true) {
             if !wait_proc(npid, 12_000) {
+                shell_ok = false;
+            }
+        } else {
+            shell_ok = false;
+        }
+        if let Some(ppid) = spawn_disk_elf("/bin/u_net_peer", "u_net_peer", RIGHT_SVC_LOOKUP, true) {
+            sleep_ms(200);
+            if let Some(bpid) = spawn_disk_elf("/bin/u_net_blk", "u_net_blk", RIGHT_SVC_LOOKUP, true) {
+                sleep_ms(60);
+                if let Some(cpid) = spawn_disk_elf("/bin/u_net_conc", "u_net_conc", RIGHT_SVC_LOOKUP, true) {
+                    if !wait_proc(cpid, 8_000) {
+                        shell_ok = false;
+                    }
+                } else {
+                    shell_ok = false;
+                }
+                if !wait_proc(bpid, 8_000) {
+                    shell_ok = false;
+                }
+            } else {
+                shell_ok = false;
+            }
+            if !wait_proc(ppid, 8_000) {
                 shell_ok = false;
             }
         } else {

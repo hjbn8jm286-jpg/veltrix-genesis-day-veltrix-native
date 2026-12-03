@@ -1,0 +1,67 @@
+# Task 1 Network Service Hardening — Raw Verification Evidence (2026-12-04)
+# Command 1: ./scripts/test_awakening.sh 1 (QEMU ARM64 virt,gic-version=3 HVF + VirtIO-Net + VirtIO-Blk + VirtIO-Rng)
+# Command 2: ./scripts/test_net_two_vm.sh (Two independent QEMU instances)
+
+## Awakening Round 1 Net/Foundation/Teardown Markers
+[foundation] VirtIO block devices ready count=2
+[awakening] VirtIO network ready=1
+[foundation] === Foundation 0.0.5 Acceptance Suite ===
+[foundation] PASS f01_virtio_block rd=33 wr=34
+[foundation] PASS f05_vshm created=8 reclaimed=8 leaked=0
+[foundation] PASS f02_f03_f04_f07_vfs_loader_init_persist
+[foundation] PASS vmail_native_service_and_isolation leaked=0
+[foundation] PASS vmail_fuzz_and_audit leaked=0
+[foundation] PASS f06_vshell_live_commands
+[foundation] PASS vmail_shell_interactive leaked=0
+[foundation] PASS foundation_teardown_zero_leak pmm_free=129120 ext_spawns=10
+[foundation] FOUNDATION_ALL_PASS
+[foundation] FOUNDATION_READY
+[awakening] === Awakening 0.1.0 (Veltrix OS Alpha) Suite ===
+[svc:net] online pid=48 ip=10.0.2.15 gw=10.0.2.2 nonblock=1
+[svc:net] PASS drop_bad_checksum
+[net:hold] PASS bound
+[net:evil] PASS cross_pid
+[net:nf] PASS rng
+[net:nf] PASS caps
+[net:nf] PASS udp_mtu
+[net:nf] PASS stale_handle
+[net:nf] PASS tcp_loopback
+[net:nf] PASS quota
+[net:nf] PASS reclaim
+[net:nf] PASS nic_reset
+[net:nf] PASS nic_reset_recovery
+[net:nf] PASS
+[net:peer] READY
+[net:conc] PASS concurrent_nonblocking elapsed_ms=122
+[net:peer] PASS
+[net:blk] PASS timeout_nonblocking
+[awakening] PASS awakening_alpha_teardown_zero_leak pmm_free=129120 leaked=0
+[awakening] AWAKENING_ALL_PASS
+[awakening] AWAKENING_READY
+
+## Two-VM Summary
+Two independent QEMU instances, UDP/ICMP over svc_net (plaintext, unauthenticated; NOT SMTP/TLS/E2E)
+PASS VM-A reaches v_shell prompt
+PASS VM-B reaches v_shell prompt
+PASS A static ip applied
+PASS B static ip applied
+PASS A udp bind 7001
+PASS B udp bind 7002
+PASS A sends UDP to B (ARP resolved by guests)
+PASS B receives A datagram over the QEMU link
+PASS B sends UDP to A
+PASS A receives B datagram over the QEMU link
+PASS A pings B across the link
+PASS both guests report the static address in net info
+PASS A learned B via ARP
+PASS A tcp listen
+PASS B tcp connect to A
+PASS A tcp accept
+PASS B tcp send
+PASS A tcp recv
+PASS no PANIC in either guest
+
+--- VM-A console ---
+UEFI firmware (version edk2-stable202408-prebuilt.qemu.org built at 16:28:50 on Sep 12 2024)
+ArmTrngLib could not be correctly initialized.
+Error: Image at 0005FDB6000 start failed: 00000001
