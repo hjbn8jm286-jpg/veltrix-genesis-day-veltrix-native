@@ -11,13 +11,16 @@
 
 use core::ptr::addr_of_mut;
 use libveltrix::vmail_crypto::{
-    compute_envelope_crc32, ct_eq_32, derive_auth_verifier, id_slice, valid_mailbox_id,
+    auth_backoff_ms, compute_envelope_crc32, ct_eq_32, derive_auth_verifier, id_slice,
+    msg_id_from_filename, next_free_msg_id, valid_mailbox_id, VMAIL_MAX_MSG_ID,
+    VMAIL_MAX_PER_SENDER, VMAIL_MAX_REG_PER_PID,
 };
 use libveltrix::*;
 
 const MAX_BOXES: usize = 8;
 const MAX_SESSIONS: usize = 16;
 const MAX_MESSAGES: usize = 32;
+const MAX_GUARDS: usize = 16;
 
 const BOXES_PATH: &str = "/data/vmail/boxes.bin";
 const BOXES_MAGIC: [u8; 4] = *b"VMBX";
@@ -30,6 +33,32 @@ struct Mailbox {
     name: [u8; VMAIL_MAX_ID_LEN],
     name_len: usize,
     verifier: [u8; 32],
+    /// Consecutive failed logins (in-memory only; resets when the service restarts).
+    fail_count: u32,
+    locked_until_ms: u64,
+}
+
+/// Per-caller-PID abuse guard: failed-login backoff (covers unknown-mailbox probing too)
+/// and a cap on mailbox registrations per live process.
+#[derive(Clone, Copy)]
+struct PidGuard {
+    used: bool,
+    pid: u32,
+    fails: u32,
+    locked_until_ms: u64,
+    regs: u8,
+}
+
+impl PidGuard {
+    const fn empty() -> Self {
+        Self {
+            used: false,
+            pid: 0,
+            fails: 0,
+            locked_until_ms: 0,
+            regs: 0,
+        }
+    }
 }
 
 impl Mailbox {
@@ -39,6 +68,8 @@ impl Mailbox {
             name: [0; VMAIL_MAX_ID_LEN],
             name_len: 0,
             verifier: [0; 32],
+            fail_count: 0,
+            locked_until_ms: 0,
         }
     }
 
@@ -97,6 +128,7 @@ struct VmailState {
     boxes: [Mailbox; MAX_BOXES],
     sessions: [Session; MAX_SESSIONS],
     messages: [MsgIndex; MAX_MESSAGES],
+    guards: [PidGuard; MAX_GUARDS],
 }
 
 static mut STATE: VmailState = VmailState {
@@ -107,6 +139,7 @@ static mut STATE: VmailState = VmailState {
     boxes: [Mailbox::empty(); MAX_BOXES],
     sessions: [Session::empty(); MAX_SESSIONS],
     messages: [MsgIndex::empty(); MAX_MESSAGES],
+    guards: [PidGuard::empty(); MAX_GUARDS],
 };
 
 // Single-threaded service scratch buffer (keeps stack usage minimal).
@@ -134,21 +167,6 @@ fn format_msg_path(msg_id: u32, out: &mut [u8; 24]) -> &str {
     out[17] = b'0' + (id % 10) as u8;
     out[18..22].copy_from_slice(b".vml");
     core::str::from_utf8(&out[0..22]).unwrap_or("")
-}
-
-fn is_msg_filename(name: &[u8]) -> bool {
-    if name.len() != 10 {
-        return false;
-    }
-    if &name[0..2] != b"m_" || &name[6..10] != b".vml" {
-        return false;
-    }
-    for &c in &name[2..6] {
-        if c < b'0' || c > b'9' {
-            return false;
-        }
-    }
-    true
 }
 
 fn pid_is_alive(pid: u32) -> bool {
@@ -306,7 +324,10 @@ impl VmailState {
         {
             idx += 1;
             let short = &name_buf[..nlen];
-            if !is_msg_filename(short) || msg_slot >= MAX_MESSAGES {
+            let Some(file_id) = msg_id_from_filename(short) else {
+                continue;
+            };
+            if msg_slot >= MAX_MESSAGES {
                 continue;
             }
             let mut path_buf = [0u8; 24];
@@ -338,7 +359,20 @@ impl VmailState {
                 || clen < 2
                 || clen > VMAIL_MAX_CIPHER_LEN
                 || VmailEnvelopeHeader::SIZE + clen != got
+                // File name and embedded id must agree and be unique (no aliasing / replay-by-rename).
+                || hdr.msg_id != file_id
+                || !valid_mailbox_id(id_slice(&hdr.sender))
+                || !valid_mailbox_id(id_slice(&hdr.recipient))
             {
+                continue;
+            }
+            let mut dup = false;
+            for j in 0..msg_slot {
+                if self.messages[j].used && self.messages[j].msg_id == file_id {
+                    dup = true;
+                }
+            }
+            if dup {
                 continue;
             }
             let cipher = &work[VmailEnvelopeHeader::SIZE..got];
@@ -359,6 +393,34 @@ impl VmailState {
                 self.next_msg_id = hdr.msg_id.saturating_add(1);
             }
         }
+        if self.next_msg_id == 0 || self.next_msg_id > VMAIL_MAX_MSG_ID {
+            self.next_msg_id = 1;
+        }
+    }
+
+    /// Find (or allocate) the abuse-guard slot for a live caller PID.
+    fn guard_idx(&mut self, pid: u32) -> Option<usize> {
+        for i in 0..MAX_GUARDS {
+            if self.guards[i].used && !pid_is_alive(self.guards[i].pid) {
+                self.guards[i] = PidGuard::empty();
+            }
+        }
+        for i in 0..MAX_GUARDS {
+            if self.guards[i].used && self.guards[i].pid == pid {
+                return Some(i);
+            }
+        }
+        for i in 0..MAX_GUARDS {
+            if !self.guards[i].used {
+                self.guards[i] = PidGuard {
+                    used: true,
+                    pid,
+                    ..PidGuard::empty()
+                };
+                return Some(i);
+            }
+        }
+        None
     }
 
     fn gc_dead_sessions(&mut self) {
@@ -493,7 +555,7 @@ impl VmailState {
         }
     }
 
-    fn handle_register_box(&mut self, shm_cap: u32, len: u32) -> i64 {
+    fn handle_register_box(&mut self, sender_pid: u32, shm_cap: u32, len: u32) -> i64 {
         let payload = match self.read_auth_payload_shm(shm_cap, len) {
             Ok(p) => p,
             Err(e) => return e,
@@ -511,6 +573,12 @@ impl VmailState {
         }
         if self.find_box(name).is_some() {
             return E_EXISTS;
+        }
+        let Some(gi) = self.guard_idx(sender_pid) else {
+            return E_NOSPC;
+        };
+        if self.guards[gi].regs >= VMAIL_MAX_REG_PER_PID {
+            return E_NOSPC; // per-process registration quota (anti table-exhaustion)
         }
         let mut free_slot = None;
         for i in 0..MAX_BOXES {
@@ -532,6 +600,7 @@ impl VmailState {
             self.boxes[slot] = Mailbox::empty();
             return e;
         }
+        self.guards[gi].regs += 1;
         E_OK
     }
 
@@ -540,21 +609,48 @@ impl VmailState {
             Ok(p) => p,
             Err(e) => return e,
         };
+        let now = uptime_ms();
+        let Some(gi) = self.guard_idx(sender_pid) else {
+            return E_BUSY;
+        };
+        // Backoff applies BEFORE any secret comparison so a locked caller learns nothing.
+        if now < self.guards[gi].locked_until_ms {
+            return E_BUSY;
+        }
         let nlen = payload.mailbox_len as usize;
         if nlen == 0 || nlen > VMAIL_MAX_ID_LEN {
             self.clear_session(sender_pid);
             return E_INVAL;
         }
         let name = &payload.mailbox[..nlen];
-        let Some(bi) = self.find_box(name) else {
-            self.clear_session(sender_pid);
-            return E_PERM;
+        let found = self.find_box(name);
+        if let Some(bi) = found {
+            if now < self.boxes[bi].locked_until_ms {
+                return E_BUSY;
+            }
+        }
+        let ok = match found {
+            Some(bi) => {
+                let computed = derive_auth_verifier(&payload.token);
+                ct_eq_32(&computed, &self.boxes[bi].verifier)
+            }
+            None => false,
         };
-        let computed = derive_auth_verifier(&payload.token);
-        if !ct_eq_32(&computed, &self.boxes[bi].verifier) {
+        if !ok {
             self.clear_session(sender_pid);
+            self.guards[gi].fails = self.guards[gi].fails.saturating_add(1);
+            self.guards[gi].locked_until_ms = now + auth_backoff_ms(self.guards[gi].fails);
+            if let Some(bi) = found {
+                self.boxes[bi].fail_count = self.boxes[bi].fail_count.saturating_add(1);
+                self.boxes[bi].locked_until_ms = now + auth_backoff_ms(self.boxes[bi].fail_count);
+            }
             return E_PERM;
         }
+        let bi = found.unwrap_or(0);
+        self.guards[gi].fails = 0;
+        self.guards[gi].locked_until_ms = 0;
+        self.boxes[bi].fail_count = 0;
+        self.boxes[bi].locked_until_ms = 0;
         match self.set_session(sender_pid, bi) {
             Ok(()) => E_OK,
             Err(e) => e,
@@ -634,6 +730,17 @@ impl VmailState {
             return Err(E_NOTFOUND);
         }
 
+        // Per-sender outstanding-message quota (a single sender cannot starve the shared table).
+        let mut sender_outstanding = 0usize;
+        for i in 0..MAX_MESSAGES {
+            if self.messages[i].used && id_slice(&self.messages[i].sender) == sender_id {
+                sender_outstanding += 1;
+            }
+        }
+        if sender_outstanding >= VMAIL_MAX_PER_SENDER {
+            return Err(E_NOSPC);
+        }
+
         let mut msg_slot = None;
         for i in 0..MAX_MESSAGES {
             if !self.messages[i].used {
@@ -645,7 +752,13 @@ impl VmailState {
             return Err(E_NOSPC);
         };
 
-        let msg_id = self.next_msg_id;
+        // Collision-free id in 1..=9999 (file names are `m_NNNN.vml`; never alias an existing file).
+        let msgs_ref = &self.messages;
+        let Some(msg_id) = next_free_msg_id(self.next_msg_id, |id| {
+            msgs_ref.iter().any(|m| m.used && m.msg_id == id)
+        }) else {
+            return Err(E_NOSPC);
+        };
         let ts = uptime_ms();
         hdr.msg_id = msg_id;
         hdr.timestamp_ms = ts;
@@ -662,7 +775,7 @@ impl VmailState {
         let path = format_msg_path(msg_id, &mut pbuf);
         self.vfs_write_file_from_buf(path, &work[..total])?;
 
-        self.next_msg_id = self.next_msg_id.saturating_add(1);
+        self.next_msg_id = if msg_id >= VMAIL_MAX_MSG_ID { 1 } else { msg_id + 1 };
         self.messages[slot] = MsgIndex {
             used: true,
             msg_id,
@@ -846,7 +959,7 @@ pub extern "C" fn _start() -> ! {
             }
             VMAIL_OP_REGISTER_BOX => {
                 let len = rd_u32(&req.data, 0);
-                rep.tag = st.handle_register_box(req.cap, len) as u64;
+                rep.tag = st.handle_register_box(req.sender_pid, req.cap, len) as u64;
             }
             VMAIL_OP_AUTH_BOX => {
                 let len = rd_u32(&req.data, 0);

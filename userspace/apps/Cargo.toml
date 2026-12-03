@@ -117,3 +117,7 @@ path = "src/svc_vmail.rs"
 [[bin]]
 name = "u_vmail_test"
 path = "src/u_vmail_test.rs"
+
+[[bin]]
+name = "u_vmail_fuzz"
+path = "src/u_vmail_fuzz.rs"

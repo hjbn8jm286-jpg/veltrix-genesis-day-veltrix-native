@@ -461,6 +461,31 @@ pub fn run_foundation_suite(boot_sp: usize) -> bool {
     };
     all_ok &= vmail_ok;
 
+    // 6c. V-Mail security audit + on-target fuzz (random IPC, envelope mutation, lockout, quotas, ACL variants).
+    let fuzz_pid = spawn_disk_elf("/bin/u_vmail_fuzz", "u_vmail_fuzz", RIGHT_SVC_LOOKUP, false);
+    let fuzz_ok = if let Some(fp) = fuzz_pid {
+        let fex = wait_process(fp, 90_000);
+        reap_dead();
+        let (live_shm, live_pages) = shm_live_counts();
+        let pass = matches!(fex, Some(ref e) if !e.faulted && e.exit_code == 0)
+            && live_shm == 0
+            && live_pages == 0;
+        if pass {
+            veltrix_uart::print("[foundation] PASS vmail_fuzz_and_audit leaked=0\r\n");
+        } else {
+            veltrix_uart::print("[foundation] FAIL vmail_fuzz_and_audit live_shm=");
+            print_u64(live_shm as u64);
+            veltrix_uart::print(" live_pages=");
+            print_u64(live_pages as u64);
+            veltrix_uart::print("\r\n");
+        }
+        pass
+    } else {
+        veltrix_uart::print("[foundation] FAIL spawn u_vmail_fuzz\r\n");
+        false
+    };
+    all_ok &= fuzz_ok;
+
     // 7. F06: Real Userspace Interactive V-Shell loaded from `/bin/v_shell` on VirtIO disk!
     // Feed real live commands through PL011 RX ring covering all required commands + writable FS + V-Mail status.
     let shell_script = b"help\nversion\nuptime\nmem\nps\nservices\nvmail status\nls /\nls /boot\nls /bin\nls /data\ncat /boot/motd.txt\nwrite /data/shell_note.txt veltrix_shell_live\ncat /data/shell_note.txt\nstat /data/shell_note.txt\nrm /data/shell_note.txt\nrun /bin/u_ext_hello\nclear\nexit\n";

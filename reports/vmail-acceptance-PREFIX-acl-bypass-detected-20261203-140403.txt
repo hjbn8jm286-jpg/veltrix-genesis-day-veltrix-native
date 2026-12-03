@@ -1,0 +1,133 @@
+Veltrix Native Foundation 0.0.5 + V-Mail acceptance test
+date=2026-12-03T06:04:03Z
+qemu=/Users/dangzihao/Veltrix-Native-tools/cellar/qemu/11.1.3/bin/qemu-system-aarch64
+rounds=1
+scope=LOCAL_SEALED_OFFLINE_ONLY (SMTP/TLS and Treaty HPKE/MLS reserved -> E_NOSYS)
+---
+FAIL round=1 (timeout or crash)
+---- round 1 log tail ----
+d 0 sys
+veltrix> cat /boot/motd.txt
+Veltrix OS 0.0.5 (Foundation) - Self-developed Rust ARM64 Microkernel
+Boot volume: VFS0 (read-only VirtIO-Block) | Data volume: VFSW (/data)
+veltrix> write /data/shell_note.txt veltrix_shell_live
+wrote 18 bytes to /data/shell_note.txt
+veltrix> cat /data/shell_note.txt
+veltrix_shell_live
+veltrix> stat /data/shell_note.txt
+size=18 flags=0x0000000000000001 crc32=0x00000000e78635d5
+veltrix> rm /data/shell_note.txt
+removed /data/shell_note.txt
+veltrix> run /bin/u_ext_hello
+[ext:hello] loaded_from_disk tag=EXT_V1_ORIGINAL pid=36 uptime=8563
+[v_shell] ran /bin/u_ext_hello pid=36 exit=0 faulted=0
+veltrix> clear
+[2J[Hveltrix> exit
+[v_shell] exiting
+[foundation] PASS f06_vshell_live_commands
+[v_shell] Veltrix Shell ready (pid=37). Type 'help' for commands.
+veltrix> vmail help
+V-Mail (LOCAL_SEALED, this machine only; no network, no SMTP, no HPKE/MLS):
+  vmail status                 live service status
+  vmail register <box>         create mailbox (prompts password twice)
+  vmail login <box>            authenticate this shell (prompts password)
+  vmail logout | whoami
+  vmail send <to> <subject>    compose body, seal with shared passphrase
+  vmail list                   list your inbox (sender/time/size are not encrypted)
+  vmail read <id|last>         decrypt with shared passphrase
+  vmail rm <id|last>           delete a message from your inbox
+  vmail search from:<box>      filter by sender (metadata)
+  vmail search <text>          decrypt-and-match subject/body (needs passphrase)
+veltrix> vmail list
+vmail: list failed: permission denied / not logged in
+veltrix> vmail send sh_bob Early
+vmail: login first ('vmail login <mailbox>')
+veltrix> vmail register sh_alice
+new password: 
+confirm: 
+vmail: mailbox registered: sh_alice (use 'vmail login sh_alice')
+veltrix> vmail register sh_bob
+new password: 
+confirm: 
+vmail: mailbox registered: sh_bob (use 'vmail login sh_bob')
+veltrix> vmail register Bad!Name
+usage: vmail register <mailbox>   (1-24 chars: a-z 0-9 . _ -)
+veltrix> vmail login sh_alice
+password: 
+vmail: login failed (bad mailbox or password)
+veltrix> vmail login sh_alice
+password: 
+vmail: logged in as sh_alice
+veltrix> vmail whoami
+sh_alice
+veltrix> vmail send sh_ghost Nobody
+body (end with a line containing only '.', max 2048 bytes):
+ghost body
+.
+shared passphrase (told to recipient out-of-band): 
+confirm: 
+vmail: send failed: not found
+veltrix> vmail send sh_bob Mismatch
+body (end with a line containing only '.', max 2048 bytes):
+x
+.
+shared passphrase (told to recipient out-of-band): 
+confirm: 
+vmail: secrets do not match
+veltrix> vmail send sh_bob Quarterly plan
+body (end with a line containing only '.', max 2048 bytes):
+Meet at noon.
+Bring the sealed key.
+.
+shared passphrase (told to recipient out-of-band): 
+confirm: 
+vmail: sent id=140 to sh_bob (LOCAL_SEALED, same-machine delivery only; not sent over any network)
+veltrix> vmail logout
+vmail: logged out
+veltrix> vmail login sh_bob
+password: 
+vmail: logged in as sh_bob
+veltrix> vmail list
+ID     FROM                      T_MS        SEALED_BYTES
+140      sh_alice   8641   52
+veltrix> vmail search from:sh_alice
+ID     FROM                      T_MS        SEALED_BYTES
+140      sh_alice   8641   52
+veltrix> vmail read last
+shared passphrase: 
+vmail: cannot open: wrong passphrase or message was tampered with
+veltrix> vmail read last
+shared passphrase: 
+From: sh_alice
+To: sh_bob
+Subject: Quarterly plan
+
+Meet at noon.
+Bring the sealed key.
+veltrix> vmail search noon
+shared passphrase (text search decrypts each message locally): 
+ID     FROM        SUBJECT
+140      sh_alice   Quarterly plan
+1 match(es); 0 message(s) not readable with this passphrase (case-sensitive search)
+veltrix> vmail search zzqq
+shared passphrase (text search decrypts each message locally): 
+ID     FROM        SUBJECT
+0 match(es); 0 message(s) not readable with this passphrase (case-sensitive search)
+veltrix> vmail rm last
+vmail: deleted id=140
+veltrix> vmail list
+(no messages)
+veltrix> vmail logout
+vmail: logged out
+veltrix> exit
+[v_shell] exiting
+[foundation] PASS vmail_shell_interactive leaked=0
+[foundation] PASS foundation_teardown_zero_leak pmm_free=129325 ext_spawns=10
+[foundation] FOUNDATION_FAIL
+[pulse] irq_probe daif=832 isr=0 cntv_ctl=1 gic_en=1 gic_pend=0 irq_cnt=844 fires=367
+qemu-system-aarch64: terminating on signal 15 from pid 85568 (<unknown process>)
+FAIL vmail_persist_boot1
+FAIL vmail_persist_boot2
+---
+boot_pass=0 boot_fail=1 total=1 persist_ok=0
+RESULT=FAIL

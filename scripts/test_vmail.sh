@@ -11,7 +11,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "$ROOT/scripts/env.sh"
 
 ROUNDS="${1:-5}"
-TIMEOUT_SEC="${VELTRIX_VMAIL_TIMEOUT:-90}"
+TIMEOUT_SEC="${VELTRIX_VMAIL_TIMEOUT:-150}"
 REPORT_DIR="$ROOT/reports"
 mkdir -p "$REPORT_DIR"
 
@@ -52,6 +52,17 @@ REQUIRED_MARKERS=(
   "[user:vmail] PASS cross_box_isolation_read_tamper_delete"
   "[user:vmail] ALL_PASS"
   "[foundation] PASS vmail_native_service_and_isolation leaked=0"
+  "[user:vmailfuzz] PASS unauth_random_ipc_fuzz"
+  "[user:vmailfuzz] PASS malformed_register_auth_rejected"
+  "[user:vmailfuzz] PASS login_bruteforce_throttled"
+  "[user:vmailfuzz] PASS authenticated_random_ipc_fuzz"
+  "[user:vmailfuzz] PASS envelope_mutation_fuzz"
+  "[user:vmailfuzz] PASS targeted_malformed_headers"
+  "[user:vmailfuzz] PASS per_sender_quota_enforced"
+  "[user:vmailfuzz] PASS cross_mailbox_isolation_and_small_buffers"
+  "[user:vmailfuzz] PASS vfs_acl_path_variants"
+  "[user:vmailfuzz] ALL_PASS"
+  "[foundation] PASS vmail_fuzz_and_audit leaked=0"
   "vmail: mode=LOCAL_SEALED"
   "net_online=0"
   "[foundation] PASS f06_vshell_live_commands"
@@ -89,6 +100,8 @@ FORBIDDEN_MARKERS=(
   "[foundation] FAIL "
   "[foundation] FOUNDATION_FAIL"
   "[user:vmail] FAIL "
+  "[user:vmailfuzz] FAIL "
+  "[foundation] FAIL vmail_fuzz_and_audit"
   "[svc:vmail] FATAL"
   "[sec] FAIL "
   "BREACH"
@@ -109,6 +122,8 @@ run_qemu_once() {
   local boot_img="$2"
   local data_img="$3"
   local log="$4"
+  local wait_marker="${5:-FOUNDATION_READY}"
+  local wait_secs="${6:-$TIMEOUT_SEC}"
   rm -rf "$work/esp"
   mkdir -p "$work/esp/EFI/BOOT"
   cp "$VELTRIX_EFI_VARS" "$work/vars.fd"
@@ -134,14 +149,20 @@ run_qemu_once() {
       -device virtio-blk-device,drive=datadisk \
       >"$log" 2>&1 &
     qpid=$!
-    deadline=$((SECONDS + TIMEOUT_SEC))
+    deadline=$((SECONDS + wait_secs))
     found=0
     while (( SECONDS < deadline )); do
-      if grep -qF "FOUNDATION_READY" "$log" 2>/dev/null && grep -qF "TIMER_ALIVE" "$log" 2>/dev/null; then
+      if [[ "$wait_marker" == "FOUNDATION_READY" ]]; then
+        if grep -qF "FOUNDATION_READY" "$log" 2>/dev/null && grep -qF "TIMER_ALIVE" "$log" 2>/dev/null; then
+          found=1
+          break
+        fi
+      elif grep -qF "$wait_marker" "$log" 2>/dev/null; then
+        sleep 3   # let the service settle so a late fault would still show up in the log
         found=1
         break
       fi
-      if grep -qF "FOUNDATION_FAIL" "$log" 2>/dev/null || grep -qF "NEXUS_FAIL" "$log" 2>/dev/null || grep -qF "LIFE_FAIL" "$log" 2>/dev/null || grep -qF "[PANIC]" "$log" 2>/dev/null; then
+      if [[ "$wait_marker" == "FOUNDATION_READY" ]] && grep -qF "FOUNDATION_FAIL" "$log" 2>/dev/null || grep -qF "NEXUS_FAIL" "$log" 2>/dev/null || grep -qF "LIFE_FAIL" "$log" 2>/dev/null || grep -qF "[PANIC]" "$log" 2>/dev/null; then
         break
       fi
       if ! kill -0 "$qpid" 2>/dev/null; then
@@ -231,14 +252,65 @@ fi
 # Reboot 2 on SAME data.img
 if [[ $persist_ok -eq 1 ]] \
    && run_qemu_once "$pwork" "$BOOTFS" "$pwork/data.img" "$plog2" \
-   && grep -qF "boxes=5 msgs=1" "$plog2" \
+   && grep -qF "boxes=6 msgs=1" "$plog2" \
    && grep -qF "[user:vmail] PERSIST_SURVIVED_REBOOT ok" "$plog2" \
    && grep -qF "[user:vmail] ALL_PASS" "$plog2"; then
-  echo "PASS vmail_persist_boot2 (boxes=5, msgs=1 restored & decrypted after reboot)" | tee -a "$summary"
+  echo "PASS vmail_persist_boot2 (boxes=6, msgs=1 restored & decrypted after reboot)" | tee -a "$summary"
 else
   echo "FAIL vmail_persist_boot2" | tee -a "$summary"
   persist_ok=0
 fi
+
+# ---- Part B2: on-disk tampering robustness (service must boot, never crash, never accept bad data) ----
+echo "[test_vmail] 4b) On-disk tamper tests (sealed message bit-flip, boxes.bin CRC corruption)"
+tamper_ok=1
+if [[ $persist_ok -eq 1 ]]; then
+  for kind in message boxes; do
+    twork="$ROOT/target/qemu-vmail/tamper-$kind"
+    rm -rf "$twork" && mkdir -p "$twork"
+    cp "$pwork/data.img" "$twork/data.img"
+    tlog="$REPORT_DIR/vmail-tamper-$kind.log"
+    python3 - "$twork/data.img" "$kind" <<'PYEOF'
+import sys
+p, kind = sys.argv[1], sys.argv[2]
+d = bytearray(open(p, 'rb').read())
+magic = b'VML1' if kind == 'message' else b'VMBX'
+hits = [o for o in range(0, len(d) - 600, 512) if d[o:o+4] == magic]
+if not hits:
+    sys.exit("no %s record found at sector boundary" % kind)
+# Tamper EVERY copy (deleted messages leave stale sealed copies in free sectors; live one must be hit too).
+for off in hits:
+    if kind == 'message':
+        d[off + 140] ^= 0x01      # flip one ciphertext byte (CRC32 + HMAC must both notice)
+    else:
+        d[off + 9] ^= 0xFF        # corrupt the stored CRC32 of boxes.bin
+open(p, 'wb').write(d)
+print("tampered %d %s record(s) at byte offsets %s" % (len(hits), kind, hits))
+PYEOF
+    if run_qemu_once "$twork" "$BOOTFS" "$twork/data.img" "$tlog" "[svc:vmail] online" 40 \
+       && ! grep -qF "[svc:vmail] FATAL" "$tlog" \
+       && ! grep -qF "[PANIC]" "$tlog" \
+       && ! grep -E "FAULT_ISOLATED.*proc=svc_vmail" "$tlog" >/dev/null; then
+      line="$(grep -F "[svc:vmail] online" "$tlog" | tr -d '\r' | head -n 1)"
+      if [[ "$kind" == "message" ]]; then
+        if grep -qF "msgs=0" <<<"$line" && grep -qF "boxes=6" <<<"$line"; then
+          echo "PASS vmail_tamper_message (corrupted sealed envelope rejected at load; service up: $line)" | tee -a "$summary"
+        else
+          echo "FAIL vmail_tamper_message ($line)" | tee -a "$summary"; tamper_ok=0
+        fi
+      else
+        if grep -qF "boxes=0" <<<"$line"; then
+          echo "PASS vmail_tamper_boxes (corrupted account table rejected, no crash: $line)" | tee -a "$summary"
+        else
+          echo "FAIL vmail_tamper_boxes ($line)" | tee -a "$summary"; tamper_ok=0
+        fi
+      fi
+    else
+      echo "FAIL vmail_tamper_$kind (service did not come up cleanly)" | tee -a "$summary"; tamper_ok=0
+    fi
+  done
+fi
+[[ $tamper_ok -eq 1 ]] || persist_ok=0
 
 # Corrupt sector 0 (primary superblock) and boot 3 -> backup superblock must restore V-Mail intact!
 if [[ $persist_ok -eq 1 ]]; then

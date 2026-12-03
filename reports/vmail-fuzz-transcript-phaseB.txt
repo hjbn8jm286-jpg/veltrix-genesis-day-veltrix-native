@@ -1,0 +1,10 @@
+[user:vmailfuzz] PASS unauth_random_ipc_fuzz
+[user:vmailfuzz] PASS malformed_register_auth_rejected
+[user:vmailfuzz] PASS login_bruteforce_throttled
+[user:vmailfuzz] PASS authenticated_random_ipc_fuzz
+[user:vmailfuzz] PASS envelope_mutation_fuzz accepted_unrepaired_pad_only=1 accepted_repaired_sane=122
+[user:vmailfuzz] PASS targeted_malformed_headers
+[user:vmailfuzz] PASS per_sender_quota_enforced
+[user:vmailfuzz] PASS cross_mailbox_isolation_and_small_buffers
+[user:vmailfuzz] PASS vfs_acl_path_variants requests=1600
+[user:vmailfuzz] ALL_PASS

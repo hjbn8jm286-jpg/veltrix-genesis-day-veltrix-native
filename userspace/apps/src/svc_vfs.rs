@@ -520,8 +520,8 @@ impl VfsState {
 
     /// True when `path` targets the V-Mail private storage namespace (`/data/vmail` or `/data/vmail/...`).
     fn is_vmail_private_path(path: &[u8]) -> bool {
-        path == b"/data/vmail"
-            || (path.len() > 12 && &path[0..12] == b"/data/vmail/")
+        // Includes the bare `/data/vmail/` form (previously slipped past the ACL).
+        libveltrix::vmail_crypto::vfs_path_is_vmail_private(path)
     }
 
     /// Query kernel-verified live owner PID of `"veltrix.vmail"` via `SYS_SYSINFO`.
@@ -931,7 +931,9 @@ impl VfsState {
                 if self.data_inodes[i].used {
                     let n = self.data_inodes[i].name_bytes();
                     // Hide private `/data/vmail/*` files from non-vmail callers.
-                    if !is_vmail_owner && n.len() >= 6 && &n[0..6] == b"vmail/" {
+                    if !is_vmail_owner
+                        && (n == b"vmail" || (n.len() >= 6 && &n[0..6] == b"vmail/"))
+                    {
                         continue;
                     }
                     if seen == req_idx {

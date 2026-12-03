@@ -300,6 +300,73 @@ pub fn derive_synthetic_nonce(
     n
 }
 
+// ---- Service-hardening primitives (pure, host-testable) ----
+
+/// Highest message id the on-disk namespace `/data/vmail/m_NNNN.vml` can represent without collision.
+pub const VMAIL_MAX_MSG_ID: u32 = 9999;
+/// Consecutive failed logins before exponential backoff starts.
+pub const VMAIL_AUTH_FREE_TRIES: u32 = 5;
+/// Max messages one sender may have outstanding service-wide (anti-spam / table exhaustion).
+pub const VMAIL_MAX_PER_SENDER: usize = 12;
+/// Max mailboxes one live process may register.
+pub const VMAIL_MAX_REG_PER_PID: u8 = 4;
+
+/// Pick a free message id in `1..=VMAIL_MAX_MSG_ID`, scanning (with wraparound) from `start`.
+/// Never returns an id for which `in_use` is true, so ids can never alias an existing file name.
+pub fn next_free_msg_id(start: u32, mut in_use: impl FnMut(u32) -> bool) -> Option<u32> {
+    let mut id = if start == 0 || start > VMAIL_MAX_MSG_ID { 1 } else { start };
+    let mut tried = 0u32;
+    while tried < VMAIL_MAX_MSG_ID {
+        if !in_use(id) {
+            return Some(id);
+        }
+        id = if id >= VMAIL_MAX_MSG_ID { 1 } else { id + 1 };
+        tried += 1;
+    }
+    None
+}
+
+/// Parse `m_NNNN.vml` into its numeric id (`1..=9999`).
+pub fn msg_id_from_filename(name: &[u8]) -> Option<u32> {
+    if name.len() != 10 || &name[0..2] != b"m_" || &name[6..10] != b".vml" {
+        return None;
+    }
+    let mut v = 0u32;
+    for &c in &name[2..6] {
+        if !(b'0'..=b'9').contains(&c) {
+            return None;
+        }
+        v = v * 10 + (c - b'0') as u32;
+    }
+    if v == 0 || v > VMAIL_MAX_MSG_ID {
+        None
+    } else {
+        Some(v)
+    }
+}
+
+/// Login-failure backoff: 0 for the first `VMAIL_AUTH_FREE_TRIES - 1` failures, then 1 s, 2 s, 4 s ...
+/// capped at 5 minutes.
+pub fn auth_backoff_ms(consecutive_fails: u32) -> u64 {
+    if consecutive_fails < VMAIL_AUTH_FREE_TRIES {
+        return 0;
+    }
+    let shift = (consecutive_fails - VMAIL_AUTH_FREE_TRIES).min(8);
+    let ms = 1000u64 << shift;
+    if ms > 300_000 {
+        300_000
+    } else {
+        ms
+    }
+}
+
+/// True if `path` is the V-Mail private V-FS namespace: exactly `/data/vmail`, or anything below it
+/// (`/data/vmail/...`, including the bare `/data/vmail/` form).
+pub fn vfs_path_is_vmail_private(path: &[u8]) -> bool {
+    const P: &[u8] = b"/data/vmail";
+    path.len() >= P.len() && &path[..P.len()] == P && (path.len() == P.len() || path[P.len()] == b'/')
+}
+
 /// Validate a mailbox identifier (`1..=24` lowercase ASCII alphanumeric / `.` / `_` / `-`).
 pub fn valid_mailbox_id(id: &[u8]) -> bool {
     if id.is_empty() || id.len() > VMAIL_MAX_ID_LEN {
@@ -696,6 +763,131 @@ mod tests {
         assert_ne!(n1, n2);
         assert_ne!(n1, n3);
         assert_eq!(n1, derive_synthetic_nonce(&k_ab, b"e1", b"s", b"body"));
+    }
+
+    #[test]
+    fn hardening_primitives() {
+        // id allocation wraps, skips used ids, never exceeds 9999, never aliases
+        assert_eq!(next_free_msg_id(1, |_| false), Some(1));
+        assert_eq!(next_free_msg_id(9999, |i| i == 9999), Some(1));
+        assert_eq!(next_free_msg_id(10_000, |_| false), Some(1));
+        assert_eq!(next_free_msg_id(0, |_| false), Some(1));
+        assert_eq!(next_free_msg_id(5, |i| i < 8), Some(8));
+        assert_eq!(next_free_msg_id(1, |_| true), None);
+        // filename <-> id parse is strict
+        assert_eq!(msg_id_from_filename(b"m_0001.vml"), Some(1));
+        assert_eq!(msg_id_from_filename(b"m_9999.vml"), Some(9999));
+        assert_eq!(msg_id_from_filename(b"m_0000.vml"), None);
+        assert_eq!(msg_id_from_filename(b"m_00a1.vml"), None);
+        assert_eq!(msg_id_from_filename(b"m_0001.vmx"), None);
+        assert_eq!(msg_id_from_filename(b"m_00001.vml"), None);
+        // backoff schedule
+        assert_eq!(auth_backoff_ms(0), 0);
+        assert_eq!(auth_backoff_ms(4), 0);
+        assert_eq!(auth_backoff_ms(5), 1000);
+        assert_eq!(auth_backoff_ms(6), 2000);
+        assert_eq!(auth_backoff_ms(13), 256_000);
+        assert_eq!(auth_backoff_ms(1000), 256_000.min(300_000));
+        // private namespace predicate (regression: trailing-slash form used to bypass the ACL)
+        assert!(vfs_path_is_vmail_private(b"/data/vmail"));
+        assert!(vfs_path_is_vmail_private(b"/data/vmail/"));
+        assert!(vfs_path_is_vmail_private(b"/data/vmail/boxes.bin"));
+        assert!(vfs_path_is_vmail_private(b"/data/vmail//x"));
+        assert!(!vfs_path_is_vmail_private(b"/data/vmailx"));
+        assert!(!vfs_path_is_vmail_private(b"/data/vmai"));
+        assert!(!vfs_path_is_vmail_private(b"/data"));
+        assert!(!vfs_path_is_vmail_private(b"/data/notes.txt"));
+    }
+
+    // Deterministic xorshift64* fuzz driver (reproducible failures).
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            let mut x = self.0;
+            x ^= x >> 12;
+            x ^= x << 25;
+            x ^= x >> 27;
+            self.0 = x;
+            x.wrapping_mul(0x2545F4914F6CDD1D)
+        }
+        fn below(&mut self, n: usize) -> usize {
+            (self.next() % (n as u64)) as usize
+        }
+    }
+
+    #[test]
+    fn fuzz_open_never_panics_and_rejects_forged_envelopes() {
+        let key = derive_seal_key(b"fuzz-passphrase", b"alice", b"bob", 4);
+        let nonce = derive_synthetic_nonce(&key, b"n", b"subject", b"body text");
+        let mut env = [0u8; VMAIL_MAX_ENVELOPE_LEN];
+        let total = seal_local_envelope(&key, &nonce, b"alice", b"bob", b"subject", b"body text", &mut env)
+            .unwrap();
+        let mut s_out = [0u8; 64];
+        let mut b_out = [0u8; 2048];
+        assert!(open_local_envelope(&key, &env[..total], &mut s_out, &mut b_out).is_ok());
+
+        // Offsets of the fields svc_vmail is allowed to rewrite / the CRC ignores.
+        let off_msg_id = core::mem::offset_of!(VmailEnvelopeHeader, msg_id);
+        let off_ts = core::mem::offset_of!(VmailEnvelopeHeader, timestamp_ms);
+        let off_pad = core::mem::offset_of!(VmailEnvelopeHeader, _pad);
+        let off_crc = core::mem::offset_of!(VmailEnvelopeHeader, envelope_crc32);
+        let unauth = |i: usize| -> bool {
+            (off_msg_id..off_msg_id + 4).contains(&i)
+                || (off_ts..off_ts + 8).contains(&i)
+                || (off_pad..off_pad + 4).contains(&i)
+                || (off_crc..off_crc + 4).contains(&i)
+        };
+
+        let mut rng = Rng(0x00C0_FFEE_1234_5678);
+        let mut accepted_forged = 0usize;
+        for iter in 0..50_000usize {
+            // (a) pure random garbage: must never panic, must never be accepted.
+            let glen = rng.below(VMAIL_MAX_ENVELOPE_LEN + 64);
+            let mut junk = [0u8; VMAIL_MAX_ENVELOPE_LEN + 64];
+            for b in junk[..glen].iter_mut() {
+                *b = rng.next() as u8;
+            }
+            assert!(open_local_envelope(&key, &junk[..glen], &mut s_out, &mut b_out).is_err());
+
+            // (b) 1-3 random byte mutations of a valid envelope, optionally CRC-repaired
+            //     (an attacker with storage access can always repair CRC32; only the HMAC stops them).
+            let mut m = env;
+            let flips = 1 + rng.below(3);
+            for _ in 0..flips {
+                let i = rng.below(total);
+                let mask = 1u8 << rng.below(8);
+                m[i] ^= mask;
+            }
+            // Net effect after possible self-cancelling flips: did any MAC-covered byte change?
+            let touched_auth_field = (0..total).any(|i| m[i] != env[i] && !unauth(i));
+            if iter % 2 == 0 {
+                let mut hdr = VmailEnvelopeHeader::empty();
+                unsafe {
+                    core::ptr::copy_nonoverlapping(
+                        m.as_ptr(),
+                        (&mut hdr as *mut VmailEnvelopeHeader) as *mut u8,
+                        VmailEnvelopeHeader::SIZE,
+                    );
+                }
+                hdr.envelope_crc32 = compute_envelope_crc32(&hdr, &m[VmailEnvelopeHeader::SIZE..total]);
+                unsafe {
+                    core::ptr::copy_nonoverlapping(
+                        (&hdr as *const VmailEnvelopeHeader) as *const u8,
+                        m.as_mut_ptr(),
+                        VmailEnvelopeHeader::SIZE,
+                    );
+                }
+            }
+            let _ = off_crc;
+            let res = open_local_envelope(&key, &m[..total], &mut s_out, &mut b_out);
+            if touched_auth_field && res.is_ok() {
+                accepted_forged += 1;
+            }
+            // (c) truncations of a valid envelope never panic and never succeed.
+            let cut = rng.below(total);
+            assert!(open_local_envelope(&key, &env[..cut], &mut s_out, &mut b_out).is_err());
+        }
+        assert_eq!(accepted_forged, 0, "MAC-covered mutation was accepted");
     }
 
     #[test]
