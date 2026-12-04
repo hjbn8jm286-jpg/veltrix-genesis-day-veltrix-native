@@ -1,0 +1,28 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.65s
+     Running unittests src/lib.rs (target/debug/build/veltrix-federation-sdk/c4e4e6e8a62fd0c0/out/veltrix_federation_sdk-c4e4e6e8a62fd0c0)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/sdk_security_and_compat.rs (target/debug/build/veltrix-federation-sdk/2cff5b90ba4b7cca/out/sdk_security_and_compat-2cff5b90ba4b7cca)
+
+running 9 tests
+test canonical_json_matches_python_sort_keys_compact ... ok
+test identity_challenge_and_treaty_handshake_signing_strings ... ok
+test security_boundaries_ssrf_plaintext_and_governance_invariants ... ok
+test pulse_envelope_digest_and_fast_size_limit ... ok
+test federation_envelope_validation_digest_and_tamper_rejection ... ok
+test descriptor_signature_and_non_transitive_trust_anchors ... ok
+test vmail_vcp_bridge_honestly_reports_security_mode_and_eval_matrix ... ok
+test native_hpke_seal_open_aad_binding_and_fail_closed_entropy ... ok
+test rfc9180_base_x25519_chacha20poly1305_kat_and_adversarial_negatives ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests veltrix_federation_sdk
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

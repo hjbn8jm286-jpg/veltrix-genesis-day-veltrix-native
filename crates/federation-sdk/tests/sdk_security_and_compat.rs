@@ -483,3 +483,81 @@ fn vmail_vcp_bridge_honestly_reports_security_mode_and_eval_matrix() {
     );
     let _ = BTreeMap::<String, JsonValue>::new();
 }
+
+#[test]
+fn rfc9180_base_x25519_chacha20poly1305_kat_and_adversarial_negatives() {
+    use base64ct::Base64;
+    use veltrix_federation_sdk::hpke::{HpkePublicKey32, HpkeSealedBox, HpkeSecretKey};
+
+    // Deterministic RFC 9180 Base DHKEM(X25519, HKDF-SHA256)/HKDF-SHA256/ChaCha20Poly1305
+    // cross-verified against independent Python RFC 9180 implementation & vault-sidecar.
+    let mut sk_bytes = [0u8; 32];
+    for (i, b) in sk_bytes.iter_mut().enumerate() {
+        *b = i as u8;
+    }
+    let sk_r = HpkeSecretKey(sk_bytes);
+    let enc_vec = Base64::decode_vec("NYBy1jZYgNGu6jKa35EhODhR7SGijjt16WXQ0s0WYlQ=").unwrap();
+    let enc: [u8; 32] = enc_vec.try_into().unwrap();
+    let ct = Base64::decode_vec(
+        "ODkuRCTEGD+Ov275KDQerHvWKjg55vdTBHPVD9cv+FQVwrsXIJP0UftDd4oFv4l31qUKhMyAgr5orv9vXdaDkxegOckXrA==",
+    )
+    .unwrap();
+    let aad = b"rfc9180-aad|dom-a->dom-b|v1";
+    let expected_pt = b"RFC 9180 deterministic KAT payload - Veltrix Phase 6.1";
+
+    let opened = NativeHpkeEndpoint::open(
+        &sk_r,
+        aad,
+        &HpkeSealedBox {
+            encapsulated_key: enc,
+            ciphertext: ct.clone(),
+        },
+    )
+    .expect("RFC 9180 KAT open must succeed");
+    assert_eq!(opened.as_slice(), expected_pt);
+
+    // Ciphertext bit-flip rejected
+    let mut bad_ct = ct.clone();
+    bad_ct[0] ^= 0x01;
+    assert!(NativeHpkeEndpoint::open(
+        &sk_r,
+        aad,
+        &HpkeSealedBox {
+            encapsulated_key: enc,
+            ciphertext: bad_ct,
+        },
+    )
+    .is_err());
+
+    // Encapsulated key bit-flip rejected
+    let mut bad_enc = enc;
+    bad_enc[3] ^= 0x08;
+    assert!(NativeHpkeEndpoint::open(
+        &sk_r,
+        aad,
+        &HpkeSealedBox {
+            encapsulated_key: bad_enc,
+            ciphertext: ct.clone(),
+        },
+    )
+    .is_err());
+
+    // Low-order all-zero X25519 public key rejected (RFC 9180 §7.1.3 / RFC 7748)
+    let zero_pk = HpkePublicKey32([0u8; 32]);
+    assert!(NativeHpkeEndpoint::seal(test_entropy, &zero_pk, aad, expected_pt).is_err());
+
+    // Malicious public key substitution detected via TrustAnchorRegistry key pinning
+    let sk1 = SigningKey::from_bytes(&[11u8; 32]);
+    let sk2 = SigningKey::from_bytes(&[22u8; 32]);
+    let pk1 = Base64UrlUnpadded::encode_string(sk1.verifying_key().as_bytes());
+    let pk2 = Base64UrlUnpadded::encode_string(sk2.verifying_key().as_bytes());
+    let mut reg = TrustAnchorRegistry::new();
+    reg.grant_trust("dom-peer", &pk1).expect("initial pin");
+    assert_eq!(
+        reg.grant_trust("dom-peer", &pk2),
+        Err(SdkError::AnomalousKeyChange)
+    );
+    // Revocation clears trust cleanly
+    reg.revoke_trust("dom-peer");
+    assert!(!reg.is_trusted("dom-peer"));
+}
