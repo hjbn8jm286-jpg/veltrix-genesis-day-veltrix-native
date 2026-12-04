@@ -1,0 +1,22 @@
+V-Lens Entity VOS IPC (svc_vlens_entity) — net01 landing
+date=2026-12-04
+worktree=/Users/dangzihao/Documents/ChatGPT/Veltrix-Native-net01
+branch=net-foundation-0.1
+parent=f9eb68a
+
+## Done
+- userspace/vlens-entity-protocol (#![no_std] VLNS frame)
+- /bin/svc_vlens_entity registered as veltrix.vlens.entity (v_init slot 4)
+- /bin/u_vlens_entity_probe: HELLO/CAPS/ENTITY_REGISTER + UNSUPPORTED fail-closed + STOP DENIED
+- mkbootfs packs both bins; interactive boot starts service before shell
+
+## Evidence
+- ScreenLens/Entity/vos_sdk/test_vos_entity_ipc.sh → probe_pass=True
+- Serial: [v_init] started svc_vlens_entity ... ; [vlens-entity-probe] PASS hello/caps/register/unimplemented-fail-closed/stop-denied
+- Aikido scan_paths (5 files): 0 issues
+- Mirror log: ScreenLens/.entity-runs/vos-ipc/qemu-entity-ipc.log / run3.txt
+
+## Honest leftovers
+- OP_VOICE_OPEN / OP_FED_RELAY / OP_ADMIN_BIND / OP_NATIVE_DEV remain UNSUPPORTED in VOS
+- Does not complete Entity 0.0.3 product release (entity_release_complete still false)
+- Not physical ARM64

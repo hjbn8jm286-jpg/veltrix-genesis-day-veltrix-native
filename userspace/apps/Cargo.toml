@@ -7,6 +7,7 @@ description = "Veltrix Native Life 0.0.3, Nexus 0.0.4 & Foundation 0.0.5 real EL
 
 [dependencies]
 libveltrix = { path = "../libveltrix" }
+vlens-vos-entity-protocol = { path = "../vlens-entity-protocol" }
 # Used only by `v_shell` for V-Mail Treaty HPKE (other bins do not reference it).
 veltrix-federation-sdk = { path = "../../crates/federation-sdk", default-features = false, features = ["native-hpke"] }
 
@@ -176,3 +177,11 @@ path = "src/u_vmail_poke.rs"
 [[bin]]
 name = "u_vmail_tl"
 path = "src/u_vmail_tl.rs"
+
+[[bin]]
+name = "svc_vlens_entity"
+path = "src/svc_vlens_entity.rs"
+
+[[bin]]
+name = "u_vlens_entity_probe"
+path = "src/u_vlens_entity_probe.rs"

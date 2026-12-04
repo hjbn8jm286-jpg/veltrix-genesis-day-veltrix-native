@@ -1,0 +1,9 @@
+[package]
+name = "vlens-vos-entity-protocol"
+version = "0.0.3"
+edition = "2021"
+license = "Apache-2.0"
+description = "V-Lens Entity 0.0.3 VOS inline IPC protocol (no_std)"
+
+[lib]
+path = "src/lib.rs"

@@ -270,6 +270,14 @@ pub extern "C" fn _start() -> ! {
         sleep_ms(10);
     }
 
+    st.svcs[4].set(
+        "svc_vlens_entity",
+        "/bin/svc_vlens_entity",
+        SPAWN_GRANT_SVC_REGISTER | SPAWN_GRANT_SVC_LOOKUP,
+    );
+    st.start_service(4);
+    let _ = wait_for_service("veltrix.vlens.entity", 2000).map(|c| cap_close(c));
+
     print("[v_init] online (external services booted, restart policy active)\n");
 
     loop {

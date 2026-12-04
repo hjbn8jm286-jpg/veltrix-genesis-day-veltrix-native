@@ -82,6 +82,7 @@ def build_bootfs(root: Path, out_img: Path) -> None:
         "u_ext_hello",
         "u_ext_calc",
         "u_ext_crash",
+        "v_init",
         "v_shell",
         "svc_kv",
         "svc_echo",
@@ -109,6 +110,8 @@ def build_bootfs(root: Path, out_img: Path) -> None:
         "u_tls_srv",
         "u_tls_test",
         "svc_vmail_net",
+        "svc_vlens_entity",
+        "u_vlens_entity_probe",
     ]
     for name in ext_bins:
         p = bin_dir / name

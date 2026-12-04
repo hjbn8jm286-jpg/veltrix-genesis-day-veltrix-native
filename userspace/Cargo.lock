@@ -1296,7 +1296,12 @@ version = "0.0.5"
 dependencies = [
  "libveltrix",
  "veltrix-federation-sdk",
+ "vlens-vos-entity-protocol",
 ]
+
+[[package]]
+name = "vlens-vos-entity-protocol"
+version = "0.0.3"
 
 [[package]]
 name = "wasi"
