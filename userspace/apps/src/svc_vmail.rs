@@ -38,6 +38,13 @@ const PUBKEYS_MAGIC: [u8; 4] = *b"VMPK";
 const PK_REC_SIZE: usize = VMAIL_MAX_ID_LEN + 4 + 32;
 const PUBKEYS_FILE_MAX: usize = 16 + MAX_BOXES * PK_REC_SIZE;
 
+/// Client-wrapped HPKE secrets (opaque EtM blobs; daemon never unwraps).
+const SKWRAP_PATH: &str = "/data/vmail/skwrap.bin";
+const SKWRAP_MAGIC: [u8; 4] = *b"VMSK";
+const SK_WRAP_LEN: usize = 80; // must match vmail_crypto::VMAIL_SK_WRAP_LEN
+const SK_REC_SIZE: usize = VMAIL_MAX_ID_LEN + 4 + SK_WRAP_LEN;
+const SKWRAP_FILE_MAX: usize = 16 + MAX_BOXES * SK_REC_SIZE;
+
 #[derive(Clone, Copy)]
 struct Mailbox {
     used: bool,
@@ -47,6 +54,9 @@ struct Mailbox {
     /// Published HPKE X25519 public key (optional; secret key stays client-side).
     hpke_pk: [u8; 32],
     hpke_pk_set: bool,
+    /// Opaque client-wrapped HPKE secret (password-sealed; daemon cannot open).
+    sk_wrap: [u8; SK_WRAP_LEN],
+    sk_wrap_set: bool,
     /// Consecutive failed logins (in-memory only; resets when the service restarts).
     fail_count: u32,
     locked_until_ms: u64,
@@ -84,6 +94,8 @@ impl Mailbox {
             verifier: [0; 32],
             hpke_pk: [0; 32],
             hpke_pk_set: false,
+            sk_wrap: [0; SK_WRAP_LEN],
+            sk_wrap_set: false,
             fail_count: 0,
             locked_until_ms: 0,
         }
@@ -568,6 +580,142 @@ impl VmailState {
         out.len = 32;
         out.data[..32].copy_from_slice(&self.boxes[bi].hpke_pk);
         E_OK
+    }
+
+    fn persist_skwrap(&self) -> Result<(), i64> {
+        let mut buf = [0u8; SKWRAP_FILE_MAX];
+        let mut count = 0u32;
+        for i in 0..MAX_BOXES {
+            if self.boxes[i].used && self.boxes[i].sk_wrap_set {
+                let off = 16 + (count as usize) * SK_REC_SIZE;
+                buf[off..off + VMAIL_MAX_ID_LEN].copy_from_slice(&self.boxes[i].name);
+                wr_u32(&mut buf, off + VMAIL_MAX_ID_LEN, self.boxes[i].name_len as u32);
+                buf[off + VMAIL_MAX_ID_LEN + 4..off + SK_REC_SIZE]
+                    .copy_from_slice(&self.boxes[i].sk_wrap);
+                count += 1;
+            }
+        }
+        let total_len = 16 + (count as usize) * SK_REC_SIZE;
+        buf[0..4].copy_from_slice(&SKWRAP_MAGIC);
+        wr_u32(&mut buf, 4, count);
+        let c = crc32(&buf[16..total_len]);
+        wr_u32(&mut buf, 8, c);
+        wr_u32(&mut buf, 12, 0);
+        self.vfs_write_file_from_buf(SKWRAP_PATH, &buf[..total_len])
+    }
+
+    fn load_skwrap(&mut self) {
+        let mut buf = [0u8; SKWRAP_FILE_MAX];
+        let Ok(got) = self.vfs_read_file_to_buf(SKWRAP_PATH, &mut buf) else {
+            return;
+        };
+        if got < 16 || &buf[0..4] != &SKWRAP_MAGIC {
+            return;
+        }
+        let count = rd_u32(&buf, 4) as usize;
+        if count > MAX_BOXES || 16 + count * SK_REC_SIZE != got {
+            return;
+        }
+        let stored_crc = rd_u32(&buf, 8);
+        if crc32(&buf[16..got]) != stored_crc {
+            return;
+        }
+        for i in 0..count {
+            let off = 16 + i * SK_REC_SIZE;
+            let nlen = rd_u32(&buf, off + VMAIL_MAX_ID_LEN) as usize;
+            if nlen == 0 || nlen > VMAIL_MAX_ID_LEN {
+                continue;
+            }
+            let name = &buf[off..off + nlen];
+            let Some(bi) = self.find_box(name) else {
+                continue;
+            };
+            self.boxes[bi]
+                .sk_wrap
+                .copy_from_slice(&buf[off + VMAIL_MAX_ID_LEN + 4..off + SK_REC_SIZE]);
+            self.boxes[bi].sk_wrap_set = true;
+        }
+    }
+
+    fn handle_set_sk_wrap(&mut self, sender_pid: u32, shm_cap: u32, len: u32) -> i64 {
+        let Some(bi) = self.find_session_box(sender_pid) else {
+            if shm_cap != CAP_NONE {
+                let _ = cap_close(shm_cap);
+            }
+            return E_PERM;
+        };
+        if len as usize != SK_WRAP_LEN || shm_cap == CAP_NONE {
+            if shm_cap != CAP_NONE {
+                let _ = cap_close(shm_cap);
+            }
+            return E_INVAL;
+        }
+        let mut sinfo = ShmInfo::empty();
+        if shm_info(shm_cap, &mut sinfo) != E_OK || (sinfo.size_bytes as usize) < SK_WRAP_LEN {
+            let _ = cap_close(shm_cap);
+            return E_BADCAP;
+        }
+        let va = shm_map(shm_cap, 0, SHM_MAP_READ);
+        if va < 0 {
+            let _ = cap_close(shm_cap);
+            return va;
+        }
+        let mut wrap = [0u8; SK_WRAP_LEN];
+        unsafe {
+            core::ptr::copy_nonoverlapping(va as *const u8, wrap.as_mut_ptr(), SK_WRAP_LEN);
+        }
+        let _ = shm_unmap(va as usize);
+        let _ = cap_close(shm_cap);
+        if wrap.iter().all(|&b| b == 0) {
+            return E_INVAL;
+        }
+        self.boxes[bi].sk_wrap = wrap;
+        self.boxes[bi].sk_wrap_set = true;
+        if self.persist_skwrap().is_err() {
+            return E_IO;
+        }
+        E_OK
+    }
+
+    fn handle_get_sk_wrap(&mut self, sender_pid: u32, shm_cap: u32, max_len: u32) -> Result<u32, i64> {
+        let Some(bi) = self.find_session_box(sender_pid) else {
+            if shm_cap != CAP_NONE {
+                let _ = cap_close(shm_cap);
+            }
+            return Err(E_PERM);
+        };
+        if !self.boxes[bi].sk_wrap_set {
+            if shm_cap != CAP_NONE {
+                let _ = cap_close(shm_cap);
+            }
+            return Err(E_NOTFOUND);
+        }
+        if (max_len as usize) < SK_WRAP_LEN || shm_cap == CAP_NONE {
+            if shm_cap != CAP_NONE {
+                let _ = cap_close(shm_cap);
+            }
+            return Err(E_INVAL);
+        }
+        let mut sinfo = ShmInfo::empty();
+        if shm_info(shm_cap, &mut sinfo) != E_OK || (sinfo.size_bytes as usize) < SK_WRAP_LEN {
+            let _ = cap_close(shm_cap);
+            return Err(E_BADCAP);
+        }
+        let va = shm_map(shm_cap, 0, SHM_MAP_READ | SHM_MAP_WRITE);
+        if va < 0 {
+            let _ = cap_close(shm_cap);
+            return Err(va);
+        }
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                self.boxes[bi].sk_wrap.as_ptr(),
+                va as *mut u8,
+                SK_WRAP_LEN,
+            );
+        }
+        let _ = shm_unmap(va as usize);
+        let _ = cap_close(shm_cap);
+        Ok(SK_WRAP_LEN as u32)
     }
 
     fn scan_messages(&mut self) {
@@ -2040,6 +2188,7 @@ pub extern "C" fn _start() -> ! {
     if st.storage_ok {
         st.load_boxes();
         st.load_pubkeys();
+        st.load_skwrap();
         st.scan_messages();
         st.scan_outbox();
     }
@@ -2333,6 +2482,23 @@ pub extern "C" fn _start() -> ! {
                     if rc != E_OK {
                         rep.tag = rc as u64;
                         rep.len = 0;
+                    }
+                }
+            }
+            VMAIL_OP_SET_SK_WRAP => {
+                let len = rd_u32(&req.data, 0);
+                rep.tag = st.handle_set_sk_wrap(req.sender_pid, req.cap, len) as u64;
+            }
+            VMAIL_OP_GET_SK_WRAP => {
+                let max_len = rd_u32(&req.data, 0);
+                match st.handle_get_sk_wrap(req.sender_pid, req.cap, max_len) {
+                    Ok(n) => {
+                        rep.tag = 0;
+                        wr_u32(&mut rep.data, 0, n);
+                        rep.len = 4;
+                    }
+                    Err(e) => {
+                        rep.tag = e as u64;
                     }
                 }
             }

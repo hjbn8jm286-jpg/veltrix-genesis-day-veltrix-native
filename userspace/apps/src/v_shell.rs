@@ -8,12 +8,13 @@
 
 extern crate alloc;
 
+use core::cell::UnsafeCell;
 use core::ptr::{addr_of_mut, write_volatile};
 use libveltrix::heap::CoalescingHeap;
 use libveltrix::vmail_crypto::{
     derive_account_secret, derive_auth_verifier, derive_seal_key, id_slice,
-    open_local_envelope, seal_local_envelope, seal_local_envelope_with_flags, valid_mailbox_id,
-    valid_sni, VMAIL_KDF_ROUNDS,
+    open_local_envelope, seal_local_envelope, seal_local_envelope_with_flags,
+    unwrap_hpke_secret, valid_mailbox_id, valid_sni, wrap_hpke_secret, VMAIL_KDF_ROUNDS,
 };
 use libveltrix::*;
 use veltrix_federation_sdk::hpke::{HpkePublicKey32, HpkeSecretKey, NativeHpkeEndpoint};
@@ -26,68 +27,93 @@ const MAX_LINE: usize = 128;
 const MIN_SECRET_LEN: usize = 8;
 const MAX_SECRET_LEN: usize = 96;
 
-// ---- Shared console input queue (single owner of `console_read`) ----
-// Both the top-level prompt and nested prompts (passwords, message bodies) pull bytes from
-// this one queue, so a pasted/injected multi-line script is never split or lost.
-static mut RXQ: [u8; 64] = [0; 64];
-static mut RXQ_POS: usize = 0;
-static mut RXQ_LEN: usize = 0;
-static mut LAST_WAS_CR: bool = false;
+/// Single-owner UART RX queue shared by top-level and nested prompts.
+/// Bounds are enforced with checked indexing; `UnsafeCell` is only for static storage
+/// (v_shell is single-threaded EL0 — no concurrent reentry into this queue).
+struct RxQueue {
+    buf: [u8; 64],
+    pos: usize,
+    len: usize,
+    last_was_cr: bool,
+}
 
-fn next_byte() -> u8 {
-    unsafe {
+impl RxQueue {
+    const fn new() -> Self {
+        Self {
+            buf: [0; 64],
+            pos: 0,
+            len: 0,
+            last_was_cr: false,
+        }
+    }
+
+    fn next_byte(&mut self) -> u8 {
         loop {
-            if RXQ_POS < RXQ_LEN {
-                let b = (*addr_of_mut!(RXQ))[RXQ_POS];
-                RXQ_POS += 1;
+            if self.pos < self.len {
+                let b = self.buf[self.pos];
+                self.pos += 1;
                 return b;
             }
-            let rx = &mut *addr_of_mut!(RXQ);
-            let n = console_read(&mut rx[..], true);
+            let n = console_read(&mut self.buf[..], true);
             if n <= 0 {
                 sleep_ms(10);
                 continue;
             }
-            RXQ_POS = 0;
-            RXQ_LEN = (n as usize).min(rx.len());
+            self.pos = 0;
+            self.len = (n as usize).min(self.buf.len());
+        }
+    }
+
+    /// Read one line into `buf`. `echo=false` hides input (passwords). Over-long input is truncated
+    /// and `overflow` reports it. Returns bytes stored (LF/CR terminated, CRLF = one line).
+    fn read_line(&mut self, buf: &mut [u8], echo: bool, overflow: &mut bool) -> usize {
+        let mut len = 0usize;
+        *overflow = false;
+        loop {
+            let b = self.next_byte();
+            let was_cr = self.last_was_cr;
+            self.last_was_cr = b == b'\r';
+            if b == b'\n' && was_cr {
+                continue;
+            }
+            if b == b'\r' || b == b'\n' {
+                print("\n");
+                return len;
+            } else if b == 0x08 || b == 0x7f {
+                if len > 0 {
+                    len -= 1;
+                    if echo {
+                        print("\x08 \x08");
+                    }
+                }
+            } else if (0x20..0x7f).contains(&b) {
+                if len < buf.len() {
+                    buf[len] = b;
+                    len += 1;
+                    if echo {
+                        print_bytes(&[b]);
+                    }
+                } else {
+                    *overflow = true;
+                }
+            }
         }
     }
 }
 
-/// Read one line into `buf`. `echo=false` hides input (passwords). Over-long input is truncated
-/// and `overflow` reports it. Returns the number of bytes stored (LF/CR terminated, CRLF = one line).
+struct SyncUnsafeCell<T>(UnsafeCell<T>);
+// SAFETY: v_shell never shares this across threads; EL0 process is single-threaded.
+unsafe impl<T> Sync for SyncUnsafeCell<T> {}
+
+static RX: SyncUnsafeCell<RxQueue> = SyncUnsafeCell(UnsafeCell::new(RxQueue::new()));
+
+fn with_rx<R>(f: impl FnOnce(&mut RxQueue) -> R) -> R {
+    // SAFETY: exclusive access — shell is single-threaded and does not re-enter via IRQ handlers.
+    f(unsafe { &mut *RX.0.get() })
+}
+
 fn read_line(buf: &mut [u8], echo: bool, overflow: &mut bool) -> usize {
-    let mut len = 0usize;
-    *overflow = false;
-    loop {
-        let b = next_byte();
-        let was_cr = unsafe { LAST_WAS_CR };
-        unsafe { LAST_WAS_CR = b == b'\r' };
-        if b == b'\n' && was_cr {
-            continue;
-        }
-        if b == b'\r' || b == b'\n' {
-            print("\n");
-            return len;
-        } else if b == 0x08 || b == 0x7f {
-            if len > 0 {
-                len -= 1;
-                if echo {
-                    print("\x08 \x08");
-                }
-            }
-        } else if b >= 0x20 && b < 0x7f {
-            if len < buf.len() {
-                buf[len] = b;
-                len += 1;
-                if echo {
-                    print_bytes(&[b]);
-                }
-            } else {
-                *overflow = true;
-            }
-        }
-    }
+    with_rx(|rx| rx.read_line(buf, echo, overflow))
 }
 
 fn wipe(buf: &mut [u8]) {
@@ -1440,7 +1466,6 @@ fn cmd_log(log_ep: Option<u32>, arg: &[u8]) {
 
 static mut SESSION_BOX: [u8; VMAIL_MAX_ID_LEN] = [0; VMAIL_MAX_ID_LEN];
 static mut SESSION_LEN: usize = 0;
-static mut SEND_SEQ: u32 = 0;
 static mut ENV_BUF: [u8; VMAIL_MAX_ENVELOPE_LEN] = [0; VMAIL_MAX_ENVELOPE_LEN];
 static mut SUBJ_BUF: [u8; VMAIL_MAX_SUBJECT_LEN] = [0; VMAIL_MAX_SUBJECT_LEN];
 static mut BODY_BUF: [u8; VMAIL_MAX_BODY_LEN] = [0; VMAIL_MAX_BODY_LEN];
@@ -1484,6 +1509,56 @@ fn clear_session() {
         *addr_of_mut!(HPKE_SK) = [0; 32];
         *addr_of_mut!(HPKE_PK) = [0; 32];
         HPKE_READY = false;
+    }
+}
+
+fn try_restore_hpke_sk(ep: u32, password: &[u8], mailbox: &[u8]) {
+    match vmail_get_sk_wrap(ep) {
+        Ok(wrap) => match unwrap_hpke_secret(password, mailbox, &wrap) {
+            Ok(sk_raw) => {
+                let sk = HpkeSecretKey(sk_raw);
+                let pk = NativeHpkeEndpoint::public_from_secret(&sk);
+                unsafe {
+                    *addr_of_mut!(HPKE_SK) = sk_raw;
+                    *addr_of_mut!(HPKE_PK) = pk.0;
+                    HPKE_READY = true;
+                }
+                print("vmail: HPKE sk restored from wrapped store\n");
+            }
+            Err(_) => {
+                print("vmail: wrapped sk present but unwrap failed (wrong password?)\n");
+            }
+        },
+        Err(e) if e == E_NOTFOUND => {}
+        Err(e) => print_err("sk-wrap load", e),
+    }
+}
+
+fn persist_hpke_sk_wrap(ep: u32, password: &[u8], mailbox: &[u8], sk: &[u8; 32]) -> bool {
+    let mut nonce = [0u8; 16];
+    if vos_hpke_rng(&mut nonce).is_err() {
+        print("vmail: ERR no entropy for sk wrap\n");
+        return false;
+    }
+    let wrap = wrap_hpke_secret(password, mailbox, sk, &nonce);
+    let rc = vmail_set_sk_wrap(ep, &wrap);
+    if rc == E_OK {
+        print("vmail: HPKE sk wrapped for login restore\n");
+        true
+    } else {
+        print_err("sk-wrap save", rc);
+        false
+    }
+}
+
+fn prompt_wrap_password(out: &mut [u8]) -> Option<usize> {
+    let mut over = false;
+    print("wrap password: ");
+    let n = read_line(out, false, &mut over);
+    if over || n == 0 {
+        None
+    } else {
+        Some(n)
     }
 }
 
@@ -1710,7 +1785,6 @@ fn vmail_cmd_login(ep: u32, arg: &[u8]) {
         return;
     }
     let mut secret = derive_account_secret(&pw[..n], boxname, VMAIL_KDF_ROUNDS);
-    wipe(&mut pw);
     let name = core::str::from_utf8(boxname).unwrap_or("");
     let rc = vmail_auth_box(ep, name, &secret);
     wipe(&mut secret);
@@ -1719,7 +1793,10 @@ fn vmail_cmd_login(ep: u32, arg: &[u8]) {
         print("vmail: logged in as ");
         print(name);
         print("\n");
+        try_restore_hpke_sk(ep, &pw[..n], boxname);
+        wipe(&mut pw);
     } else {
+        wipe(&mut pw);
         clear_session();
         print("vmail: login failed (bad mailbox or password)\n");
     }
@@ -1736,10 +1813,10 @@ fn vmail_cmd_logout(ep: u32) {
 }
 
 fn vmail_cmd_keygen(ep: u32) {
-    if session_name().is_none() {
+    let Some(boxname) = session_name() else {
         print("vmail: login first\n");
         return;
-    }
+    };
     match NativeHpkeEndpoint::generate_keypair(vos_hpke_rng) {
         Ok((sk, pk)) => {
             unsafe {
@@ -1751,7 +1828,15 @@ fn vmail_cmd_keygen(ep: u32) {
             if rc == E_OK {
                 print("vmail: HPKE keypair ready; pubkey=");
                 print_hex32(&pk.0);
-                print(" (published; sk stays in this shell only)\n");
+                print(" (published)\n");
+                let mut pw = [0u8; MAX_SECRET_LEN];
+                if let Some(n) = prompt_wrap_password(&mut pw) {
+                    let _ = persist_hpke_sk_wrap(ep, &pw[..n], boxname, &sk.0);
+                    wipe(&mut pw);
+                } else {
+                    wipe(&mut pw);
+                    print("vmail: sk wrap skipped (re-login will not restore sk)\n");
+                }
             } else {
                 print_err("keygen publish", rc);
             }
@@ -1807,10 +1892,10 @@ fn vmail_cmd_export_sk() {
 }
 
 fn vmail_cmd_import_sk(ep: u32, arg: &[u8]) {
-    if session_name().is_none() {
+    let Some(boxname) = session_name() else {
         print("vmail: login first\n");
         return;
-    }
+    };
     let (hex, _) = split_first(arg);
     let Some(sk_raw) = parse_hex32(hex) else {
         print("usage: vmail import-sk <64-hex-sk>\n");
@@ -1828,6 +1913,14 @@ fn vmail_cmd_import_sk(ep: u32, arg: &[u8]) {
         print("vmail: imported HPKE sk; pubkey=");
         print_hex32(&pk.0);
         print("\n");
+        let mut pw = [0u8; MAX_SECRET_LEN];
+        if let Some(n) = prompt_wrap_password(&mut pw) {
+            let _ = persist_hpke_sk_wrap(ep, &pw[..n], boxname, &sk_raw);
+            wipe(&mut pw);
+        } else {
+            wipe(&mut pw);
+            print("vmail: sk wrap skipped\n");
+        }
     } else {
         print_err("import-sk publish", rc);
     }
@@ -2501,10 +2594,10 @@ fn vmail_help() {
     print("  vmail register <box>         create mailbox (prompts password twice)\n");
     print("  vmail login <box>            authenticate this shell (prompts password)\n");
     print("  vmail logout | whoami\n");
-    print("  vmail keygen                 create HPKE keypair; publish pk (sk stays in shell)\n");
+    print("  vmail keygen                 create HPKE keypair; publish pk; wrap sk w/ password\n");
     print("  vmail pubkey [box]           show own or directory pk (64-hex)\n");
     print("  vmail peer-key <box> <hex>   trust remote pk (dual-VM / offline exchange)\n");
-    print("  vmail export-sk | import-sk <64-hex-sk>  lab key transfer\n");
+    print("  vmail export-sk | import-sk <64-hex-sk>  lab key transfer (+ optional wrap)\n");
     print("  vmail send <to> <subject>    passphrase LOCAL_SEALED\n");
     print("  vmail send-hpke <to> <subj>  HPKE 1:1 same-machine\n");
     print("  vmail send-hpke-tls <to> <ip>[:port] <sni> <subj>  HPKE + TLS 1.3 peer\n");

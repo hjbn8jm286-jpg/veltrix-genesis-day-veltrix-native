@@ -212,11 +212,15 @@ def reg_login(vm, box, pw):
     ok2 = vm.expect(f'logged in as {box}', 15); vm.expect('veltrix> ', 10)
     return ok1 and ok2
 
-def keygen_pk(vm):
+def keygen_pk(vm, pw):
     vm.send('vmail keygen\n')
     pk = vm.grab_pubkey(20)
+    if not vm.expect('wrap password: ', 10):
+        return ''
+    vm.send(pw + '\n')
+    ok = vm.expect('sk wrapped for login restore', 15)
     vm.expect('veltrix> ', 10)
-    return pk
+    return pk if ok else ''
 
 def send_hpke_tls(vm, to, dst, sni, subj, body):
     vm.send(f'vmail send-hpke-tls {to} {dst} {sni} {subj}\n')
@@ -242,8 +246,8 @@ try:
         check('Register/login bob on B', reg_login(B, 'hp_bob', BOB_PW))
         B.wait_any('[svc:vmail-net] listening', 15)
 
-        pk_a = keygen_pk(A)
-        pk_b = keygen_pk(B)
+        pk_a = keygen_pk(A, ALICE_PW)
+        pk_b = keygen_pk(B, BOB_PW)
         check('Alice keygen produced 64-hex pk', len(pk_a) == 64)
         check('Bob keygen produced 64-hex pk', len(pk_b) == 64)
 
@@ -259,35 +263,27 @@ try:
         # Switch session to bob_local, keygen, publish; back to alice
         A.send('vmail login hp_bob_local\n'); A.expect('password: ', 15); A.send(BOB_PW + '\n')
         A.expect('logged in as hp_bob_local', 15); A.expect('veltrix> ', 10)
-        pk_local = keygen_pk(A)
+        pk_local = keygen_pk(A, BOB_PW)
         check('Local bob keygen ok', len(pk_local) == 64)
-        A.send(f'vmail export-sk\n')
-        m = re.search(r'sk=([0-9a-f]{64})', A.text())
-        sk_local = m.group(1) if m else ''
-        A.expect('veltrix> ', 10)
         A.send('vmail login hp_alice\n'); A.expect('password: ', 15); A.send(ALICE_PW + '\n')
-        A.expect('logged in as hp_alice', 15); A.expect('veltrix> ', 10)
-        # Re-keygen alice after session wipe
-        pk_a2 = keygen_pk(A)
-        check('Alice re-keygen after session switch', len(pk_a2) == 64)
+        check('Alice login restores wrapped sk', A.expect('HPKE sk restored from wrapped store', 15))
+        A.expect('veltrix> ', 10)
         A.send(f'vmail peer-key hp_bob_local {pk_local}\n'); A.expect('trusted peer', 15); A.expect('veltrix> ', 10)
         A.send(f'vmail send-hpke hp_bob_local LocalHpkeSubj\n')
         A.expect('body (end with', 15); A.send(BODY_LOCAL + '\n.\n')
         check('Same-host HPKE send', A.expect('TREATY_HPKE 1:1, same-machine', 25)); A.expect('veltrix> ', 10)
         A.send('vmail login hp_bob_local\n'); A.expect('password: ', 15); A.send(BOB_PW + '\n')
-        A.expect('logged in as hp_bob_local', 15); A.expect('veltrix> ', 10)
-        if sk_local:
-            A.send(f'vmail import-sk {sk_local}\n')
-            check('Import local bob sk', A.expect('imported HPKE sk', 15)); A.expect('veltrix> ', 10)
+        check('Bob-local login restores wrapped sk', A.expect('HPKE sk restored from wrapped store', 15))
+        A.expect('veltrix> ', 10)
         A.send('vmail read last\n')
         check('Same-host HPKE open subject+body', A.expect('Subject: LocalHpkeSubj', 20) and A.expect(BODY_LOCAL, 10))
         A.expect('veltrix> ', 10)
 
-        # Dual-VM TLS+HPKE A->B (re-login alice with fresh key already published; re-trust bob)
+        # Dual-VM TLS+HPKE A->B (alice re-login restores prior wrap; re-trust bob)
         A.send('vmail login hp_alice\n'); A.expect('password: ', 15); A.send(ALICE_PW + '\n')
-        A.expect('logged in as hp_alice', 15); A.expect('veltrix> ', 10)
-        pk_a3 = keygen_pk(A)
-        B.send(f'vmail peer-key hp_alice {pk_a3}\n'); B.expect('trusted peer', 15); B.expect('veltrix> ', 10)
+        check('Alice re-login restores sk for dual-VM', A.expect('HPKE sk restored from wrapped store', 15))
+        A.expect('veltrix> ', 10)
+        B.send(f'vmail peer-key hp_alice {pk_a}\n'); B.expect('trusted peer', 15); B.expect('veltrix> ', 10)
         A.send(f'vmail peer-key hp_bob {pk_b}\n'); A.expect('trusted peer', 15); A.expect('veltrix> ', 10)
         check('Dual-VM queue HPKE+TLS mail A->B', send_hpke_tls(A, 'hp_bob', '10.9.0.2:7525', 'vos-peer.local', 'HpkeSubject', BODY_A2B))
         A.expect('veltrix> ', 10)

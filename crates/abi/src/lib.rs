@@ -571,6 +571,10 @@ pub const VMAIL_OP_PEER_TLS_REJECT: u64 = 19;      // [dir: u32, err_i32: u32] (
 pub const VMAIL_OP_SET_HPKE_PK: u64 = 20; // session required; data[0..32]=pk -> E_OK
 pub const VMAIL_OP_GET_HPKE_PK: u64 = 21; // [name_len:u32][name..] -> [pk:32] (public; no auth)
 
+/// Opaque client-wrapped HPKE secret blob (`VMAIL_SK_WRAP_LEN` bytes). Daemon stores blindly.
+pub const VMAIL_OP_SET_SK_WRAP: u64 = 22; // session + SHM(R: wrap) -> E_OK
+pub const VMAIL_OP_GET_SK_WRAP: u64 = 23; // session + SHM(RW) -> [len:u32] + wrap bytes
+
 pub const VMAIL_NET_OP_STATUS: u64 = 1;            // [] -> VmailNetDaemonStatus (32B)
 pub const VMAIL_NET_OP_FLUSH: u64 = 2;             // [] -> triggers immediate outbox pump
 pub const VMAIL_PEER_DEFAULT_PORT: u16 = 7525;

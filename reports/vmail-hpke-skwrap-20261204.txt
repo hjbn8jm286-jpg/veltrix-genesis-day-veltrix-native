@@ -1,0 +1,27 @@
+V-Mail HPKE sk password-wrap persistence + RX queue fix
+date=2026-12-04
+worktree=/Users/dangzihao/Documents/ChatGPT/Veltrix-Native-net01
+branch=net-foundation-0.1
+base=810d01a
+
+## Done
+- ABI ops VMAIL_OP_SET_SK_WRAP (22) / VMAIL_OP_GET_SK_WRAP (23)
+- vmail_crypto::wrap_hpke_secret / unwrap_hpke_secret (nonce||ct||tag; EtM; wrong password → E_PERM)
+- svc_vmail blind store /data/vmail/skwrap.bin (CRC; never unwraps)
+- libveltrix vmail_set_sk_wrap / vmail_get_sk_wrap (SHM RO derive on set)
+- v_shell: keygen/import-sk prompt wrap password; login restores sk from wrap
+- v_shell RxQueue: replace raw static mut RX with checked UnsafeCell queue (Aikido finding)
+- getrandom return is byte-count (not E_OK); wrap nonce uses vos_hpke_rng
+
+## Evidence
+- cargo test -p veltrix-abi --target aarch64-apple-darwin: 11/11
+- ./scripts/test_vmail_hpke.sh: vmail_hpke_pass=21 vmail_hpke_fail=0
+  report=reports/vmail-hpke-20261204-091157.txt
+  checks include: sk wrapped for login restore; HPKE sk restored from wrapped store;
+  same-host open after restore; dual-VM TLS+HPKE
+- Aikido scan_paths on edited sources: 0 issues (5 files)
+
+## Honest leftovers
+- Group MLS still sidecar-only; Phase 6.1 live sync not done
+- Physical ARM64 not run
+- One prior dual-VM run saw Bob register E_IO flake; retry 21/21 clean

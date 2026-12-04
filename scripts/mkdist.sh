@@ -59,7 +59,7 @@ cat > "$DIST/MANIFEST.json" << EOF
       "client": "v_shell: vmail register|login|logout|whoami|keygen|pubkey|peer-key|send|send-hpke|send-hpke-tls|send-tls|outbox|list|read|rm|search|status|help",
       "mode": "LOCAL_SEALED + TREATY_HPKE_1to1 + TLS_PEER",
       "network": "TLS 1.3 authenticated peer transport on port 7525 (rustls + X.509 CA/SAN + VirtIO-RNG CSPRNG, persistent /data/vmail/q_XXXX.vmq outbox); local sealed mode preserved offline; NOT SMTP",
-      "crypto": "transport: TLS 1.3; payload: LOCAL_SEALED (PBKDF2+CTR+HMAC) or TREATY_HPKE 1:1 (HPKE_X25519_HKDF_SHA256_CHACHA20POLY1305 via NativeHpkeEndpoint); group MLS remains sidecar-only; SMTP E_NOSYS",
+      "crypto": "transport: TLS 1.3; payload: LOCAL_SEALED (PBKDF2+CTR+HMAC) or TREATY_HPKE 1:1 (HPKE_X25519_HKDF_SHA256_CHACHA20POLY1305 via NativeHpkeEndpoint); HPKE sk client-wrapped (EtM) in /data/vmail/skwrap.bin for login restore; group MLS remains sidecar-only; SMTP E_NOSYS",
       "syslog": "metadata-only audit lines via svc_log with C0/C1/secret redaction (no names, subjects, bodies, passwords or keys)"
     }
   },

@@ -279,6 +279,56 @@ pub fn derive_seal_key(passphrase: &[u8], sender: &[u8], recipient: &[u8], round
     pbkdf2_hmac_sha256_32(passphrase, &salt[..off], rounds)
 }
 
+/// Opaque wrapped HPKE secret: `nonce[16] || ct[32] || tag[32]`.
+pub const VMAIL_SK_WRAP_LEN: usize = 16 + 32 + 32;
+
+/// Encrypt an HPKE secret key with the mailbox password (client-side only; daemon stores blindly).
+pub fn wrap_hpke_secret(
+    password: &[u8],
+    mailbox: &[u8],
+    sk: &[u8; 32],
+    nonce: &[u8; 16],
+) -> [u8; VMAIL_SK_WRAP_LEN] {
+    let key = derive_seal_key(password, mailbox, b"hpke-sk", VMAIL_KDF_ROUNDS);
+    let (enc_key, mac_key) = derive_subkeys(&key, nonce);
+    let mut ct = *sk;
+    xor_keystream(&enc_key, nonce, &mut ct);
+    let mut tag_msg = [0u8; 16 + 32];
+    tag_msg[..16].copy_from_slice(nonce);
+    tag_msg[16..].copy_from_slice(&ct);
+    let tag = hmac_sha256(&mac_key, &tag_msg);
+    let mut out = [0u8; VMAIL_SK_WRAP_LEN];
+    out[..16].copy_from_slice(nonce);
+    out[16..48].copy_from_slice(&ct);
+    out[48..].copy_from_slice(&tag);
+    out
+}
+
+/// Open a wrapped HPKE secret. Returns `E_PERM` on MAC failure (wrong password / tamper).
+pub fn unwrap_hpke_secret(
+    password: &[u8],
+    mailbox: &[u8],
+    wrap: &[u8; VMAIL_SK_WRAP_LEN],
+) -> Result<[u8; 32], i64> {
+    let mut nonce = [0u8; 16];
+    let mut ct = [0u8; 32];
+    let mut tag = [0u8; 32];
+    nonce.copy_from_slice(&wrap[..16]);
+    ct.copy_from_slice(&wrap[16..48]);
+    tag.copy_from_slice(&wrap[48..]);
+    let key = derive_seal_key(password, mailbox, b"hpke-sk", VMAIL_KDF_ROUNDS);
+    let (enc_key, mac_key) = derive_subkeys(&key, &nonce);
+    let mut tag_msg = [0u8; 16 + 32];
+    tag_msg[..16].copy_from_slice(&nonce);
+    tag_msg[16..].copy_from_slice(&ct);
+    let expect = hmac_sha256(&mac_key, &tag_msg);
+    if !ct_eq_32(&expect, &tag) {
+        return Err(E_PERM);
+    }
+    xor_keystream(&enc_key, &nonce, &mut ct);
+    Ok(ct)
+}
+
 /// Synthetic-IV nonce: unique per `(key, uptime, pid, seq, plaintext)`. Identical plaintext
 /// under an identical key can only ever repeat an identical nonce, so keystream reuse leaks nothing.
 pub fn derive_synthetic_nonce(
@@ -690,6 +740,19 @@ mod tests {
             0x64, 0xec, 0x38, 0x43,
         ];
         assert_eq!(mac2, exp2);
+    }
+
+    #[test]
+    fn hpke_sk_wrap_roundtrip_and_wrong_password() {
+        let sk = [0xABu8; 32];
+        let nonce = [0x5Au8; 16];
+        let wrap = wrap_hpke_secret(b"mailbox-pass", b"alice", &sk, &nonce);
+        let opened = unwrap_hpke_secret(b"mailbox-pass", b"alice", &wrap).expect("unwrap");
+        assert_eq!(opened, sk);
+        assert_eq!(
+            unwrap_hpke_secret(b"wrong-pass", b"alice", &wrap),
+            Err(E_PERM)
+        );
     }
 
     #[test]

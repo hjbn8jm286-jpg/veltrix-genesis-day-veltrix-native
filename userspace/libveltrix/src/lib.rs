@@ -1165,6 +1165,98 @@ pub fn vmail_get_hpke_pk(vmail_ep: u32, mailbox: &str) -> Result<[u8; 32], i64> 
     Ok(pk)
 }
 
+/// Store an opaque client-wrapped HPKE secret (daemon stores blindly; never unwraps).
+pub fn vmail_set_sk_wrap(vmail_ep: u32, wrap: &[u8; vmail_crypto::VMAIL_SK_WRAP_LEN]) -> i64 {
+    let shm = shm_create(vmail_crypto::VMAIL_SK_WRAP_LEN);
+    if shm < 0 {
+        return shm;
+    }
+    let shm_cap = shm as u32;
+    let va = shm_map(shm_cap, 0, SHM_MAP_READ | SHM_MAP_WRITE);
+    if va < 0 {
+        let _ = cap_close(shm_cap);
+        return va;
+    }
+    unsafe {
+        core::ptr::copy_nonoverlapping(
+            wrap.as_ptr(),
+            va as *mut u8,
+            vmail_crypto::VMAIL_SK_WRAP_LEN,
+        );
+    }
+    let _ = shm_unmap(va as usize);
+    let ro_cap = cap_derive(shm_cap, RIGHT_SHM_READ | RIGHT_GRANT);
+    let _ = cap_close(shm_cap);
+    if ro_cap < 0 {
+        return ro_cap;
+    }
+    let ro_u32 = ro_cap as u32;
+    let mut req = IpcMsg::empty();
+    req.tag = VMAIL_OP_SET_SK_WRAP;
+    req.cap = ro_u32;
+    req.len = 4;
+    req.data[0..4].copy_from_slice(&(vmail_crypto::VMAIL_SK_WRAP_LEN as u32).to_le_bytes());
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(vmail_ep, &req, &mut rep);
+    let _ = cap_close(ro_u32);
+    if rc < 0 {
+        rc
+    } else {
+        rep.tag as i64
+    }
+}
+
+/// Fetch opaque wrapped HPKE secret for the current session (if previously stored).
+pub fn vmail_get_sk_wrap(
+    vmail_ep: u32,
+) -> Result<[u8; vmail_crypto::VMAIL_SK_WRAP_LEN], i64> {
+    let shm = shm_create(vmail_crypto::VMAIL_SK_WRAP_LEN);
+    if shm < 0 {
+        return Err(shm);
+    }
+    let shm_cap = shm as u32;
+    let mut req = IpcMsg::empty();
+    req.tag = VMAIL_OP_GET_SK_WRAP;
+    req.cap = shm_cap;
+    req.len = 4;
+    req.data[0..4].copy_from_slice(&(vmail_crypto::VMAIL_SK_WRAP_LEN as u32).to_le_bytes());
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(vmail_ep, &req, &mut rep);
+    if rc < 0 {
+        let _ = cap_close(shm_cap);
+        return Err(rc);
+    }
+    if rep.tag != 0 {
+        let _ = cap_close(shm_cap);
+        return Err(rep.tag as i64);
+    }
+    let got = if rep.len >= 4 {
+        u32::from_le_bytes([rep.data[0], rep.data[1], rep.data[2], rep.data[3]]) as usize
+    } else {
+        0
+    };
+    if got != vmail_crypto::VMAIL_SK_WRAP_LEN {
+        let _ = cap_close(shm_cap);
+        return Err(E_INVAL);
+    }
+    let va = shm_map(shm_cap, 0, SHM_MAP_READ);
+    if va < 0 {
+        let _ = cap_close(shm_cap);
+        return Err(va);
+    }
+    let mut wrap = [0u8; vmail_crypto::VMAIL_SK_WRAP_LEN];
+    unsafe {
+        core::ptr::copy_nonoverlapping(
+            va as *const u8,
+            wrap.as_mut_ptr(),
+            vmail_crypto::VMAIL_SK_WRAP_LEN,
+        );
+    }
+    let _ = shm_unmap(va as usize);
+    let _ = cap_close(shm_cap);
+    Ok(wrap)
+}
+
 pub fn vmail_send_envelope(vmail_ep: u32, envelope: &[u8]) -> Result<u32, i64> {
     if envelope.len() < VmailEnvelopeHeader::SIZE || envelope.len() > VMAIL_MAX_ENVELOPE_LEN {
         return Err(E_INVAL);
