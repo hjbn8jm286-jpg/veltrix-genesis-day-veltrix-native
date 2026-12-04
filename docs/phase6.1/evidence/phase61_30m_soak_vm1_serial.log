@@ -1,0 +1,3463 @@
+UEFI firmware (version edk2-stable202408-prebuilt.qemu.org built at 16:28:50 on Sep 12 2024)
+ArmTrngLib could not be correctly initialized.
+Error: Image at 0005FDB6000 start failed: 00000001
+Error: Image at 0005FD6D000 start failed: Not Found
+Error: Image at 0005FCBA000 start failed: Unsupported
+Error: Image at 0005FC3F000 start failed: Not Found
+Error: Image at 0005FB65000 start failed: Aborted
+Tpm2SubmitCommand - Tcg2 - Not Found
+Tpm2GetCapabilityPcrs fail!
+Tpm2SubmitCommand - Tcg2 - Not Found
+[2J[01;01H[=3h[2J[01;01H[2J[01;01H[=3h[2J[01;01HBdsDxe: failed to load Boot0001 "UEFI Misc Device" from VenHw(837DCA9E-E874-4D82-B29A-23FE0E23D1E2,003C000A00000000): Not Found
+BdsDxe: failed to load Boot0002 "UEFI Misc Device 2" from VenHw(837DCA9E-E874-4D82-B29A-23FE0E23D1E2,003E000A00000000): Not Found
+BdsDxe: loading Boot0003 "UEFI Misc Device 3" from PciRoot(0x0)/Pci(0x1,0x0)
+ConvertPages: failed to find range 140000000 - 14005EFFF
+BdsDxe: starting Boot0003 "UEFI Misc Device 3" from PciRoot(0x0)/Pci(0x1,0x0)
+========================================
+ Veltrix Kernel 0.1.0 (Awakening)
+ Arch: aarch64 | Boot: UEFI->EL1 | Design: microkernel
+========================================
+Hello, World. I am Veltrix.
+========================================
+ Veltrix Kernel 0.1.0 (Awakening)
+ Arch: aarch64 | Boot: UEFI->EL1 | Design: microkernel
+========================================
+Hello, World. I am Veltrix.
+[boot] UART online
+[pulse] collecting memory map + ExitBootServices
+[pulse] boot services exited
+[boot] panic handler armed
+[boot] HAL early_init complete
+[mmap] ty=7 pa=0x0000000040000000 pages=16384
+[mmap] ty=4 pa=0x0000000044000000 pages=32
+[mmap] ty=7 pa=0x0000000044020000 pages=13894
+[mmap] ty=4 pa=0x0000000047666000 pages=33
+[mmap] ty=3 pa=0x0000000047687000 pages=69
+[mmap] ty=4 pa=0x00000000476cc000 pages=2078
+[mmap] ty=3 pa=0x0000000047eea000 pages=8
+[mmap] ty=4 pa=0x0000000047ef2000 pages=257
+[mmap] ty=3 pa=0x0000000047ff3000 pages=7
+[mmap] ty=4 pa=0x0000000047ffa000 pages=6
+[mmap] ty=7 pa=0x0000000048000000 pages=83729
+[mmap] ty=1 pa=0x000000005c711000 pages=95
+[pulse] ram_start=0x0000000040000000 ram_end=0x0000000060000000 nreg=20
+[pmm] pages=130816 free=129309
+[exc] VBAR_EL1 installed
+[vmm] building tables
+[vmm] map devices (GIC+UART+VirtIO-MMIO)
+[vmm] map ram blocks
+[vmm] enabling MMU
+[vmm] MMU on
+[heap] pages=32
+[test] === Pulse selftests ===
+[test] BRK...
+[exc] SYNC ec=60 far=0x0000000000000000
+[test] BRK returned
+[test] PASS exception BRK
+[test] PASS pmm double-free detected
+[test] PASS pmm alloc/free
+[test] PASS pmm burst alloc/free n=64
+[test] PASS pmm exhaustion drained=129192
+[exc] SYNC ec=37 far=0x0000000100000000
+[test] PASS vmm data abort
+[test] PASS heap alloc/free
+[diag] post-selftest uptime_ms=0 ticks=0 timer_irq=0 irq_total=0 pmm_free=129192/130816 heap_alloc=1 heap_free=1
+[test] SELFTEST_DONE
+[sched] initialized (pid=0 kernel, tid=0 kboot)
+[nexus] IPC + Capabilities + V-SHM + ServiceRegistry initialized
+[gic] GICv3 init CPU0, timer PPI 27 enabled
+[timer] CNTFRQ=24000000 hz period=240000
+[virtio-blk] dev=0 mmio=0x0a003e00 irq=79 ver=1 sectors=12288 ro=1
+[virtio-blk] dev=1 mmio=0x0a003c00 irq=78 ver=1 sectors=4096 ro=0
+[foundation] VirtIO block devices ready count=2
+[virtio-net] dev=0 mmio=0x0a003a00 irq=77 mac=52:54:00:12:34:61
+[awakening] VirtIO network ready=1
+[virtio-rng] dev=0 mmio=0x0a003800 irq=76 ver=1
+[rng] CSPRNG online hw_sources=0x0x0000000000000002 (arm64_rndr=0 virtio_rng=1)
+[pulse] IRQs enabled — timer should fire
+[boot] Genesis milestone: independent start OK
+[pulse] PULSE_READY
+[awakening] === Awakening 0.1.0 (Veltrix OS Alpha) Suite ===
+[svc:vfs] mounted VFS0 bootfs entries=43
+[svc:vfs] formatted fresh VFSW data volume sectors=4096
+[svc:vfs] online pid=1
+[v_init] starting pid=2
+[v_init] started svc_kv from /bin/svc_kv pid=3
+[svc:kv] online pid=3
+[v_init] started svc_echo from /bin/svc_echo pid=4
+[svc:echo] online pid=4
+[v_init] started svc_vmail from /bin/svc_vmail pid=5
+[svc:vmail] online pid=5 boxes=0 msgs=0 mode=LOCAL_SEALED+TREATY_HPKE net=tls_peer
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=6
+[ext:crash] intentional fault pid=6
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=6 proc=svc_crash_demo ec=36
+[v_init] restarting svc_crash_demo faulted=1 attempt=1/3
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=7
+[ext:crash] intentional fault pid=7
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=7 proc=svc_crash_demo ec=36
+[v_init] restarting svc_crash_demo faulted=1 attempt=2/3
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=8
+[ext:crash] intentional fault pid=8
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=8 proc=svc_crash_demo ec=36
+[v_init] restarting svc_crash_demo faulted=1 attempt=3/3
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=9
+[ext:crash] intentional fault pid=9
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=9 proc=svc_crash_demo ec=36
+[v_init] RESTART_CAPPED svc_crash_demo (limit=3 reached — halting restart loop)
+[v_init] started svc_vlens_entity from /bin/svc_vlens_entity pid=10
+[v_init] started svc_federation from /bin/svc_federation pid=11
+[v_init] online (external services booted, restart policy active)
+[svc:fed] online (TLS1.3 + RFC9180 HPKE E2EE; MLS=E_NOSYS)
+[svc:log] online pid=12
+[svc:net] online pid=13 ip=10.0.2.15 gw=10.0.2.2 nonblock=1
+[svc:net] PASS drop_bad_checksum
+[svc:vmail-net] online tls13=1 port=7525
+[awakening] Interactive Veltrix OS Alpha ready — launching V-Shell
+[v_shell] Veltrix Shell ready (pid=15). Type 'help' for commands.
+veltrix> net cfg 10.0.2.15 10.0.2.2 255.255.255.0
+[net] cfg applied
+veltrix> vmail fed config 10.0.2.2 52281 vos-peer.local dom-vos-a trty-d8dc63f7-7f9e-47c9-8c2c-0c1170915e7e
+OK|TLS1.3|gw=10.0.2.2:52281|domain=dom-vos-a|treaty=trty-d8dc63f7-7f9e-47c9-8c2c-0c1170915e7e
+veltrix> vmail fed bind VOS-Soak-Alice
+BOUND|id=id-9d119631-18b7-4927-9d99-d81628ef8bce|key=key-3b9e2fc3-9c06-4154-8123-0c5419c203e1|hpke_pk=Xm753P5Mj0v7v5kyfwyq1bpUDKqKd5xAsQ+gqxP10w8=
+veltrix> vmail fed contact bob id-fb39c1a2-1b9c-4844-a86f-ea7b47ca0840 dom-peer-b eBGy1q0gc1XNKGXs2wilOhsotmJoXe8aZja3NroYiR4=
+CONTACT_OK|bob|id-fb39c1a2-1b9c-4844-a86f-ea7b47ca0840
+veltrix> vmail fed send bob PreGrant|SOAK_DENY_CHECK_0
+vmail: fed send failed: permission denied / not logged in
+veltrix> mem
+PMM: total=523264 KiB used=10080 KiB free=513184 KiB (pages=128296/130816)
+SHM: objects=0 pages=0 | active procs=12 threads=12
+veltrix> net nstats
+[net] stats socks=0 waiters=0 tcp_tx=55 tcp_rx=49 retrans=0 bad=1
+veltrix> vmail fed stats
+online=1 bound=1 auth_ok=1 id=id-9d119631-18b7-4927-9d99-d81628ef8bce domain=dom-vos-a treaty=trty-d8dc63f7-7f9e-47c9-8c2c-0c1170915e7e tls_ok=6 tls_fail=0 hpke_seal=1 hpke_open=0 hpke_fail=0 shm_maps=5 shm_unmaps=4 outbox_pending=0 outbox_sent=0 offline_flushed=0 inbox=0 dedup=0 auth_denies=0 grants=1 restarts=0 sec=[LOCAL:OK,TLS:OK,HPKE_E2EE:OK,MLS_E2EE:E_NOSYS]
+veltrix> vmail fed send bob S1|SOAK_AB_SECRET_1_36a855ce
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=2|id=fmsg-88e9f059-876b-4773-8a99-1374b863727d
+veltrix> vmail fed poll
+POLL|new=1|total=1|open_fail=0|dedup=0
+veltrix> vmail fed send bob S2|SOAK_AB_SECRET_2_c217a1e3
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=3|id=fmsg-985e4e73-256a-4c5a-aa7c-cb6042d16ae1
+veltrix> vmail fed poll
+POLL|new=1|total=2|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=2|open_fail=0|dedup=0
+veltrix> vmail fed send bob Off2|SOAK_OFFLINE_2_2e452b55
+vmail-fed: [HPKE E2EE] QUEUED_OFFLINE|HPKE E2EE|seq=4
+veltrix> vmail fed flush
+FLUSH|sent=1|pending=0|rejected=0
+veltrix> vmail fed contact bob id-fb39c1a2-1b9c-4844-a86f-ea7b47ca0840 dom-peer-b VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU=
+vmail: fed contact failed: permission denied / not logged in
+veltrix> vmail fed send bob S3|SOAK_AB_SECRET_3_a7ccf9aa
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=5|id=fmsg-262224d7-e931-4ab5-8ab4-9132c54cfd2e
+veltrix> vmail fed poll
+POLL|new=1|total=3|open_fail=0|dedup=0
+veltrix> vmail fed agent-test bob Ag3|SOAK_AGENT_3_0f87cbc0
+[u_fed_agent] PASS default_deny_isolation_and_vfs_acl pid=16
+[u_fed_agent] send_1=SENT|HPKE E2EE|seq=6|id=fmsg-d7f9043e-bc67-49ac-9a69-fb4c31c1aecc
+[u_fed_agent] PASS multi_app_scoped_grant_and_quota
+vmail-fed: agent-test grant_rc=0 pid=16 exit=0 faulted=0
+veltrix> vmail fed send bob S4|SOAK_AB_SECRET_4_8db5a5db
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=7|id=fmsg-8cec46ef-be54-488f-894b-8da73e35d2f8
+veltrix> vmail fed poll
+POLL|new=1|total=4|open_fail=0|dedup=0
+veltrix> vmail fed send bob S5|SOAK_AB_SECRET_5_109b202b
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=8|id=fmsg-f2b402cd-0016-4606-9fde-c6db75fe85bb
+veltrix> vmail fed poll
+POLL|new=1|total=5|open_fail=0|dedup=0
+veltrix> vmail fed send bob S6|SOAK_AB_SECRET_6_96fb9102
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=9|id=fmsg-59da677e-59d2-46d0-8bc6-98fbaf38bbbf
+veltrix> vmail fed poll
+POLL|new=1|total=6|open_fail=0|dedup=0
+veltrix> vmail fed send bob S7|SOAK_AB_SECRET_7_6a90aaec
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=10|id=fmsg-2ca6606c-e2d9-45dc-98fc-37f808dc1940
+veltrix> vmail fed poll
+POLL|new=1|total=7|open_fail=0|dedup=0
+veltrix> vmail fed send bob S8|SOAK_AB_SECRET_8_9e5464ac
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=11|id=fmsg-a20ffd1f-68b4-4a0d-84e8-13d27a8598e1
+veltrix> vmail fed poll
+POLL|new=1|total=8|open_fail=0|dedup=0
+veltrix> vmail fed send bob S9|SOAK_AB_SECRET_9_f04e533f
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=12|id=fmsg-65c93d41-46b4-4620-9e31-f09800c05fa5
+veltrix> vmail fed poll
+POLL|new=1|total=9|open_fail=0|dedup=0
+veltrix> vmail fed send bob S10|SOAK_AB_SECRET_10_812c3c11
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=13|id=fmsg-20d66ad6-483f-47d4-a4f4-cd92b961d7a0
+veltrix> vmail fed poll
+POLL|new=1|total=10|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=10|open_fail=0|dedup=0
+veltrix> vmail fed send bob S11|SOAK_AB_SECRET_11_699ddce4
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=14|id=fmsg-4467a874-d5d0-48f0-b39a-728e72eaed8c
+veltrix> vmail fed poll
+POLL|new=1|total=11|open_fail=0|dedup=0
+veltrix> vmail fed send bob S12|SOAK_AB_SECRET_12_0e01c4f2
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=15|id=fmsg-a2eacc28-c65b-4d42-a701-3e186ce6b13d
+veltrix> vmail fed poll
+POLL|new=1|total=12|open_fail=0|dedup=0
+veltrix> vmail fed send bob S13|SOAK_AB_SECRET_13_49f8b096
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=16|id=fmsg-ce1059fc-770a-41b9-ae29-52e2d3a8e16d
+veltrix> vmail fed poll
+POLL|new=1|total=13|open_fail=0|dedup=0
+veltrix> vmail fed send bob S14|SOAK_AB_SECRET_14_f6d13047
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=17|id=fmsg-afe542fc-cb06-4f32-91c2-5bfe1b3724ff
+veltrix> vmail fed poll
+POLL|new=1|total=14|open_fail=0|dedup=0
+veltrix> mem
+PMM: total=523264 KiB used=10080 KiB free=513184 KiB (pages=128296/130816)
+SHM: objects=0 pages=0 | active procs=12 threads=12
+veltrix> net nstats
+[net] stats socks=0 waiters=0 tcp_tx=514 tcp_rx=462 retrans=0 bad=1
+veltrix> vmail fed stats
+online=1 bound=1 auth_ok=1 id=id-9d119631-18b7-4927-9d99-d81628ef8bce domain=dom-vos-a treaty=trty-d8dc63f7-7f9e-47c9-8c2c-0c1170915e7e tls_ok=52 tls_fail=1 hpke_seal=17 hpke_open=14 hpke_fail=0 shm_maps=42 shm_unmaps=41 outbox_pending=0 outbox_sent=16 offline_flushed=1 inbox=14 dedup=0 auth_denies=11 grants=1 restarts=0 sec=[LOCAL:OK,TLS:OK,HPKE_E2EE:OK,MLS_E2EE:E_NOSYS]
+veltrix> vmail fed send bob S15|SOAK_AB_SECRET_15_5f81be76
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=18|id=fmsg-f72cbcd1-7dac-4235-8b8a-8905c1fa6e3a
+veltrix> vmail fed poll
+POLL|new=1|total=15|open_fail=0|dedup=0
+veltrix> vmail fed send bob S16|SOAK_AB_SECRET_16_8b67b44f
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=19|id=fmsg-2a92778c-4d12-47b6-9427-658b1d082cce
+veltrix> vmail fed poll
+POLL|new=1|total=16|open_fail=0|dedup=0
+veltrix> vmail fed send bob S17|SOAK_AB_SECRET_17_aa23992f
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=20|id=fmsg-63211db4-dcf9-49cc-8f07-f1c570d65dcc
+veltrix> vmail fed poll
+POLL|new=1|total=17|open_fail=0|dedup=0
+veltrix> vmail fed send bob S18|SOAK_AB_SECRET_18_0837414b
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=21|id=fmsg-4774f32e-a907-4b20-9e14-35c76cdac117
+veltrix> vmail fed poll
+POLL|new=1|total=18|open_fail=0|dedup=0
+veltrix> vmail fed send bob S19|SOAK_AB_SECRET_19_1af01d53
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=22|id=fmsg-b231d950-6f3b-4108-959a-9a9bc00aaa07
+veltrix> vmail fed poll
+POLL|new=1|total=19|open_fail=0|dedup=0
+veltrix> vmail fed send bob S20|SOAK_AB_SECRET_20_fe9c1b8c
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=23|id=fmsg-335e769b-1dd5-4809-8f5e-fb58430235b1
+veltrix> vmail fed poll
+POLL|new=1|total=20|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=20|open_fail=0|dedup=0
+veltrix> vmail fed send bob S21|SOAK_AB_SECRET_21_7e1840ce
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=24|id=fmsg-2b607726-a5eb-4120-ae96-6a7a22db4c7a
+veltrix> vmail fed poll
+POLL|new=1|total=21|open_fail=0|dedup=0
+veltrix> vmail fed send bob S22|SOAK_AB_SECRET_22_c298e63c
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=25|id=fmsg-e9291772-6d09-44b9-8f00-5dbe9e18bf73
+veltrix> vmail fed poll
+POLL|new=1|total=22|open_fail=0|dedup=0
+veltrix> vmail fed send bob S23|SOAK_AB_SECRET_23_1ee5b757
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=26|id=fmsg-bd3d14f6-b339-43e3-8f15-9edffd212733
+veltrix> vmail fed poll
+POLL|new=1|total=23|open_fail=0|dedup=0
+veltrix> vmail fed send bob S24|SOAK_AB_SECRET_24_8e960315
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=27|id=fmsg-db342799-e2a1-418c-bc7a-88c960f0d11b
+veltrix> vmail fed poll
+POLL|new=1|total=24|open_fail=0|dedup=0
+veltrix> vmail fed send bob S25|SOAK_AB_SECRET_25_1d96112a
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=28|id=fmsg-6b6949b3-f62c-4602-8cfe-1a581b353094
+veltrix> vmail fed poll
+POLL|new=1|total=25|open_fail=0|dedup=0
+veltrix> vmail fed send bob S26|SOAK_AB_SECRET_26_2229de13
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=29|id=fmsg-85749742-4684-4d61-bfe0-2f7b32ae12ae
+veltrix> vmail fed poll
+POLL|new=1|total=26|open_fail=0|dedup=0
+veltrix> vmail fed send bob S27|SOAK_AB_SECRET_27_aa526ec7
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=30|id=fmsg-3ed86591-4f45-4f51-bded-45476c6203c7
+veltrix> vmail fed poll
+POLL|new=1|total=27|open_fail=0|dedup=0
+veltrix> mem
+PMM: total=523264 KiB used=10080 KiB free=513184 KiB (pages=128296/130816)
+SHM: objects=0 pages=0 | active procs=12 threads=12
+veltrix> net nstats
+[net] stats socks=0 waiters=0 tcp_tx=915 tcp_rx=823 retrans=0 bad=1
+veltrix> vmail fed stats
+online=1 bound=1 auth_ok=1 id=id-9d119631-18b7-4927-9d99-d81628ef8bce domain=dom-vos-a treaty=trty-d8dc63f7-7f9e-47c9-8c2c-0c1170915e7e tls_ok=92 tls_fail=1 hpke_seal=30 hpke_open=27 hpke_fail=0 shm_maps=70 shm_unmaps=69 outbox_pending=0 outbox_sent=29 offline_flushed=1 inbox=27 dedup=0 auth_denies=11 grants=1 restarts=0 sec=[LOCAL:OK,TLS:OK,HPKE_E2EE:OK,MLS_E2EE:E_NOSYS]
+veltrix> vmail fed send bob S28|SOAK_AB_SECRET_28_ff3c56f9
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=31|id=fmsg-42c0bc5e-0f84-4b4f-8c3c-6778dc8f6ebb
+veltrix> vmail fed poll
+POLL|new=1|total=28|open_fail=0|dedup=0
+veltrix> vmail fed send bob S29|SOAK_AB_SECRET_29_a9d6d6fc
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=32|id=fmsg-992d8cb6-6c4f-42da-9d14-f8ac76773a08
+veltrix> vmail fed poll
+POLL|new=1|total=29|open_fail=0|dedup=0
+veltrix> vmail fed send bob S30|SOAK_AB_SECRET_30_d9d7e879
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=33|id=fmsg-2215c3d6-6d52-4d23-b447-2d874fc256ee
+veltrix> vmail fed poll
+POLL|new=1|total=30|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=30|open_fail=0|dedup=0
+veltrix> vmail fed send bob S31|SOAK_AB_SECRET_31_bad8fb1a
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=34|id=fmsg-1c4b26e5-578b-4633-9f24-89b6ef3a439a
+veltrix> vmail fed poll
+POLL|new=1|total=31|open_fail=0|dedup=0
+veltrix> vmail fed send bob S32|SOAK_AB_SECRET_32_a11861ce
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=35|id=fmsg-75821f37-6a8c-4d88-822e-231697edb480
+veltrix> vmail fed poll
+POLL|new=1|total=32|open_fail=0|dedup=0
+veltrix> vmail fed send bob S33|SOAK_AB_SECRET_33_bbd43452
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=36|id=fmsg-affd1654-c8b1-4390-a8a8-392ea063e9a9
+veltrix> vmail fed poll
+POLL|new=1|total=33|open_fail=0|dedup=0
+veltrix> vmail fed send bob S34|SOAK_AB_SECRET_34_fcba606a
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=37|id=fmsg-f0c3942d-bb88-4e6e-9a61-135115257821
+veltrix> vmail fed poll
+POLL|new=1|total=34|open_fail=0|dedup=0
+veltrix> vmail fed send bob S35|SOAK_AB_SECRET_35_438b475b
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=38|id=fmsg-e3e21fd4-5c99-46a2-9e5c-cdb57eb3bde7
+veltrix> vmail fed poll
+POLL|new=1|total=35|open_fail=0|dedup=0
+veltrix> vmail fed send bob S36|SOAK_AB_SECRET_36_0349ac31
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=39|id=fmsg-a2d6af3e-09d0-482c-9cfb-4c902dedaae0
+veltrix> vmail fed poll
+POLL|new=1|total=36|open_fail=0|dedup=0
+veltrix> mem
+PMM: total=523264 KiB used=10080 KiB free=513184 KiB (pages=128296/130816)
+SHM: objects=0 pages=0 | active procs=12 threads=12
+veltrix> net nstats
+[net] stats socks=0 waiters=0 tcp_tx=1194 tcp_rx=1074 retrans=0 bad=1
+veltrix> vmail fed stats
+online=1 bound=1 auth_ok=1 id=id-9d119631-18b7-4927-9d99-d81628ef8bce domain=dom-vos-a treaty=trty-d8dc63f7-7f9e-47c9-8c2c-0c1170915e7e tls_ok=120 tls_fail=1 hpke_seal=39 hpke_open=36 hpke_fail=0 shm_maps=90 shm_unmaps=89 outbox_pending=0 outbox_sent=38 offline_flushed=1 inbox=36 dedup=0 auth_denies=11 grants=1 restarts=0 sec=[LOCAL:OK,TLS:OK,HPKE_E2EE:OK,MLS_E2EE:E_NOSYS]
+veltrix> dmesg
+[5856ms][INFO][pid=12] svc_log online (Awakening 0)
+[7056ms][INFO][pid=11] [svc:fed] gateway_configured_tls13
+[7647ms][INFO][pid=11] [svc:fed] identity_bound_endpoint_keys
+[12141ms][WARN][pid=11] [svc:fed] anomalous_contact_key_change
+[13393ms][WARN][pid=11] [svc:fed] claim_admin_denied
+[13393ms][WARN][pid=11] [svc:fed] ipc_perm_denied
+[13393ms][WARN][pid=11] [svc:fed] ipc_perm_denied
+[13393ms][WARN][pid=11] [svc:fed] ipc_perm_denied
+[13393ms][WARN][pid=11] [svc:fed] ipc_perm_denied
+[13393ms][WARN][pid=11] [svc:fed] ipc_perm_denied
+[13451ms][WARN][pid=11] [svc:fed] ipc_perm_denied
+[13514ms][WARN][pid=11] [svc:fed] ipc_perm_denied
+[13514ms][WARN][pid=11] [svc:fed] ipc_perm_denied
+[13514ms][WARN][pid=11] [svc:fed] ipc_perm_denied
+[13642ms][WARN][pid=11] [svc:fed] ipc_perm_denied
+veltrix> sync
+sync ok
+veltrix> exit
+[v_shell] exiting
+[awakening] V-Shell exited, respawning...
+UEFI firmware (version edk2-stable202408-prebuilt.qemu.org built at 16:28:50 on Sep 12 2024)
+ArmTrngLib could not be correctly initialized.
+Error: Image at 0005FDB6000 start failed: 00000001
+Error: Image at 0005FD6D000 start failed: Not Found
+Error: Image at 0005FCBA000 start failed: Unsupported
+Error: Image at 0005FC3F000 start failed: Not Found
+Error: Image at 0005FB65000 start failed: Aborted
+Tpm2SubmitCommand - Tcg2 - Not Found
+Tpm2GetCapabilityPcrs fail!
+Tpm2SubmitCommand - Tcg2 - Not Found
+[2J[01;01H[=3h[2J[01;01H[2J[01;01H[=3h[2J[01;01HBdsDxe: failed to load Boot0001 "UEFI Misc Device" from VenHw(837DCA9E-E874-4D82-B29A-23FE0E23D1E2,003C000A00000000): Not Found
+BdsDxe: failed to load Boot0002 "UEFI Misc Device 2" from VenHw(837DCA9E-E874-4D82-B29A-23FE0E23D1E2,003E000A00000000): Not Found
+BdsDxe: loading Boot0003 "UEFI Misc Device 3" from PciRoot(0x0)/Pci(0x1,0x0)
+ConvertPages: failed to find range 140000000 - 14005EFFF
+BdsDxe: starting Boot0003 "UEFI Misc Device 3" from PciRoot(0x0)/Pci(0x1,0x0)
+========================================
+ Veltrix Kernel 0.1.0 (Awakening)
+ Arch: aarch64 | Boot: UEFI->EL1 | Design: microkernel
+========================================
+Hello, World. I am Veltrix.
+========================================
+ Veltrix Kernel 0.1.0 (Awakening)
+ Arch: aarch64 | Boot: UEFI->EL1 | Design: microkernel
+========================================
+Hello, World. I am Veltrix.
+[boot] UART online
+[pulse] collecting memory map + ExitBootServices
+[pulse] boot services exited
+[boot] panic handler armed
+[boot] HAL early_init complete
+[mmap] ty=7 pa=0x0000000040000000 pages=16384
+[mmap] ty=4 pa=0x0000000044000000 pages=32
+[mmap] ty=7 pa=0x0000000044020000 pages=13894
+[mmap] ty=4 pa=0x0000000047666000 pages=33
+[mmap] ty=3 pa=0x0000000047687000 pages=69
+[mmap] ty=4 pa=0x00000000476cc000 pages=2078
+[mmap] ty=3 pa=0x0000000047eea000 pages=8
+[mmap] ty=4 pa=0x0000000047ef2000 pages=257
+[mmap] ty=3 pa=0x0000000047ff3000 pages=7
+[mmap] ty=4 pa=0x0000000047ffa000 pages=6
+[mmap] ty=7 pa=0x0000000048000000 pages=83729
+[mmap] ty=1 pa=0x000000005c711000 pages=95
+[pulse] ram_start=0x0000000040000000 ram_end=0x0000000060000000 nreg=20
+[pmm] pages=130816 free=129309
+[exc] VBAR_EL1 installed
+[vmm] building tables
+[vmm] map devices (GIC+UART+VirtIO-MMIO)
+[vmm] map ram blocks
+[vmm] enabling MMU
+[vmm] MMU on
+[heap] pages=32
+[test] === Pulse selftests ===
+[test] BRK...
+[exc] SYNC ec=60 far=0x0000000000000000
+[test] BRK returned
+[test] PASS exception BRK
+[test] PASS pmm double-free detected
+[test] PASS pmm alloc/free
+[test] PASS pmm burst alloc/free n=64
+[test] PASS pmm exhaustion drained=129192
+[exc] SYNC ec=37 far=0x0000000100000000
+[test] PASS vmm data abort
+[test] PASS heap alloc/free
+[diag] post-selftest uptime_ms=0 ticks=0 timer_irq=0 irq_total=0 pmm_free=129192/130816 heap_alloc=1 heap_free=1
+[test] SELFTEST_DONE
+[sched] initialized (pid=0 kernel, tid=0 kboot)
+[nexus] IPC + Capabilities + V-SHM + ServiceRegistry initialized
+[gic] GICv3 init CPU0, timer PPI 27 enabled
+[timer] CNTFRQ=24000000 hz period=240000
+[virtio-blk] dev=0 mmio=0x0a003e00 irq=79 ver=1 sectors=12288 ro=1
+[virtio-blk] dev=1 mmio=0x0a003c00 irq=78 ver=1 sectors=4096 ro=0
+[foundation] VirtIO block devices ready count=2
+[virtio-net] dev=0 mmio=0x0a003a00 irq=77 mac=52:54:00:12:34:61
+[awakening] VirtIO network ready=1
+[virtio-rng] dev=0 mmio=0x0a003800 irq=76 ver=1
+[rng] CSPRNG online hw_sources=0x0x0000000000000002 (arm64_rndr=0 virtio_rng=1)
+[pulse] IRQs enabled — timer should fire
+[boot] Genesis milestone: independent start OK
+[pulse] PULSE_READY
+[awakening] === Awakening 0.1.0 (Veltrix OS Alpha) Suite ===
+[svc:vfs] mounted VFS0 bootfs entries=43
+[svc:vfs] formatted fresh VFSW data volume sectors=4096
+[svc:vfs] online pid=1
+[v_init] starting pid=2
+[v_init] started svc_kv from /bin/svc_kv pid=3
+[svc:kv] online pid=3
+[v_init] started svc_echo from /bin/svc_echo pid=4
+[svc:echo] online pid=4
+[v_init] started svc_vmail from /bin/svc_vmail pid=5
+[svc:vmail] online pid=5 boxes=0 msgs=0 mode=LOCAL_SEALED+TREATY_HPKE net=tls_peer
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=6
+[ext:crash] intentional fault pid=6
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=6 proc=svc_crash_demo ec=36
+[v_init] restarting svc_crash_demo faulted=1 attempt=1/3
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=7
+[ext:crash] intentional fault pid=7
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=7 proc=svc_crash_demo ec=36
+[v_init] restarting svc_crash_demo faulted=1 attempt=2/3
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=8
+[ext:crash] intentional fault pid=8
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=8 proc=svc_crash_demo ec=36
+[v_init] restarting svc_crash_demo faulted=1 attempt=3/3
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=9
+[ext:crash] intentional fault pid=9
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=9 proc=svc_crash_demo ec=36
+[v_init] RESTART_CAPPED svc_crash_demo (limit=3 reached — halting restart loop)
+[v_init] started svc_vlens_entity from /bin/svc_vlens_entity pid=10
+[v_init] started svc_federation from /bin/svc_federation pid=11
+[v_init] online (external services booted, restart policy active)
+[svc:fed] online (TLS1.3 + RFC9180 HPKE E2EE; MLS=E_NOSYS)
+[svc:log] online pid=12
+[svc:net] online pid=13 ip=10.0.2.15 gw=10.0.2.2 nonblock=1
+[svc:net] PASS drop_bad_checksum
+[svc:vmail-net] online tls13=1 port=7525
+[awakening] Interactive Veltrix OS Alpha ready — launching V-Shell
+[v_shell] Veltrix Shell ready (pid=15). Type 'help' for commands.
+veltrix> net cfg 10.0.2.15 10.0.2.2 255.255.255.0
+[net] cfg applied
+veltrix> vmail fed config 10.0.2.2 53053 vos-peer.local dom-vos-a trty-5e1ed152-b7f9-40f6-8f79-caaca605aff4
+OK|TLS1.3|gw=10.0.2.2:53053|domain=dom-vos-a|treaty=trty-5e1ed152-b7f9-40f6-8f79-caaca605aff4
+veltrix> vmail fed bind VOS-Soak-Alice
+BOUND|id=id-c27edb4b-4cf7-4a3b-a878-43fa1d51a0fe|key=key-f76e1b2b-8b0f-4316-b166-eeb20d9b39f7|hpke_pk=BFzvYJ8wDtQOZOhSjTcPD8EuFkCNJI/kAlUYgDCI8SU=
+veltrix> vmail fed contact bob id-597904e7-9eb0-44e9-bd78-2fa64252a759 dom-peer-b i9/ZpCWkETSgKEiWF974ysMgNfH39rxSaHVuPOXlGz4=
+CONTACT_OK|bob|id-597904e7-9eb0-44e9-bd78-2fa64252a759
+veltrix> vmail fed send bob PreGrant|SOAK_DENY_CHECK_0
+vmail: fed send failed: permission denied / not logged in
+veltrix> mem
+PMM: total=523264 KiB used=10080 KiB free=513184 KiB (pages=128296/130816)
+SHM: objects=0 pages=0 | active procs=12 threads=12
+veltrix> net nstats
+[net] stats socks=0 waiters=0 tcp_tx=55 tcp_rx=49 retrans=0 bad=1
+veltrix> vmail fed stats
+online=1 bound=1 auth_ok=1 id=id-c27edb4b-4cf7-4a3b-a878-43fa1d51a0fe domain=dom-vos-a treaty=trty-5e1ed152-b7f9-40f6-8f79-caaca605aff4 tls_ok=6 tls_fail=0 hpke_seal=1 hpke_open=0 hpke_fail=0 shm_maps=5 shm_unmaps=4 outbox_pending=0 outbox_sent=0 offline_flushed=0 inbox=0 dedup=0 auth_denies=0 grants=1 restarts=0 sec=[LOCAL:OK,TLS:OK,HPKE_E2EE:OK,MLS_E2EE:E_NOSYS]
+veltrix> vmail fed send bob S1|SOAK_AB_SECRET_1_82f7b23d
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=2|id=fmsg-ab177057-15a5-495e-8105-9c68cb8dcd77
+veltrix> vmail fed poll
+POLL|new=1|total=1|open_fail=0|dedup=0
+veltrix> vmail fed send bob S2|SOAK_AB_SECRET_2_6259569e
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=3|id=fmsg-87f1df12-bab0-4164-9ffa-af1fd1f56201
+veltrix> vmail fed poll
+POLL|new=1|total=2|open_fail=0|dedup=0
+veltrix> vmail fed send bob S3|SOAK_AB_SECRET_3_026a6b9b
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=4|id=fmsg-bd1adea8-cacf-45e8-bf33-b33c60fc98cf
+veltrix> vmail fed poll
+POLL|new=1|total=3|open_fail=0|dedup=0
+veltrix> vmail fed send bob S4|SOAK_AB_SECRET_4_e5a4cfa0
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=5|id=fmsg-d6b70f88-1b29-4781-92e2-16e05e57ee03
+veltrix> vmail fed poll
+POLL|new=1|total=4|open_fail=0|dedup=0
+veltrix> vmail fed send bob S5|SOAK_AB_SECRET_5_9db8e5e7
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=6|id=fmsg-ac3c7b38-9e65-405f-80d6-7e06dc3ae450
+veltrix> vmail fed poll
+POLL|new=1|total=5|open_fail=0|dedup=0
+veltrix> vmail fed send bob S6|SOAK_AB_SECRET_6_791a914a
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=7|id=fmsg-266de56c-1f76-4adb-8182-a3c44019a620
+veltrix> vmail fed poll
+POLL|new=1|total=6|open_fail=0|dedup=0
+veltrix> vmail fed send bob S7|SOAK_AB_SECRET_7_40d67b66
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=8|id=fmsg-c7a28923-3a74-40b7-978b-8f60529eaafc
+veltrix> vmail fed poll
+POLL|new=1|total=7|open_fail=0|dedup=0
+veltrix> vmail fed send bob S8|SOAK_AB_SECRET_8_891a32bf
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=9|id=fmsg-b0c0f08a-fe11-408e-899a-418122ffdfad
+veltrix> vmail fed poll
+POLL|new=1|total=8|open_fail=0|dedup=0
+veltrix> vmail fed send bob S9|SOAK_AB_SECRET_9_6c3a50ab
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=10|id=fmsg-c0e7e795-a723-4bb3-bbf9-5cc7ef8a9e42
+veltrix> vmail fed poll
+POLL|new=1|total=9|open_fail=0|dedup=0
+veltrix> vmail fed send bob S10|SOAK_AB_SECRET_10_2093261e
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=11|id=fmsg-f7fdf46a-becd-40bb-afd4-608ae2e940c8
+veltrix> vmail fed poll
+POLL|new=1|total=10|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=10|open_fail=0|dedup=0
+veltrix> vmail fed send bob S11|SOAK_AB_SECRET_11_955b4167
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=12|id=fmsg-7bd2b0dc-37b3-4e9f-82b4-c79ae311d623
+veltrix> vmail fed poll
+POLL|new=1|total=11|open_fail=0|dedup=0
+veltrix> vmail fed send bob S12|SOAK_AB_SECRET_12_04722d76
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=13|id=fmsg-ed768e10-a6cc-4be5-b125-603c920c1cb3
+veltrix> vmail fed poll
+POLL|new=1|total=12|open_fail=0|dedup=0
+veltrix> vmail fed send bob S13|SOAK_AB_SECRET_13_1a6d806f
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=14|id=fmsg-c8348a4a-a81d-4188-9872-16264c87c46b
+veltrix> vmail fed poll
+POLL|new=1|total=13|open_fail=0|dedup=0
+veltrix> vmail fed send bob S14|SOAK_AB_SECRET_14_51362d8f
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=15|id=fmsg-c7fc2c2b-9879-48e3-a8e9-e56c3a47f19a
+veltrix> vmail fed poll
+POLL|new=1|total=14|open_fail=0|dedup=0
+veltrix> vmail fed send bob S15|SOAK_AB_SECRET_15_737df704
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=16|id=fmsg-171d6bef-08fa-4020-a8be-5833d8fbc38c
+veltrix> vmail fed poll
+POLL|new=1|total=15|open_fail=0|dedup=0
+veltrix> vmail fed send bob S16|SOAK_AB_SECRET_16_1f9d5732
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=17|id=fmsg-4d7366cb-6424-4407-9c88-90a8b520ac0a
+veltrix> vmail fed poll
+POLL|new=1|total=16|open_fail=0|dedup=0
+veltrix> vmail fed send bob S17|SOAK_AB_SECRET_17_237355ea
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=18|id=fmsg-3161a80f-45c8-42d6-b3c9-f7221d595741
+veltrix> vmail fed poll
+POLL|new=1|total=17|open_fail=0|dedup=0
+veltrix> vmail fed send bob S18|SOAK_AB_SECRET_18_8c31a92c
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=19|id=fmsg-69ef994a-445f-45e3-a27b-95edc419faff
+veltrix> vmail fed poll
+POLL|new=1|total=18|open_fail=0|dedup=0
+veltrix> vmail fed send bob S19|SOAK_AB_SECRET_19_ca715378
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=20|id=fmsg-fac8c4ea-6ece-4e57-b7a5-fd7d7dbc1536
+veltrix> vmail fed poll
+POLL|new=1|total=19|open_fail=0|dedup=0
+veltrix> vmail fed send bob S20|SOAK_AB_SECRET_20_965a4891
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=21|id=fmsg-c3bd4f52-4580-44dd-92b8-0c1d4a418222
+veltrix> vmail fed poll
+POLL|new=1|total=20|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=20|open_fail=0|dedup=0
+veltrix> vmail fed send bob Off20|SOAK_OFFLINE_20_5487bb58
+vmail-fed: [HPKE E2EE] QUEUED_OFFLINE|HPKE E2EE|seq=22
+veltrix> vmail fed flush
+FLUSH|sent=1|pending=0|rejected=0
+veltrix> vmail fed contact bob id-597904e7-9eb0-44e9-bd78-2fa64252a759 dom-peer-b VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU=
+vmail: fed contact failed: permission denied / not logged in
+veltrix> vmail fed send bob S21|SOAK_AB_SECRET_21_16a0d006
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=23|id=fmsg-371b75bb-0d7d-459f-99b5-f0af997b38b0
+veltrix> vmail fed poll
+POLL|new=1|total=21|open_fail=0|dedup=0
+veltrix> mem
+PMM: total=523264 KiB used=10080 KiB free=513184 KiB (pages=128296/130816)
+SHM: objects=0 pages=0 | active procs=12 threads=12
+veltrix> net nstats
+[net] stats socks=0 waiters=0 tcp_tx=715 tcp_rx=643 retrans=0 bad=1
+veltrix> vmail fed stats
+online=1 bound=1 auth_ok=1 id=id-c27edb4b-4cf7-4a3b-a878-43fa1d51a0fe domain=dom-vos-a treaty=trty-5e1ed152-b7f9-40f6-8f79-caaca605aff4 tls_ok=72 tls_fail=1 hpke_seal=23 hpke_open=21 hpke_fail=0 shm_maps=53 shm_unmaps=52 outbox_pending=0 outbox_sent=22 offline_flushed=1 inbox=21 dedup=0 auth_denies=0 grants=1 restarts=0 sec=[LOCAL:OK,TLS:OK,HPKE_E2EE:OK,MLS_E2EE:E_NOSYS]
+veltrix> vmail fed send bob S22|SOAK_AB_SECRET_22_6e0c0bec
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=24|id=fmsg-d24c6a06-314b-44cb-848e-a505654b12fe
+veltrix> vmail fed poll
+POLL|new=1|total=22|open_fail=0|dedup=0
+veltrix> vmail fed send bob S23|SOAK_AB_SECRET_23_0eb63713
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=25|id=fmsg-92dbe2e7-42c9-430c-8449-d846ef44bb86
+veltrix> vmail fed poll
+POLL|new=1|total=23|open_fail=0|dedup=0
+veltrix> vmail fed send bob S24|SOAK_AB_SECRET_24_65f41aff
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=26|id=fmsg-07c88dda-5f3d-4462-a2cd-ae41461baea5
+veltrix> vmail fed poll
+POLL|new=1|total=24|open_fail=0|dedup=0
+veltrix> vmail fed send bob S25|SOAK_AB_SECRET_25_17255beb
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=27|id=fmsg-936eae8c-acae-4907-a4d1-f0eb1ba15409
+veltrix> vmail fed poll
+POLL|new=1|total=25|open_fail=0|dedup=0
+veltrix> vmail fed send bob S26|SOAK_AB_SECRET_26_e9ede876
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=28|id=fmsg-88f85271-6f5e-49ef-bb24-afc9bf2ee902
+veltrix> vmail fed poll
+POLL|new=1|total=26|open_fail=0|dedup=0
+veltrix> vmail fed send bob S27|SOAK_AB_SECRET_27_57dd8c55
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=29|id=fmsg-685d0e9c-eccb-45d8-8b23-c7f0c0e87836
+veltrix> vmail fed poll
+POLL|new=1|total=27|open_fail=0|dedup=0
+veltrix> vmail fed send bob S28|SOAK_AB_SECRET_28_0a47ea0d
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=30|id=fmsg-a71c7531-c9a8-4609-8edb-a64a38e7547b
+veltrix> vmail fed poll
+POLL|new=1|total=28|open_fail=0|dedup=0
+veltrix> vmail fed send bob S29|SOAK_AB_SECRET_29_5fd08b84
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=31|id=fmsg-5e7d41db-6408-46fe-8b88-259040b6dc75
+veltrix> vmail fed poll
+POLL|new=1|total=29|open_fail=0|dedup=0
+veltrix> vmail fed send bob S30|SOAK_AB_SECRET_30_58b6f75d
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=32|id=fmsg-a8f8e985-7896-4d3d-8276-722e4a897b93
+veltrix> vmail fed poll
+POLL|new=1|total=30|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=30|open_fail=0|dedup=0
+veltrix> vmail fed send bob S31|SOAK_AB_SECRET_31_45230755
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=33|id=fmsg-1c0f0c96-9191-4371-aec5-77260de0d8d9
+veltrix> vmail fed poll
+POLL|new=1|total=31|open_fail=0|dedup=0
+veltrix> vmail fed send bob S32|SOAK_AB_SECRET_32_64d42391
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=34|id=fmsg-b638e16c-448f-4ca9-ab2c-1cc30ba7db6a
+veltrix> vmail fed poll
+POLL|new=1|total=32|open_fail=0|dedup=0
+veltrix> vmail fed send bob S33|SOAK_AB_SECRET_33_d3e4253e
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=35|id=fmsg-5a4a5df4-1bf6-46b8-9be4-f777807147fd
+veltrix> vmail fed poll
+POLL|new=1|total=33|open_fail=0|dedup=0
+veltrix> vmail fed send bob S34|SOAK_AB_SECRET_34_3a70318d
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=36|id=fmsg-c6a0f821-e24f-4c92-99e0-ce0ab83e0871
+veltrix> vmail fed poll
+POLL|new=1|total=34|open_fail=0|dedup=0
+veltrix> vmail fed send bob S35|SOAK_AB_SECRET_35_e3580b19
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=37|id=fmsg-455ec9d3-9695-498e-b561-19ec20ff742d
+veltrix> vmail fed poll
+POLL|new=1|total=35|open_fail=0|dedup=0
+veltrix> vmail fed send bob S36|SOAK_AB_SECRET_36_7c0a02fa
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=38|id=fmsg-6df18db6-8822-4e0e-80f3-13cd2acfcd8b
+veltrix> vmail fed poll
+POLL|new=1|total=36|open_fail=0|dedup=0
+veltrix> vmail fed send bob S37|SOAK_AB_SECRET_37_44f9cef7
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=39|id=fmsg-9b2c0c8f-7900-4a89-b6a8-cfe61a9c7fd3
+veltrix> vmail fed poll
+POLL|new=1|total=37|open_fail=0|dedup=0
+veltrix> vmail fed send bob S38|SOAK_AB_SECRET_38_6f91b275
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=40|id=fmsg-12e736ab-74d2-4aa9-8df9-c83902a1770e
+veltrix> vmail fed poll
+POLL|new=1|total=38|open_fail=0|dedup=0
+veltrix> vmail fed send bob S39|SOAK_AB_SECRET_39_89db0353
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=41|id=fmsg-8d540659-8fb0-4435-a474-0b1217abc449
+veltrix> vmail fed poll
+POLL|new=1|total=39|open_fail=0|dedup=0
+veltrix> vmail fed send bob S40|SOAK_AB_SECRET_40_cdccb24e
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=42|id=fmsg-7adcd412-98dd-4e30-95fc-bce16e0b7036
+veltrix> vmail fed poll
+POLL|new=1|total=40|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=40|open_fail=0|dedup=0
+veltrix> vmail fed send bob Off40|SOAK_OFFLINE_40_468bf3cd
+vmail-fed: [HPKE E2EE] QUEUED_OFFLINE|HPKE E2EE|seq=43
+veltrix> vmail fed flush
+FLUSH|sent=1|pending=0|rejected=0
+veltrix> vmail fed contact bob id-597904e7-9eb0-44e9-bd78-2fa64252a759 dom-peer-b VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU=
+vmail: fed contact failed: permission denied / not logged in
+veltrix> vmail fed agent-test bob Ag40|SOAK_AGENT_40_88ff2bb8
+[u_fed_agent] PASS default_deny_isolation_and_vfs_acl pid=16
+[u_fed_agent] send_1=SENT|HPKE E2EE|seq=44|id=fmsg-86886cee-831b-444d-8122-292825400cb7
+[u_fed_agent] PASS multi_app_scoped_grant_and_quota
+vmail-fed: agent-test grant_rc=0 pid=16 exit=0 faulted=0
+veltrix> vmail fed send bob S41|SOAK_AB_SECRET_41_68f9989b
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=45|id=fmsg-04c4eaff-7e01-419a-a7f2-184d9e7b088f
+veltrix> vmail fed poll
+POLL|new=1|total=41|open_fail=0|dedup=0
+veltrix> mem
+PMM: total=523264 KiB used=10080 KiB free=513184 KiB (pages=128296/130816)
+SHM: objects=0 pages=0 | active procs=12 threads=12
+veltrix> net nstats
+[net] stats socks=0 waiters=0 tcp_tx=1354 tcp_rx=1218 retrans=0 bad=1
+veltrix> vmail fed stats
+online=1 bound=1 auth_ok=1 id=id-c27edb4b-4cf7-4a3b-a878-43fa1d51a0fe domain=dom-vos-a treaty=trty-5e1ed152-b7f9-40f6-8f79-caaca605aff4 tls_ok=136 tls_fail=2 hpke_seal=45 hpke_open=41 hpke_fail=0 shm_maps=102 shm_unmaps=101 outbox_pending=0 outbox_sent=44 offline_flushed=2 inbox=41 dedup=0 auth_denies=11 grants=1 restarts=0 sec=[LOCAL:OK,TLS:OK,HPKE_E2EE:OK,MLS_E2EE:E_NOSYS]
+veltrix> vmail fed send bob S42|SOAK_AB_SECRET_42_9b377171
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=46|id=fmsg-1e8f0f7a-979a-4864-b197-53bcc55a342c
+veltrix> vmail fed poll
+POLL|new=1|total=42|open_fail=0|dedup=0
+veltrix> vmail fed send bob S43|SOAK_AB_SECRET_43_abd6df2f
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=47|id=fmsg-a896aa2b-16b9-44ab-9f11-d48054fdf33b
+veltrix> vmail fed poll
+POLL|new=1|total=43|open_fail=0|dedup=0
+veltrix> vmail fed send bob S44|SOAK_AB_SECRET_44_9d6b6a7d
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=48|id=fmsg-19da5bcf-7c06-430d-b65e-994b8ab838cf
+veltrix> vmail fed poll
+POLL|new=1|total=44|open_fail=0|dedup=0
+veltrix> vmail fed send bob S45|SOAK_AB_SECRET_45_4b3ef3ce
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=49|id=fmsg-f477abbd-8b73-474e-b592-0600fef1255b
+veltrix> vmail fed poll
+POLL|new=1|total=45|open_fail=0|dedup=0
+veltrix> vmail fed send bob S46|SOAK_AB_SECRET_46_b39d6185
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=50|id=fmsg-9d1953e9-5bc2-4b37-89ff-9556cd680511
+veltrix> vmail fed poll
+POLL|new=1|total=46|open_fail=0|dedup=0
+veltrix> vmail fed send bob S47|SOAK_AB_SECRET_47_7fc472ab
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=51|id=fmsg-ed4cc5dc-bcf4-4035-add1-6ac39d57928c
+veltrix> vmail fed poll
+POLL|new=1|total=47|open_fail=0|dedup=0
+veltrix> vmail fed send bob S48|SOAK_AB_SECRET_48_ea21f7de
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=52|id=fmsg-7118202c-7e0f-46d7-aa84-bcc379f082a7
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S49|SOAK_AB_SECRET_49_41175c76
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=53|id=fmsg-3843d831-c15c-4562-89cd-4a29fe76e06e
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S50|SOAK_AB_SECRET_50_28cd8d92
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=54|id=fmsg-ad7dd060-d7c6-4e12-89f8-ab84dfad89df
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S51|SOAK_AB_SECRET_51_0d95f2d0
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=55|id=fmsg-5f79cc8f-838a-49b3-a0ca-8c2fe17e0e28
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S52|SOAK_AB_SECRET_52_1fba0067
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=56|id=fmsg-05d00d51-86d8-4af5-8369-8a73bd74e78f
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S53|SOAK_AB_SECRET_53_f8db4515
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=57|id=fmsg-c02ededb-dc75-49f8-a919-64f69bad6f6d
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S54|SOAK_AB_SECRET_54_f8481e00
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=58|id=fmsg-752058ec-1ae7-4b6f-92e3-ebb042efb308
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S55|SOAK_AB_SECRET_55_9b39e613
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=59|id=fmsg-4cb99d54-8c30-49ca-ad6c-8d90335d01b6
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S56|SOAK_AB_SECRET_56_e6c1876a
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=60|id=fmsg-97a8659a-e1ae-4078-b465-548708c680ac
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S57|SOAK_AB_SECRET_57_c9e05535
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=61|id=fmsg-558ea1f3-d4ee-43c3-a70d-db7095f3ee88
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S58|SOAK_AB_SECRET_58_b95d37ce
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=62|id=fmsg-8a26a3e9-d456-4e98-87e3-e5abb6e77c39
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S59|SOAK_AB_SECRET_59_60eaa106
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=63|id=fmsg-e8323bfe-f8b1-4e66-a7a9-5aafa283e481
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S60|SOAK_AB_SECRET_60_d45ea1bc
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=64|id=fmsg-05bdf553-007b-40be-83fe-bc9eec101603
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob Off60|SOAK_OFFLINE_60_a589bd5e
+vmail-fed: [HPKE E2EE] QUEUED_OFFLINE|HPKE E2EE|seq=65
+veltrix> vmail fed flush
+FLUSH|sent=1|pending=0|rejected=0
+veltrix> vmail fed contact bob id-597904e7-9eb0-44e9-bd78-2fa64252a759 dom-peer-b VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU=
+vmail: fed contact failed: permission denied / not logged in
+veltrix> vmail fed send bob S61|SOAK_AB_SECRET_61_e6d4f321
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=66|id=fmsg-9f8be807-8800-44c2-97bb-be0558ed81d3
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> mem
+PMM: total=523264 KiB used=10080 KiB free=513184 KiB (pages=128296/130816)
+SHM: objects=0 pages=0 | active procs=12 threads=12
+veltrix> net nstats
+[net] stats socks=0 waiters=0 tcp_tx=1984 tcp_rx=1785 retrans=0 bad=1
+veltrix> vmail fed stats
+online=1 bound=1 auth_ok=1 id=id-c27edb4b-4cf7-4a3b-a878-43fa1d51a0fe domain=dom-vos-a treaty=trty-5e1ed152-b7f9-40f6-8f79-caaca605aff4 tls_ok=199 tls_fail=3 hpke_seal=66 hpke_open=61 hpke_fail=0 shm_maps=148 shm_unmaps=147 outbox_pending=0 outbox_sent=65 offline_flushed=3 inbox=48 dedup=0 auth_denies=11 grants=1 restarts=0 sec=[LOCAL:OK,TLS:OK,HPKE_E2EE:OK,MLS_E2EE:E_NOSYS]
+veltrix> vmail fed send bob S62|SOAK_AB_SECRET_62_0bc40cc4
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=67|id=fmsg-22b5c36e-f9c1-4871-af40-805bce74f116
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S63|SOAK_AB_SECRET_63_beedb8fa
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=68|id=fmsg-463c513c-9b68-4162-9227-ea6295199eb5
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S64|SOAK_AB_SECRET_64_8de253aa
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=69|id=fmsg-e119168d-7ad4-45bb-9fbd-7122619af1da
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S65|SOAK_AB_SECRET_65_7f8157f2
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=70|id=fmsg-02faba2e-cb92-4e77-8bcd-7e4d6e006fa8
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S66|SOAK_AB_SECRET_66_f19fa76f
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=71|id=fmsg-c6d9963a-a873-4c2d-a85e-c47b966e933a
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S67|SOAK_AB_SECRET_67_5962b902
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=72|id=fmsg-fca101e1-0d9c-4ecf-b9d5-edd9e1c73ca2
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S68|SOAK_AB_SECRET_68_f19a6577
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=73|id=fmsg-07e89a54-4fd3-46a6-b087-f08fea1df847
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S69|SOAK_AB_SECRET_69_8ab8ba96
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=74|id=fmsg-e27b8f89-969e-4045-b308-b08b3520464d
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S70|SOAK_AB_SECRET_70_cedb4794
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=75|id=fmsg-f3f37d49-1e7c-44e0-80c0-ca61f71ad4bf
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S71|SOAK_AB_SECRET_71_8013d500
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=76|id=fmsg-ea12536d-8f9d-4de6-921d-1d2621e348a9
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S72|SOAK_AB_SECRET_72_37a9128e
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=77|id=fmsg-bdd96b9c-666b-4eeb-8fe6-c085ee50b00e
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S73|SOAK_AB_SECRET_73_54d281a1
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=78|id=fmsg-6509ef98-412d-4330-b920-0a0ac8606924
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S74|SOAK_AB_SECRET_74_ffbe6fb3
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=79|id=fmsg-31c276bb-c676-434c-b50e-9a3c1684c0dc
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S75|SOAK_AB_SECRET_75_ff57014d
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=80|id=fmsg-5010f145-c021-418c-b628-c7b31faaaf83
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S76|SOAK_AB_SECRET_76_a677bab5
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=81|id=fmsg-b5ca80f3-7937-4c75-b0cb-e06414bd3c12
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S77|SOAK_AB_SECRET_77_4b647354
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=82|id=fmsg-95e56dd2-2be4-441e-9ce6-0dc7c774c007
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S78|SOAK_AB_SECRET_78_0458e91f
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=83|id=fmsg-a671bc37-22ce-4e77-8f17-1f31274d689a
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S79|SOAK_AB_SECRET_79_4c735eea
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=84|id=fmsg-569b908a-08a3-4816-aa71-1610d1806047
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S80|SOAK_AB_SECRET_80_65c253a5
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=85|id=fmsg-9f4d4538-6cf5-44b3-9168-ea3afbb1cc6f
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob Off80|SOAK_OFFLINE_80_10ead526
+vmail-fed: [HPKE E2EE] QUEUED_OFFLINE|HPKE E2EE|seq=86
+veltrix> vmail fed flush
+FLUSH|sent=1|pending=0|rejected=0
+veltrix> vmail fed contact bob id-597904e7-9eb0-44e9-bd78-2fa64252a759 dom-peer-b VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU=
+vmail: fed contact failed: permission denied / not logged in
+veltrix> vmail fed agent-test bob Ag80|SOAK_AGENT_80_17148311
+[u_fed_agent] PASS default_deny_isolation_and_vfs_acl pid=17
+[u_fed_agent] send_1=SENT|HPKE E2EE|seq=87|id=fmsg-a036a5eb-7007-46e5-9024-d18861931266
+[u_fed_agent] PASS multi_app_scoped_grant_and_quota
+vmail-fed: agent-test grant_rc=0 pid=17 exit=0 faulted=0
+veltrix> vmail fed send bob S81|SOAK_AB_SECRET_81_82ee9aeb
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=88|id=fmsg-1c56b4f1-e7ca-4db7-b53c-993fe9f6df80
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> mem
+PMM: total=523264 KiB used=10080 KiB free=513184 KiB (pages=128296/130816)
+SHM: objects=0 pages=0 | active procs=12 threads=12
+veltrix> net nstats
+[net] stats socks=0 waiters=0 tcp_tx=2623 tcp_rx=2360 retrans=0 bad=1
+veltrix> vmail fed stats
+online=1 bound=1 auth_ok=1 id=id-c27edb4b-4cf7-4a3b-a878-43fa1d51a0fe domain=dom-vos-a treaty=trty-5e1ed152-b7f9-40f6-8f79-caaca605aff4 tls_ok=263 tls_fail=4 hpke_seal=88 hpke_open=81 hpke_fail=0 shm_maps=197 shm_unmaps=196 outbox_pending=0 outbox_sent=87 offline_flushed=4 inbox=48 dedup=0 auth_denies=22 grants=1 restarts=0 sec=[LOCAL:OK,TLS:OK,HPKE_E2EE:OK,MLS_E2EE:E_NOSYS]
+veltrix> vmail fed send bob S82|SOAK_AB_SECRET_82_048cc7e6
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=89|id=fmsg-b2b3218d-449c-4fa2-8133-5c3501b03193
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S83|SOAK_AB_SECRET_83_25e0d04e
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=90|id=fmsg-75c367d4-8e76-4e4c-898b-ac043c705fe1
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S84|SOAK_AB_SECRET_84_d612fc3f
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=91|id=fmsg-3e77ed92-1aa7-4585-abed-11957727a7d5
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S85|SOAK_AB_SECRET_85_7ad5d914
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=92|id=fmsg-fb0fd3df-1ba2-4822-9ad0-b8ef56886720
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S86|SOAK_AB_SECRET_86_5be351e0
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=93|id=fmsg-398d74db-25dd-489d-a499-d566135eb9fb
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S87|SOAK_AB_SECRET_87_3b76e50a
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=94|id=fmsg-2249a202-2800-4871-9e61-09a24260c519
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S88|SOAK_AB_SECRET_88_398aae38
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=95|id=fmsg-40baa216-c89b-4244-8571-c7d0d550f996
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S89|SOAK_AB_SECRET_89_ce577715
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=96|id=fmsg-76473156-9b53-4aea-be86-e7e03ed77956
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S90|SOAK_AB_SECRET_90_c4ffbb07
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=97|id=fmsg-2f21bd81-47fa-4bd8-8187-b09f0de6a989
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S91|SOAK_AB_SECRET_91_d572e40e
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=98|id=fmsg-90c1a79a-adf2-49fc-a0e8-b3b2ae76642a
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S92|SOAK_AB_SECRET_92_eb4191f7
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=99|id=fmsg-5d11f4b1-b047-42e5-89f0-de7a2503de7f
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S93|SOAK_AB_SECRET_93_249818f1
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=100|id=fmsg-22288016-482b-4afd-897a-da130652b921
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S94|SOAK_AB_SECRET_94_12798089
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=101|id=fmsg-53377660-2633-4ee4-9781-c4d741cec466
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S95|SOAK_AB_SECRET_95_cfa4c428
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=102|id=fmsg-c8ca3fd5-adac-4701-b02f-7f3ff91525f7
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S96|SOAK_AB_SECRET_96_52638d7a
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=103|id=fmsg-992321c1-472f-4b0f-a4aa-7edec92d3c74
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S97|SOAK_AB_SECRET_97_98f7c4b8
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=104|id=fmsg-547fa11b-cdfd-4390-a578-d6285c4a2eb0
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S98|SOAK_AB_SECRET_98_c67183bc
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=105|id=fmsg-7418e222-10e4-446b-ba32-efc60da55135
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S99|SOAK_AB_SECRET_99_1544d5e9
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=106|id=fmsg-512a83fb-260b-46ec-9500-edc2478450da
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S100|SOAK_AB_SECRET_100_28399d47
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=107|id=fmsg-5391f987-ced9-48a7-b454-d140b3fae9dc
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob Off100|SOAK_OFFLINE_100_14bb4d5f
+vmail-fed: [HPKE E2EE] QUEUED_OFFLINE|HPKE E2EE|seq=108
+veltrix> vmail fed flush
+FLUSH|sent=1|pending=0|rejected=0
+veltrix> vmail fed contact bob id-597904e7-9eb0-44e9-bd78-2fa64252a759 dom-peer-b VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU=
+vmail: fed contact failed: permission denied / not logged in
+veltrix> vmail fed send bob S101|SOAK_AB_SECRET_101_b9e7c4d9
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=109|id=fmsg-4cda6d2c-3d2f-47df-8831-1919d1ef37c7
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> mem
+PMM: total=523264 KiB used=10080 KiB free=513184 KiB (pages=128296/130816)
+SHM: objects=0 pages=0 | active procs=12 threads=12
+veltrix> net nstats
+[net] stats socks=0 waiters=0 tcp_tx=3253 tcp_rx=2927 retrans=0 bad=1
+veltrix> vmail fed stats
+online=1 bound=1 auth_ok=1 id=id-c27edb4b-4cf7-4a3b-a878-43fa1d51a0fe domain=dom-vos-a treaty=trty-5e1ed152-b7f9-40f6-8f79-caaca605aff4 tls_ok=326 tls_fail=5 hpke_seal=109 hpke_open=101 hpke_fail=0 shm_maps=243 shm_unmaps=242 outbox_pending=0 outbox_sent=108 offline_flushed=5 inbox=48 dedup=0 auth_denies=22 grants=1 restarts=0 sec=[LOCAL:OK,TLS:OK,HPKE_E2EE:OK,MLS_E2EE:E_NOSYS]
+veltrix> vmail fed send bob S102|SOAK_AB_SECRET_102_16b33c15
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=110|id=fmsg-551e15e7-ca16-48f1-ba86-adbab53b59a5
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S103|SOAK_AB_SECRET_103_ac45fa19
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=111|id=fmsg-945a4669-e457-4125-b62d-5daad0365059
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S104|SOAK_AB_SECRET_104_6d93d3a5
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=112|id=fmsg-25c1477d-4295-424a-8628-6e3312ba8d2c
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S105|SOAK_AB_SECRET_105_d09e98a0
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=113|id=fmsg-478a96b9-2667-4619-b600-5368c74f0da1
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S106|SOAK_AB_SECRET_106_5f8a5c97
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=114|id=fmsg-a96dc118-4116-4ff4-a59a-f41db9bb9a0c
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S107|SOAK_AB_SECRET_107_a619184a
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=115|id=fmsg-8a055e96-ed3a-426d-a873-bd2a3736bbbc
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S108|SOAK_AB_SECRET_108_a65bdc21
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=116|id=fmsg-485e58d6-a5f9-4979-afe3-941b14d2bddf
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S109|SOAK_AB_SECRET_109_38b6e933
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=117|id=fmsg-1acc5375-6b51-477b-8e6e-a3e063487790
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S110|SOAK_AB_SECRET_110_692417c5
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=118|id=fmsg-65c55b80-f919-425f-a5b1-f2179efb1d96
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S111|SOAK_AB_SECRET_111_40886053
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=119|id=fmsg-e757a0cd-07d4-4c73-927d-bedff4ddcedd
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S112|SOAK_AB_SECRET_112_312c570d
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=120|id=fmsg-a2f5974a-24be-4304-bfa3-4e91f2bc2ace
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S113|SOAK_AB_SECRET_113_cfc84404
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=121|id=fmsg-54c09f83-986d-4cbe-8499-6618c0016d38
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S114|SOAK_AB_SECRET_114_30387960
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=122|id=fmsg-bfdb2bb8-94ab-4722-8ab4-4703d8aad1a5
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S115|SOAK_AB_SECRET_115_a3d4b8d8
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=123|id=fmsg-b75b1de6-1919-4001-aa28-f5008b5a6af3
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S116|SOAK_AB_SECRET_116_c1ae27d1
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=124|id=fmsg-784a9118-5869-4692-857e-e57ae9ef1dbe
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S117|SOAK_AB_SECRET_117_f12761d8
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=125|id=fmsg-7f16f035-1cd8-4dcc-b603-72f66ac5b48b
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S118|SOAK_AB_SECRET_118_576866cc
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=126|id=fmsg-8b91e58e-f0a0-439e-9f4e-b17759adad2d
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S119|SOAK_AB_SECRET_119_0fc27abf
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=127|id=fmsg-844da452-3631-4d3c-a179-6ee385aa3d02
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S120|SOAK_AB_SECRET_120_37c9aef7
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=128|id=fmsg-975ef870-37fd-4df8-9e9b-89e7056fdc64
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob Off120|SOAK_OFFLINE_120_20f0567b
+vmail-fed: [HPKE E2EE] QUEUED_OFFLINE|HPKE E2EE|seq=129
+veltrix> vmail fed flush
+FLUSH|sent=1|pending=0|rejected=0
+veltrix> vmail fed contact bob id-597904e7-9eb0-44e9-bd78-2fa64252a759 dom-peer-b VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU=
+vmail: fed contact failed: permission denied / not logged in
+veltrix> vmail fed agent-test bob Ag120|SOAK_AGENT_120_77250062
+[u_fed_agent] PASS default_deny_isolation_and_vfs_acl pid=18
+[u_fed_agent] send_1=SENT|HPKE E2EE|seq=130|id=fmsg-5b165f81-9457-4a6d-b19e-3c5cf1214ce4
+[u_fed_agent] PASS multi_app_scoped_grant_and_quota
+vmail-fed: agent-test grant_rc=0 pid=18 exit=0 faulted=0
+veltrix> mem
+PMM: total=523264 KiB used=10080 KiB free=513184 KiB (pages=128296/130816)
+SHM: objects=0 pages=0 | active procs=12 threads=12
+veltrix> net nstats
+[net] stats socks=0 waiters=0 tcp_tx=3862 tcp_rx=3475 retrans=0 bad=1
+veltrix> vmail fed stats
+online=1 bound=1 auth_ok=1 id=id-c27edb4b-4cf7-4a3b-a878-43fa1d51a0fe domain=dom-vos-a treaty=trty-5e1ed152-b7f9-40f6-8f79-caaca605aff4 tls_ok=387 tls_fail=6 hpke_seal=130 hpke_open=120 hpke_fail=0 shm_maps=290 shm_unmaps=289 outbox_pending=0 outbox_sent=129 offline_flushed=6 inbox=48 dedup=0 auth_denies=33 grants=1 restarts=0 sec=[LOCAL:OK,TLS:OK,HPKE_E2EE:OK,MLS_E2EE:E_NOSYS]
+veltrix> vmail fed send bob S121|SOAK_AB_SECRET_121_616852cf
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=131|id=fmsg-a07cac5d-7437-44ac-8608-52b87a952b7a
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S122|SOAK_AB_SECRET_122_d7a4e4fa
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=132|id=fmsg-a4c194ed-5eec-470e-b603-13cc5528a28f
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S123|SOAK_AB_SECRET_123_2bccbbd4
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=133|id=fmsg-fda02128-fa57-4fa1-ac49-5e2c13332efe
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S124|SOAK_AB_SECRET_124_26a33bfc
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=134|id=fmsg-db16524d-a514-42db-8f56-e6816fe38222
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S125|SOAK_AB_SECRET_125_dd3399e4
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=135|id=fmsg-34ed78a3-56ae-4d38-bdc2-fe7ed1e7764e
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S126|SOAK_AB_SECRET_126_fb5758e0
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=136|id=fmsg-b11b47d1-1285-46b2-bc48-400cfacd4a90
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S127|SOAK_AB_SECRET_127_87f8b492
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=137|id=fmsg-343e6b04-bec9-4eb4-8601-cc80c8018f5f
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S128|SOAK_AB_SECRET_128_d7f344a3
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=138|id=fmsg-a2adc84c-d0a8-4d25-9ab0-540e52455c8c
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S129|SOAK_AB_SECRET_129_e17cde04
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=139|id=fmsg-577067bb-e0b8-43b0-b488-79fb4e171946
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S130|SOAK_AB_SECRET_130_6fb4ea04
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=140|id=fmsg-9d6d39fd-96a4-4d15-afa8-79e64a7dac8a
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S131|SOAK_AB_SECRET_131_309b453c
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=141|id=fmsg-71880ae7-a322-4993-8ef5-e44c52874ce8
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S132|SOAK_AB_SECRET_132_f49fdd64
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=142|id=fmsg-c058ed1b-109e-4bdf-8a93-b0dc4c16532b
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S133|SOAK_AB_SECRET_133_9f4c784a
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=143|id=fmsg-2e44b682-9772-4412-b798-88453ad718a0
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S134|SOAK_AB_SECRET_134_1fafadf1
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=144|id=fmsg-66012ebe-8202-41ed-8d71-e71743ff11d4
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S135|SOAK_AB_SECRET_135_6d389f5d
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=145|id=fmsg-8aeb322d-31b2-4da0-8ba9-121becdf04b0
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S136|SOAK_AB_SECRET_136_ac6f7e94
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=146|id=fmsg-e65656ba-abd0-4f7b-9daa-ddc004b10426
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S137|SOAK_AB_SECRET_137_fda843b2
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=147|id=fmsg-555bc24a-e2de-4310-96af-9ce2c57467ad
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S138|SOAK_AB_SECRET_138_7941c37f
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=148|id=fmsg-30041d9a-51cd-4964-88b4-556dc600e50b
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S139|SOAK_AB_SECRET_139_88b26e6f
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=149|id=fmsg-aa0e6017-0e8a-4239-81f6-1b1e7fa219c2
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S140|SOAK_AB_SECRET_140_bd30cf07
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=150|id=fmsg-ccd8dfeb-b8f7-46be-b5ea-9975b8e6eef9
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob Off140|SOAK_OFFLINE_140_d161a6be
+vmail-fed: [HPKE E2EE] QUEUED_OFFLINE|HPKE E2EE|seq=151
+veltrix> vmail fed flush
+FLUSH|sent=1|pending=0|rejected=0
+veltrix> vmail fed contact bob id-597904e7-9eb0-44e9-bd78-2fa64252a759 dom-peer-b VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU=
+vmail: fed contact failed: permission denied / not logged in
+veltrix> mem
+PMM: total=523264 KiB used=10080 KiB free=513184 KiB (pages=128296/130816)
+SHM: objects=0 pages=0 | active procs=12 threads=12
+veltrix> net nstats
+[net] stats socks=0 waiters=0 tcp_tx=4491 tcp_rx=4041 retrans=0 bad=1
+veltrix> vmail fed stats
+online=1 bound=1 auth_ok=1 id=id-c27edb4b-4cf7-4a3b-a878-43fa1d51a0fe domain=dom-vos-a treaty=trty-5e1ed152-b7f9-40f6-8f79-caaca605aff4 tls_ok=450 tls_fail=7 hpke_seal=151 hpke_open=140 hpke_fail=0 shm_maps=336 shm_unmaps=335 outbox_pending=0 outbox_sent=150 offline_flushed=7 inbox=48 dedup=0 auth_denies=33 grants=1 restarts=0 sec=[LOCAL:OK,TLS:OK,HPKE_E2EE:OK,MLS_E2EE:E_NOSYS]
+veltrix> vmail fed send bob S141|SOAK_AB_SECRET_141_bda44f1c
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=152|id=fmsg-fc1b1770-f37a-478e-8ce8-d9988c3e7a70
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S142|SOAK_AB_SECRET_142_fe1dcce1
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=153|id=fmsg-2d362fa0-3dcd-432d-a9c3-d93f07b797b4
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S143|SOAK_AB_SECRET_143_0415c2ba
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=154|id=fmsg-0c1fa5ae-8764-48b1-9e45-907970dde482
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S144|SOAK_AB_SECRET_144_d0bb9ebd
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=155|id=fmsg-fb7cccc6-6b3c-4085-bf3f-595f379ed281
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S145|SOAK_AB_SECRET_145_af86cbb1
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=156|id=fmsg-93486073-6f46-42a7-b763-c12a534da444
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S146|SOAK_AB_SECRET_146_bd9f2626
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=157|id=fmsg-7115fdb5-46b0-41d0-adda-3b4189ebdad6
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S147|SOAK_AB_SECRET_147_8212515e
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=158|id=fmsg-9bd5dfa1-5b74-4b7e-98b0-5417d39069c4
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S148|SOAK_AB_SECRET_148_fcb61607
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=159|id=fmsg-6387e0bd-2a59-4e23-acaa-0074995e6abe
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S149|SOAK_AB_SECRET_149_52bf9429
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=160|id=fmsg-fe24df6a-f6b9-4136-bd7e-2739cb0fdb91
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S150|SOAK_AB_SECRET_150_70000d05
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=161|id=fmsg-8766669e-44e0-4141-b616-d2dd2c275a5e
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S151|SOAK_AB_SECRET_151_8d9fec00
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=162|id=fmsg-4ea85202-163e-4e07-9a69-e1cab9e3e5a4
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S152|SOAK_AB_SECRET_152_6e1787b4
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=163|id=fmsg-e88d108c-28c6-43f9-b50a-ff276f822715
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S153|SOAK_AB_SECRET_153_8743f185
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=164|id=fmsg-d290edff-74b9-49ef-8737-9658454f71da
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S154|SOAK_AB_SECRET_154_9a2f5dc8
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=165|id=fmsg-cbbc6202-0d52-4d65-addf-776c37c596af
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S155|SOAK_AB_SECRET_155_5099e153
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=166|id=fmsg-cc61915b-3cb0-4527-83d8-822005628e78
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S156|SOAK_AB_SECRET_156_cfd9ff51
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=167|id=fmsg-d65d9736-67a9-4171-8a20-fbd69822a1f8
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S157|SOAK_AB_SECRET_157_51618d23
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=168|id=fmsg-8838f7ad-dce9-4673-a191-1685bef133c2
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S158|SOAK_AB_SECRET_158_fe64115d
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=169|id=fmsg-be53a3b0-26ba-4d05-acaa-d66fb40261a9
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S159|SOAK_AB_SECRET_159_2a6ca004
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=170|id=fmsg-24038526-55a5-4d02-b532-15166173919f
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S160|SOAK_AB_SECRET_160_d78ec77a
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=171|id=fmsg-65c5e423-f50d-440c-918d-fcd6dfb5d4ae
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob Off160|SOAK_OFFLINE_160_7419d3cf
+vmail-fed: [HPKE E2EE] QUEUED_OFFLINE|HPKE E2EE|seq=172
+veltrix> vmail fed flush
+FLUSH|sent=1|pending=0|rejected=0
+veltrix> vmail fed contact bob id-597904e7-9eb0-44e9-bd78-2fa64252a759 dom-peer-b VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU=
+vmail: fed contact failed: permission denied / not logged in
+veltrix> vmail fed agent-test bob Ag160|SOAK_AGENT_160_89966020
+[u_fed_agent] PASS default_deny_isolation_and_vfs_acl pid=19
+[u_fed_agent] send_1=SENT|HPKE E2EE|seq=173|id=fmsg-f842d835-43ce-4e9d-90a3-fa39ed78ee66
+[u_fed_agent] PASS multi_app_scoped_grant_and_quota
+vmail-fed: agent-test grant_rc=0 pid=19 exit=0 faulted=0
+veltrix> mem
+PMM: total=523264 KiB used=10080 KiB free=513184 KiB (pages=128296/130816)
+SHM: objects=0 pages=0 | active procs=12 threads=12
+veltrix> net nstats
+[net] stats socks=0 waiters=0 tcp_tx=5130 tcp_rx=4616 retrans=0 bad=1
+veltrix> vmail fed stats
+online=1 bound=1 auth_ok=1 id=id-c27edb4b-4cf7-4a3b-a878-43fa1d51a0fe domain=dom-vos-a treaty=trty-5e1ed152-b7f9-40f6-8f79-caaca605aff4 tls_ok=514 tls_fail=8 hpke_seal=173 hpke_open=160 hpke_fail=0 shm_maps=385 shm_unmaps=384 outbox_pending=0 outbox_sent=172 offline_flushed=8 inbox=48 dedup=0 auth_denies=44 grants=1 restarts=0 sec=[LOCAL:OK,TLS:OK,HPKE_E2EE:OK,MLS_E2EE:E_NOSYS]
+veltrix> vmail fed send bob S161|SOAK_AB_SECRET_161_189e8bd9
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=174|id=fmsg-ba88ecb4-0db8-416c-88cb-92f4b9aa3f93
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S162|SOAK_AB_SECRET_162_9467d286
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=175|id=fmsg-7df9020e-7da7-46a6-b936-3ed1b32812b7
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S163|SOAK_AB_SECRET_163_cbe4e4c6
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=176|id=fmsg-8b1dd6a3-d6c2-4538-b317-dd8deeca0e06
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S164|SOAK_AB_SECRET_164_2d2fc004
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=177|id=fmsg-4a2b8041-c79f-4749-ab42-2790c65d3696
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S165|SOAK_AB_SECRET_165_93ef93a0
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=178|id=fmsg-b79884b5-325f-4d16-ad95-0554731fc1db
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S166|SOAK_AB_SECRET_166_01cfe29e
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=179|id=fmsg-cf84886a-f279-4c9f-b3ea-4800bc5921b0
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S167|SOAK_AB_SECRET_167_4d8f66e7
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=180|id=fmsg-9020ed5a-fe04-49ec-ad4b-16f6eddafb56
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S168|SOAK_AB_SECRET_168_9d231c5e
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=181|id=fmsg-872bcdbc-d955-4f00-bc43-f3b355c8c25d
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S169|SOAK_AB_SECRET_169_ac602158
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=182|id=fmsg-66b2f1d6-a641-4327-b64d-c8db949a7771
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S170|SOAK_AB_SECRET_170_ff61e551
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=183|id=fmsg-23a19904-0558-4337-b9b4-60ac319abf6f
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S171|SOAK_AB_SECRET_171_808b8eaf
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=184|id=fmsg-b59bf4f9-0b4e-430e-81e8-dbc5f689040b
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S172|SOAK_AB_SECRET_172_cb674f3e
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=185|id=fmsg-b8cd1f43-23ac-4595-99d7-e64c5da56558
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S173|SOAK_AB_SECRET_173_1c1f4144
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=186|id=fmsg-f678192a-4c7c-4d18-82b2-f6e4753b8bf6
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S174|SOAK_AB_SECRET_174_3be1542d
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=187|id=fmsg-4cf1532d-5e60-428b-bbbb-745d386e0b90
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S175|SOAK_AB_SECRET_175_a67e4216
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=188|id=fmsg-8abe7f72-3abd-4f64-bd8e-44e6ee2f476c
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S176|SOAK_AB_SECRET_176_86ac07d6
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=189|id=fmsg-7a325532-b8e5-4272-b360-cde1debcb94c
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S177|SOAK_AB_SECRET_177_6d7061e4
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=190|id=fmsg-728f5512-436c-4ccd-8e04-85ce82960372
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S178|SOAK_AB_SECRET_178_5a719dac
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=191|id=fmsg-f15fe5b5-9fe1-4d43-8c9c-79eaef77c1cd
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S179|SOAK_AB_SECRET_179_b00f6ad1
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=192|id=fmsg-2ad08fd2-a386-4267-81f5-2264a1c9c30d
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S180|SOAK_AB_SECRET_180_ac61141b
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=193|id=fmsg-9ccf2236-6865-432b-acc3-f6c39c2f545b
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob Off180|SOAK_OFFLINE_180_c53f5103
+vmail-fed: [HPKE E2EE] QUEUED_OFFLINE|HPKE E2EE|seq=194
+veltrix> vmail fed flush
+FLUSH|sent=1|pending=0|rejected=0
+veltrix> vmail fed contact bob id-597904e7-9eb0-44e9-bd78-2fa64252a759 dom-peer-b VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU=
+vmail: fed contact failed: permission denied / not logged in
+veltrix> mem
+PMM: total=523264 KiB used=10080 KiB free=513184 KiB (pages=128296/130816)
+SHM: objects=0 pages=0 | active procs=12 threads=12
+veltrix> net nstats
+[net] stats socks=0 waiters=0 tcp_tx=5760 tcp_rx=5183 retrans=0 bad=1
+veltrix> vmail fed stats
+online=1 bound=1 auth_ok=1 id=id-c27edb4b-4cf7-4a3b-a878-43fa1d51a0fe domain=dom-vos-a treaty=trty-5e1ed152-b7f9-40f6-8f79-caaca605aff4 tls_ok=577 tls_fail=9 hpke_seal=194 hpke_open=180 hpke_fail=0 shm_maps=431 shm_unmaps=430 outbox_pending=0 outbox_sent=193 offline_flushed=9 inbox=48 dedup=0 auth_denies=44 grants=1 restarts=0 sec=[LOCAL:OK,TLS:OK,HPKE_E2EE:OK,MLS_E2EE:E_NOSYS]
+veltrix> vmail fed send bob S181|SOAK_AB_SECRET_181_4fd54779
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=195|id=fmsg-8113870b-1f6d-4114-955f-3d92b7c5c733
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S182|SOAK_AB_SECRET_182_84e185e1
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=196|id=fmsg-786a75cd-5598-4dcc-b481-70a79b42e387
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S183|SOAK_AB_SECRET_183_b939c4e6
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=197|id=fmsg-68f52d91-694b-42c9-9501-24054152e5cd
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S184|SOAK_AB_SECRET_184_2dadbc6f
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=198|id=fmsg-9c72f949-3ff8-4a08-bf76-50c10e48228f
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S185|SOAK_AB_SECRET_185_8ae1a575
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=199|id=fmsg-e763e3e4-5193-42f2-bb68-8cdc0023ee3a
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S186|SOAK_AB_SECRET_186_bcc933b9
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=200|id=fmsg-41514952-11c3-4938-a8ca-6fcd76eefa79
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S187|SOAK_AB_SECRET_187_19d72d35
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=201|id=fmsg-4611a55c-44f9-4a53-8eef-c497266e9fcb
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S188|SOAK_AB_SECRET_188_16c53d87
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=202|id=fmsg-5a842c5c-b2b6-4f31-a021-cef06c77732b
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S189|SOAK_AB_SECRET_189_5a20b270
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=203|id=fmsg-03bf214a-5fd1-4dcd-9d6f-a2f1586dfced
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S190|SOAK_AB_SECRET_190_5865703c
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=204|id=fmsg-ee8701fd-1332-4d4c-b61a-0f4c913ce0a4
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S191|SOAK_AB_SECRET_191_cec75a51
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=205|id=fmsg-1607db4e-9ee8-4889-8750-b92872a1d919
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S192|SOAK_AB_SECRET_192_62f44d51
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=206|id=fmsg-7cfb10ff-240f-4e29-9816-5c447823f2ef
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S193|SOAK_AB_SECRET_193_bb34bc3f
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=207|id=fmsg-ec7101b4-13c1-42e6-8a76-7b7c72476b94
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S194|SOAK_AB_SECRET_194_7b83225a
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=208|id=fmsg-cbcf49f3-6a2d-4ab2-9966-e4039527ea21
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S195|SOAK_AB_SECRET_195_1aa97c53
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=209|id=fmsg-b3712a9c-91bf-4620-aac6-41c1970a6df0
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S196|SOAK_AB_SECRET_196_4a1e4aa6
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=210|id=fmsg-9a039d2a-bde1-43ed-abbe-143fac754e5f
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S197|SOAK_AB_SECRET_197_51588850
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=211|id=fmsg-8608bfeb-8f9e-4ee9-8845-3960c4297d1f
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S198|SOAK_AB_SECRET_198_db450356
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=212|id=fmsg-913b3ab0-cf5f-4d2b-abc6-00b1fc9351a2
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S199|SOAK_AB_SECRET_199_3197be5a
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=213|id=fmsg-ac0fad2f-8500-402f-a3e5-c846848ad9b7
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S200|SOAK_AB_SECRET_200_82701ade
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=214|id=fmsg-4ddd9294-6973-40b5-803f-d29dff78d5e8
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob Off200|SOAK_OFFLINE_200_c6ea717b
+vmail-fed: [HPKE E2EE] QUEUED_OFFLINE|HPKE E2EE|seq=215
+veltrix> vmail fed flush
+FLUSH|sent=1|pending=0|rejected=0
+veltrix> vmail fed contact bob id-597904e7-9eb0-44e9-bd78-2fa64252a759 dom-peer-b VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU=
+vmail: fed contact failed: permission denied / not logged in
+veltrix> vmail fed agent-test bob Ag200|SOAK_AGENT_200_6bceaca2
+[u_fed_agent] PASS default_deny_isolation_and_vfs_acl pid=20
+[u_fed_agent] send_1=SENT|HPKE E2EE|seq=216|id=fmsg-835cb8fb-5331-4080-8ec9-b99aed16e1b0
+[u_fed_agent] PASS multi_app_scoped_grant_and_quota
+vmail-fed: agent-test grant_rc=0 pid=20 exit=0 faulted=0
+veltrix> mem
+PMM: total=523264 KiB used=10080 KiB free=513184 KiB (pages=128296/130816)
+SHM: objects=0 pages=0 | active procs=12 threads=12
+veltrix> net nstats
+[net] stats socks=0 waiters=0 tcp_tx=6399 tcp_rx=5758 retrans=0 bad=2
+veltrix> vmail fed stats
+online=1 bound=1 auth_ok=1 id=id-c27edb4b-4cf7-4a3b-a878-43fa1d51a0fe domain=dom-vos-a treaty=trty-5e1ed152-b7f9-40f6-8f79-caaca605aff4 tls_ok=641 tls_fail=10 hpke_seal=216 hpke_open=200 hpke_fail=0 shm_maps=480 shm_unmaps=479 outbox_pending=0 outbox_sent=215 offline_flushed=10 inbox=48 dedup=0 auth_denies=55 grants=1 restarts=0 sec=[LOCAL:OK,TLS:OK,HPKE_E2EE:OK,MLS_E2EE:E_NOSYS]
+veltrix> vmail fed send bob S201|SOAK_AB_SECRET_201_ba521eeb
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=217|id=fmsg-3865990f-556a-4c75-aefb-b5b2f1f60e79
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S202|SOAK_AB_SECRET_202_261c3cb4
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=218|id=fmsg-158362d6-70da-43d7-9bce-c1d5ee8c6d55
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S203|SOAK_AB_SECRET_203_6ab4163e
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=219|id=fmsg-b1a4c8ec-204d-428a-8b9f-b863a5a78f9c
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S204|SOAK_AB_SECRET_204_420a47f1
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=220|id=fmsg-f873b9c4-6665-466a-b553-f06596d5952d
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S205|SOAK_AB_SECRET_205_d5b6af20
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=221|id=fmsg-37c602c0-ac4e-4bf5-9566-24c2b18d6e82
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S206|SOAK_AB_SECRET_206_5c437433
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=222|id=fmsg-2d6a3584-6851-4811-8cbb-ec96f0c54cc5
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S207|SOAK_AB_SECRET_207_37a234bc
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=223|id=fmsg-283e3c76-66ab-454e-8795-4c1b9404c1ce
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S208|SOAK_AB_SECRET_208_e344c36e
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=224|id=fmsg-c3f9d999-1ada-4485-b1fe-0e39960ceeba
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S209|SOAK_AB_SECRET_209_f47dcd5b
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=225|id=fmsg-472afe6e-3080-4350-88cd-8484733ff8fc
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S210|SOAK_AB_SECRET_210_1a4b3749
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=226|id=fmsg-92fafffd-c815-4a97-abde-93e58ee5a377
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S211|SOAK_AB_SECRET_211_2b446c30
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=227|id=fmsg-24f2e134-c695-4846-87d3-ad12280eb101
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S212|SOAK_AB_SECRET_212_83d85bba
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=228|id=fmsg-87485ab7-b0f3-4286-aa8c-bd4d82b1147d
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S213|SOAK_AB_SECRET_213_0e7b3675
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=229|id=fmsg-5821883b-9296-4800-9312-c121b7f44e1c
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S214|SOAK_AB_SECRET_214_8bfc05dd
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=230|id=fmsg-1e700732-a075-4217-903b-0b66441a5434
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S215|SOAK_AB_SECRET_215_339bed9f
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=231|id=fmsg-417d838f-ef09-48d2-ae9b-f5118bf0de01
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S216|SOAK_AB_SECRET_216_697f4a70
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=232|id=fmsg-3e2baf5e-ad9f-4702-8f27-f1cc4b35432f
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S217|SOAK_AB_SECRET_217_ed544591
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=233|id=fmsg-5509587b-d11b-4eea-8c43-061e26a23ad7
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S218|SOAK_AB_SECRET_218_f57d0ae2
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=234|id=fmsg-a77a1483-878c-4cad-8176-f37e55967f4c
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S219|SOAK_AB_SECRET_219_c10f6b76
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=235|id=fmsg-2b522c01-b948-4f86-a6f4-5097510fead0
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S220|SOAK_AB_SECRET_220_e53c3efa
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=236|id=fmsg-d1598c30-d736-4e3b-a1c7-1d7c8126cc31
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob Off220|SOAK_OFFLINE_220_f5fceeb8
+vmail-fed: [HPKE E2EE] QUEUED_OFFLINE|HPKE E2EE|seq=237
+veltrix> vmail fed flush
+FLUSH|sent=1|pending=0|rejected=0
+veltrix> vmail fed contact bob id-597904e7-9eb0-44e9-bd78-2fa64252a759 dom-peer-b VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU=
+vmail: fed contact failed: permission denied / not logged in
+veltrix> mem
+PMM: total=523264 KiB used=10080 KiB free=513184 KiB (pages=128296/130816)
+SHM: objects=0 pages=0 | active procs=12 threads=12
+veltrix> net nstats
+[net] stats socks=0 waiters=0 tcp_tx=7029 tcp_rx=6325 retrans=0 bad=2
+veltrix> vmail fed stats
+online=1 bound=1 auth_ok=1 id=id-c27edb4b-4cf7-4a3b-a878-43fa1d51a0fe domain=dom-vos-a treaty=trty-5e1ed152-b7f9-40f6-8f79-caaca605aff4 tls_ok=704 tls_fail=11 hpke_seal=237 hpke_open=220 hpke_fail=0 shm_maps=526 shm_unmaps=525 outbox_pending=0 outbox_sent=236 offline_flushed=11 inbox=48 dedup=0 auth_denies=55 grants=1 restarts=0 sec=[LOCAL:OK,TLS:OK,HPKE_E2EE:OK,MLS_E2EE:E_NOSYS]
+veltrix> vmail fed send bob S221|SOAK_AB_SECRET_221_17fffeed
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=238|id=fmsg-ded7908a-3122-4fdf-9753-edbffb1779cc
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S222|SOAK_AB_SECRET_222_db98f791
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=239|id=fmsg-40da7e4c-d10d-4227-b9b6-a54849c388ab
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S223|SOAK_AB_SECRET_223_2bad621f
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=240|id=fmsg-62aad5c2-d986-4ea3-b8ea-996df03eae10
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S224|SOAK_AB_SECRET_224_07451024
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=241|id=fmsg-e57a4b42-15ea-4d28-843f-ac15d00a73db
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S225|SOAK_AB_SECRET_225_8b29beb6
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=242|id=fmsg-82b4ec0d-f97c-4e95-bd0c-c02f68e1910e
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S226|SOAK_AB_SECRET_226_f4439bc7
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=243|id=fmsg-71331b6d-cf09-42a5-affd-927165484d68
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S227|SOAK_AB_SECRET_227_235107d4
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=244|id=fmsg-3707d126-cd15-464f-ae30-d44625abbc54
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S228|SOAK_AB_SECRET_228_abc16072
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=245|id=fmsg-23a6a84a-e8e9-4adb-a193-9e2d258b8a08
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S229|SOAK_AB_SECRET_229_e73ae557
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=246|id=fmsg-dc1a607e-e448-4ce7-887a-0126cc4d8f1c
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S230|SOAK_AB_SECRET_230_b027721e
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=247|id=fmsg-21635de3-673e-4ca6-8439-08527aafc431
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S231|SOAK_AB_SECRET_231_0e6f2ae2
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=248|id=fmsg-e5178713-f158-422a-9336-50bb9d3ecde4
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S232|SOAK_AB_SECRET_232_1ddc2d85
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=249|id=fmsg-09f1e89e-4206-4d61-91bd-52bbc37d6fc0
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S233|SOAK_AB_SECRET_233_776f7c4b
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=250|id=fmsg-5471c7ad-66ac-4916-aa6b-40de5ee76613
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S234|SOAK_AB_SECRET_234_9522915a
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=251|id=fmsg-ae360649-6aa2-4510-bd3a-46410fc0b359
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S235|SOAK_AB_SECRET_235_5b6f64cb
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=252|id=fmsg-3101bf1c-565a-4a56-a802-bbbaf245d25b
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S236|SOAK_AB_SECRET_236_6513378e
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=253|id=fmsg-85cc237c-5d6a-43ff-8daa-e5a9468e92a4
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S237|SOAK_AB_SECRET_237_22fa7ad3
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=254|id=fmsg-500d2f48-3f7e-489f-939a-519c53191166
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S238|SOAK_AB_SECRET_238_9d59fee9
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=255|id=fmsg-fb0d5962-c139-4d5a-9d14-8fc25b63f32c
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S239|SOAK_AB_SECRET_239_ebce247b
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=256|id=fmsg-292fa778-57fe-4153-bdb2-1666adb67e84
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S240|SOAK_AB_SECRET_240_8efa8784
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=257|id=fmsg-b42c49c3-01fb-46c0-aee2-91a6f79ab0d5
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob Off240|SOAK_OFFLINE_240_1552597a
+vmail-fed: [HPKE E2EE] QUEUED_OFFLINE|HPKE E2EE|seq=258
+veltrix> vmail fed flush
+FLUSH|sent=1|pending=0|rejected=0
+veltrix> vmail fed contact bob id-597904e7-9eb0-44e9-bd78-2fa64252a759 dom-peer-b VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU=
+vmail: fed contact failed: permission denied / not logged in
+veltrix> vmail fed agent-test bob Ag240|SOAK_AGENT_240_c3948e16
+[u_fed_agent] PASS default_deny_isolation_and_vfs_acl pid=21
+[u_fed_agent] send_1=SENT|HPKE E2EE|seq=259|id=fmsg-94224197-a715-4643-a943-48fe9b55f6f4
+[u_fed_agent] PASS multi_app_scoped_grant_and_quota
+vmail-fed: agent-test grant_rc=0 pid=21 exit=0 faulted=0
+veltrix> mem
+PMM: total=523264 KiB used=10080 KiB free=513184 KiB (pages=128296/130816)
+SHM: objects=0 pages=0 | active procs=12 threads=12
+veltrix> net nstats
+[net] stats socks=0 waiters=0 tcp_tx=7668 tcp_rx=6900 retrans=0 bad=2
+veltrix> vmail fed stats
+online=1 bound=1 auth_ok=1 id=id-c27edb4b-4cf7-4a3b-a878-43fa1d51a0fe domain=dom-vos-a treaty=trty-5e1ed152-b7f9-40f6-8f79-caaca605aff4 tls_ok=768 tls_fail=12 hpke_seal=259 hpke_open=240 hpke_fail=0 shm_maps=575 shm_unmaps=574 outbox_pending=0 outbox_sent=258 offline_flushed=12 inbox=48 dedup=0 auth_denies=66 grants=1 restarts=0 sec=[LOCAL:OK,TLS:OK,HPKE_E2EE:OK,MLS_E2EE:E_NOSYS]
+veltrix> vmail fed send bob S241|SOAK_AB_SECRET_241_23cba471
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=260|id=fmsg-70dd87ac-c81d-45c5-bec4-2c2ecbb67fda
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S242|SOAK_AB_SECRET_242_eecd2d60
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=261|id=fmsg-b52ad41c-5240-4754-bd9b-a23787e37e43
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S243|SOAK_AB_SECRET_243_f68fd0be
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=262|id=fmsg-505169d1-f548-4cbb-baec-1c18f3e37f6e
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S244|SOAK_AB_SECRET_244_b0ed2e44
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=263|id=fmsg-91ecafa0-ff37-4abf-83f1-619c0c1dd62b
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S245|SOAK_AB_SECRET_245_8245e974
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=264|id=fmsg-07e87665-abd7-4b36-8cb7-dbe826e4da06
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S246|SOAK_AB_SECRET_246_c82c32cd
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=265|id=fmsg-6bde3a1f-b47f-48d2-ac06-221e1009d944
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S247|SOAK_AB_SECRET_247_0962a355
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=266|id=fmsg-a189a5f9-a4c5-48cb-9449-f3ffa0ee2ae8
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S248|SOAK_AB_SECRET_248_00f23185
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=267|id=fmsg-0e60e54f-31c7-41aa-9e2f-b5f5d51c53a6
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S249|SOAK_AB_SECRET_249_c118e022
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=268|id=fmsg-dfba28bc-188c-4b82-ae15-2a348b3edd6f
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S250|SOAK_AB_SECRET_250_ceab4ffe
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=269|id=fmsg-52068d64-6441-4e7d-be1f-786ba67f87f5
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S251|SOAK_AB_SECRET_251_2d0a3fdb
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=270|id=fmsg-30650258-dac0-4b4e-87b6-1253a180ba44
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S252|SOAK_AB_SECRET_252_e68a2f6e
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=271|id=fmsg-f73edfb1-d747-4894-a02c-a51ff54f327d
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S253|SOAK_AB_SECRET_253_0fd5b084
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=272|id=fmsg-ad6dfee4-9334-430a-988c-dbbf9d99b18d
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S254|SOAK_AB_SECRET_254_859bea87
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=273|id=fmsg-3767b5cf-c990-4e21-9a54-e546db6bdd85
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S255|SOAK_AB_SECRET_255_3229ca65
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=274|id=fmsg-affa10ee-632c-4150-895a-74e4b65a2830
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S256|SOAK_AB_SECRET_256_c6ed618d
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=275|id=fmsg-33cc2f79-d7b3-42c3-9956-b8cf171c994b
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S257|SOAK_AB_SECRET_257_e5330fc2
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=276|id=fmsg-db207717-efb2-47bc-9861-d6967ae1eee2
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S258|SOAK_AB_SECRET_258_c01c0558
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=277|id=fmsg-91cb5fb5-0185-47a2-ab66-4a43afb2d1db
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S259|SOAK_AB_SECRET_259_220c42c6
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=278|id=fmsg-669ca9ea-5ddc-4123-aba9-c11bcb7b2736
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S260|SOAK_AB_SECRET_260_47579c99
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=279|id=fmsg-738c3757-4bc7-40db-a9b0-7d1e79133d1b
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob Off260|SOAK_OFFLINE_260_857532b2
+vmail-fed: [HPKE E2EE] QUEUED_OFFLINE|HPKE E2EE|seq=280
+veltrix> vmail fed flush
+FLUSH|sent=1|pending=0|rejected=0
+veltrix> vmail fed contact bob id-597904e7-9eb0-44e9-bd78-2fa64252a759 dom-peer-b VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU=
+vmail: fed contact failed: permission denied / not logged in
+veltrix> mem
+PMM: total=523264 KiB used=10080 KiB free=513184 KiB (pages=128296/130816)
+SHM: objects=0 pages=0 | active procs=12 threads=12
+veltrix> net nstats
+[net] stats socks=0 waiters=0 tcp_tx=8298 tcp_rx=7467 retrans=0 bad=2
+veltrix> vmail fed stats
+online=1 bound=1 auth_ok=1 id=id-c27edb4b-4cf7-4a3b-a878-43fa1d51a0fe domain=dom-vos-a treaty=trty-5e1ed152-b7f9-40f6-8f79-caaca605aff4 tls_ok=831 tls_fail=13 hpke_seal=280 hpke_open=260 hpke_fail=0 shm_maps=621 shm_unmaps=620 outbox_pending=0 outbox_sent=279 offline_flushed=13 inbox=48 dedup=0 auth_denies=66 grants=1 restarts=0 sec=[LOCAL:OK,TLS:OK,HPKE_E2EE:OK,MLS_E2EE:E_NOSYS]
+veltrix> vmail fed send bob S261|SOAK_AB_SECRET_261_bb9b85b8
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=281|id=fmsg-823bd3fc-e506-4814-a12d-0058e10579e0
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S262|SOAK_AB_SECRET_262_80eec7f8
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=282|id=fmsg-e3b9004f-d524-453f-afd5-f71573e6d132
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S263|SOAK_AB_SECRET_263_9a7263a8
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=283|id=fmsg-960b0c8e-60c8-42eb-bf53-e07865849352
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S264|SOAK_AB_SECRET_264_729891a9
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=284|id=fmsg-cdb6357c-d47e-444b-a6fa-8eb81ec70ea8
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S265|SOAK_AB_SECRET_265_3c96e70e
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=285|id=fmsg-3d205a9f-ae37-4859-bcce-251b53ad0472
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S266|SOAK_AB_SECRET_266_3512908a
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=286|id=fmsg-8faf5282-777b-40fa-b2f8-47587b1ae07e
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S267|SOAK_AB_SECRET_267_eb6f4924
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=287|id=fmsg-9b975f45-7f2c-4a64-bd82-27d5a23e223f
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S268|SOAK_AB_SECRET_268_e4e7decf
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=288|id=fmsg-f49360e3-cabd-4929-b0e1-dffafe54f519
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S269|SOAK_AB_SECRET_269_e971da5e
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=289|id=fmsg-ca17e021-671c-48cb-b8ec-3532765857f3
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S270|SOAK_AB_SECRET_270_993860d7
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=290|id=fmsg-239ca034-534e-4519-a30f-0de151ae40f1
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S271|SOAK_AB_SECRET_271_d6674e09
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=291|id=fmsg-afe8a5ac-faad-4d8d-843f-26d351bc9a88
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S272|SOAK_AB_SECRET_272_136a29d3
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=292|id=fmsg-2806e3e7-f7f7-47b3-908f-54609d25df9b
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S273|SOAK_AB_SECRET_273_4afaad4e
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=293|id=fmsg-3534ad95-989a-4370-8a35-e45f0d31c111
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S274|SOAK_AB_SECRET_274_dbd1e680
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=294|id=fmsg-09c936bb-166c-44f0-ab63-266cafd03995
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S275|SOAK_AB_SECRET_275_f6274e78
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=295|id=fmsg-3a5d08f9-a0c2-4bdc-ba0f-8ba1fdbc1e01
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S276|SOAK_AB_SECRET_276_449f64ad
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=296|id=fmsg-eff563e2-c3c1-4a4b-b874-1d2a4407b9f8
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S277|SOAK_AB_SECRET_277_57f9ca53
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=297|id=fmsg-0aade91f-4399-4acb-9998-2b647bb9ca2a
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S278|SOAK_AB_SECRET_278_a3427604
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=298|id=fmsg-6c9130b0-ed30-4d41-9900-2e4209d7ddc5
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S279|SOAK_AB_SECRET_279_12274bff
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=299|id=fmsg-924ae612-27a4-4423-bb93-93c326fd6306
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S280|SOAK_AB_SECRET_280_971bc3f6
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=300|id=fmsg-eb98ef4a-2c83-4191-aa7f-39535a958e35
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob Off280|SOAK_OFFLINE_280_94c8be86
+vmail-fed: [HPKE E2EE] QUEUED_OFFLINE|HPKE E2EE|seq=301
+veltrix> vmail fed flush
+FLUSH|sent=1|pending=0|rejected=0
+veltrix> vmail fed contact bob id-597904e7-9eb0-44e9-bd78-2fa64252a759 dom-peer-b VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU=
+vmail: fed contact failed: permission denied / not logged in
+veltrix> vmail fed agent-test bob Ag280|SOAK_AGENT_280_74ee1d80
+[u_fed_agent] PASS default_deny_isolation_and_vfs_acl pid=22
+[u_fed_agent] send_1=SENT|HPKE E2EE|seq=302|id=fmsg-bac5711b-b676-4bb2-ae17-4468af9e3617
+[u_fed_agent] PASS multi_app_scoped_grant_and_quota
+vmail-fed: agent-test grant_rc=0 pid=22 exit=0 faulted=0
+veltrix> mem
+PMM: total=523264 KiB used=10080 KiB free=513184 KiB (pages=128296/130816)
+SHM: objects=0 pages=0 | active procs=12 threads=12
+veltrix> net nstats
+[net] stats socks=0 waiters=0 tcp_tx=8938 tcp_rx=8043 retrans=0 bad=3
+veltrix> vmail fed stats
+online=1 bound=1 auth_ok=1 id=id-c27edb4b-4cf7-4a3b-a878-43fa1d51a0fe domain=dom-vos-a treaty=trty-5e1ed152-b7f9-40f6-8f79-caaca605aff4 tls_ok=895 tls_fail=14 hpke_seal=302 hpke_open=280 hpke_fail=0 shm_maps=670 shm_unmaps=669 outbox_pending=0 outbox_sent=301 offline_flushed=14 inbox=48 dedup=0 auth_denies=77 grants=1 restarts=0 sec=[LOCAL:OK,TLS:OK,HPKE_E2EE:OK,MLS_E2EE:E_NOSYS]
+veltrix> vmail fed send bob S281|SOAK_AB_SECRET_281_11f25ad3
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=303|id=fmsg-2ab9c2d6-bdfb-4513-98dd-27028ebe0fe6
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S282|SOAK_AB_SECRET_282_0aa0cda2
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=304|id=fmsg-80940b53-83d5-47e9-a58a-0a0198883a17
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S283|SOAK_AB_SECRET_283_09a6b0a4
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=305|id=fmsg-00225a50-8e0e-477b-8c8c-0347eb4d5c68
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S284|SOAK_AB_SECRET_284_fc3b06b1
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=306|id=fmsg-867e95a8-38b3-41b7-a0e5-dc20207fb715
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S285|SOAK_AB_SECRET_285_48992266
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=307|id=fmsg-a73f339e-3e40-47bf-88b5-aad3d2a3ef7f
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S286|SOAK_AB_SECRET_286_ad794191
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=308|id=fmsg-cb566ea1-24f3-4565-a544-7bf4b0914f0b
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S287|SOAK_AB_SECRET_287_f88eba0d
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=309|id=fmsg-84132365-4411-490c-909e-f776a75c58c4
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S288|SOAK_AB_SECRET_288_4af6f6b0
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=310|id=fmsg-272e2199-f3ef-475e-9694-1eb8fc32746b
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S289|SOAK_AB_SECRET_289_18fdb88e
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=311|id=fmsg-a01cdfe6-8d78-41be-afdd-8ec90dec36f1
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S290|SOAK_AB_SECRET_290_86067261
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=312|id=fmsg-d6185d78-d446-4af7-9101-c71ebb655f10
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S291|SOAK_AB_SECRET_291_0431797e
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=313|id=fmsg-726518ef-3cba-428c-888f-a56bb987bc9a
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S292|SOAK_AB_SECRET_292_77ad02ae
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=314|id=fmsg-36c77a1c-2ac9-41d3-be4b-3324e9d0de36
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S293|SOAK_AB_SECRET_293_95ca4fb6
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=315|id=fmsg-abc1e849-b6cf-4a6f-83f7-3919b97966ef
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S294|SOAK_AB_SECRET_294_8c502311
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=316|id=fmsg-dee59a86-7d2a-41bf-90a1-a3d345b3f59f
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S295|SOAK_AB_SECRET_295_076e0700
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=317|id=fmsg-8ef017d0-28ca-4948-b7ca-e8c7552cec76
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S296|SOAK_AB_SECRET_296_fd911297
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=318|id=fmsg-5f44b479-7156-411a-9dbd-c10983944a3d
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S297|SOAK_AB_SECRET_297_7389ea1d
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=319|id=fmsg-1886b087-5336-4601-986e-8969da50a4d1
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S298|SOAK_AB_SECRET_298_6b8f007f
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=320|id=fmsg-b869007d-0579-4d7f-bf24-3f7dac2dc374
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S299|SOAK_AB_SECRET_299_b6be3027
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=321|id=fmsg-1ab4d18b-5f58-404f-905f-09ed881160c6
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S300|SOAK_AB_SECRET_300_a176732a
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=322|id=fmsg-a09d69f6-b4fe-4b63-87b0-be930700007e
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob Off300|SOAK_OFFLINE_300_19b69f1e
+vmail-fed: [HPKE E2EE] QUEUED_OFFLINE|HPKE E2EE|seq=323
+veltrix> vmail fed flush
+FLUSH|sent=1|pending=0|rejected=0
+veltrix> vmail fed contact bob id-597904e7-9eb0-44e9-bd78-2fa64252a759 dom-peer-b VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU=
+vmail: fed contact failed: permission denied / not logged in
+veltrix> mem
+PMM: total=523264 KiB used=10080 KiB free=513184 KiB (pages=128296/130816)
+SHM: objects=0 pages=0 | active procs=12 threads=12
+veltrix> net nstats
+[net] stats socks=0 waiters=0 tcp_tx=9570 tcp_rx=8612 retrans=0 bad=3
+veltrix> vmail fed stats
+online=1 bound=1 auth_ok=1 id=id-c27edb4b-4cf7-4a3b-a878-43fa1d51a0fe domain=dom-vos-a treaty=trty-5e1ed152-b7f9-40f6-8f79-caaca605aff4 tls_ok=958 tls_fail=15 hpke_seal=323 hpke_open=300 hpke_fail=0 shm_maps=716 shm_unmaps=715 outbox_pending=0 outbox_sent=322 offline_flushed=15 inbox=48 dedup=0 auth_denies=77 grants=1 restarts=0 sec=[LOCAL:OK,TLS:OK,HPKE_E2EE:OK,MLS_E2EE:E_NOSYS]
+veltrix> vmail fed send bob S301|SOAK_AB_SECRET_301_1da34c34
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=324|id=fmsg-d15b8989-2a9b-4164-a113-1e65240d87e5
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S302|SOAK_AB_SECRET_302_4e0c0ca0
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=325|id=fmsg-6d31c652-ed60-4f74-8c1f-321f277ee1fd
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S303|SOAK_AB_SECRET_303_75be7fbf
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=326|id=fmsg-461d302c-a968-49b0-8480-fbcfbcd915f1
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S304|SOAK_AB_SECRET_304_f83a8bd2
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=327|id=fmsg-f8b1d1e1-3e31-450b-b661-f295b7b401a3
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S305|SOAK_AB_SECRET_305_a0331417
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=328|id=fmsg-2b928244-dea7-46d3-a661-fbc811c49bde
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S306|SOAK_AB_SECRET_306_f19532ba
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=329|id=fmsg-483f0658-dc29-4900-b3e3-d0f32bebca84
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S307|SOAK_AB_SECRET_307_9b0efc0d
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=330|id=fmsg-71cbff3d-b8ad-4880-ba12-aed0714db96f
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S308|SOAK_AB_SECRET_308_55dc8302
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=331|id=fmsg-86669f48-2115-4f0d-91fd-ab8bb9527163
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S309|SOAK_AB_SECRET_309_867dac62
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=332|id=fmsg-79fb783b-421c-4e71-a46d-2546f927f2e0
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S310|SOAK_AB_SECRET_310_22aeb464
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=333|id=fmsg-82f22205-bd88-43df-afd7-e24b712c5b12
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S311|SOAK_AB_SECRET_311_16b46383
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=334|id=fmsg-19b0e697-a35e-45ab-8256-4fd51d695914
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S312|SOAK_AB_SECRET_312_436fae6b
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=335|id=fmsg-819743b7-df1e-46e2-bbb8-124c327df813
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S313|SOAK_AB_SECRET_313_206e2a84
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=336|id=fmsg-d558e5e1-a3ae-42a7-a418-cc1cf45b83e2
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S314|SOAK_AB_SECRET_314_a691f58f
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=337|id=fmsg-fa1d24d4-02ec-406d-aecf-1cd00180ee7f
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S315|SOAK_AB_SECRET_315_2be06857
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=338|id=fmsg-9576dcb3-f991-4da1-bcbb-f0f70797cab2
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S316|SOAK_AB_SECRET_316_ff3f7d19
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=339|id=fmsg-3baec681-d142-4556-bd94-45a744a698f2
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S317|SOAK_AB_SECRET_317_5eaae201
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=340|id=fmsg-348ebf50-ae02-4350-845c-37ebb14605bb
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S318|SOAK_AB_SECRET_318_51ceab98
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=341|id=fmsg-07a5a93f-6800-42ae-8e1a-00d114e606f4
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S319|SOAK_AB_SECRET_319_7c519b22
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=342|id=fmsg-00c58f3b-8769-4501-8e5d-b2f7f5d1dbf8
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S320|SOAK_AB_SECRET_320_9e8aabfb
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=343|id=fmsg-497db794-301e-4e7e-b8ee-0a1a440c23ef
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob Off320|SOAK_OFFLINE_320_fcf653fd
+vmail-fed: [HPKE E2EE] QUEUED_OFFLINE|HPKE E2EE|seq=344
+veltrix> vmail fed flush
+FLUSH|sent=1|pending=0|rejected=0
+veltrix> vmail fed contact bob id-597904e7-9eb0-44e9-bd78-2fa64252a759 dom-peer-b VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU=
+vmail: fed contact failed: permission denied / not logged in
+veltrix> vmail fed agent-test bob Ag320|SOAK_AGENT_320_f0fc730c
+[u_fed_agent] PASS default_deny_isolation_and_vfs_acl pid=23
+[u_fed_agent] send_1=SENT|HPKE E2EE|seq=345|id=fmsg-5c402764-98fb-4533-bfa7-d70db0fa14ee
+[u_fed_agent] PASS multi_app_scoped_grant_and_quota
+vmail-fed: agent-test grant_rc=0 pid=23 exit=0 faulted=0
+veltrix> mem
+PMM: total=523264 KiB used=10080 KiB free=513184 KiB (pages=128296/130816)
+SHM: objects=0 pages=0 | active procs=12 threads=12
+veltrix> net nstats
+[net] stats socks=0 waiters=0 tcp_tx=10210 tcp_rx=9188 retrans=0 bad=3
+veltrix> vmail fed stats
+online=1 bound=1 auth_ok=1 id=id-c27edb4b-4cf7-4a3b-a878-43fa1d51a0fe domain=dom-vos-a treaty=trty-5e1ed152-b7f9-40f6-8f79-caaca605aff4 tls_ok=1022 tls_fail=16 hpke_seal=345 hpke_open=320 hpke_fail=0 shm_maps=765 shm_unmaps=764 outbox_pending=0 outbox_sent=344 offline_flushed=16 inbox=48 dedup=0 auth_denies=88 grants=1 restarts=0 sec=[LOCAL:OK,TLS:OK,HPKE_E2EE:OK,MLS_E2EE:E_NOSYS]
+veltrix> vmail fed send bob S321|SOAK_AB_SECRET_321_d3890510
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=346|id=fmsg-7b355abd-c5f0-45db-9daf-e35e5d540265
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S322|SOAK_AB_SECRET_322_90a4fe68
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=347|id=fmsg-79a92db4-53cb-4534-8641-d88f14e3c067
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S323|SOAK_AB_SECRET_323_cf407400
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=348|id=fmsg-f5c5c144-d1d6-41c3-ad42-12e9b48d94df
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S324|SOAK_AB_SECRET_324_74b8eeb3
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=349|id=fmsg-f9ff6606-c467-48e6-ab77-5106d0dfccab
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S325|SOAK_AB_SECRET_325_cdd903c1
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=350|id=fmsg-5620406c-e8ad-4d85-ad92-6b6e50215d89
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S326|SOAK_AB_SECRET_326_852aac05
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=351|id=fmsg-e0403f74-951e-44db-be20-76276f5d4356
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S327|SOAK_AB_SECRET_327_cbbfb18e
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=352|id=fmsg-7b9f53e6-ccaf-46b8-b2d3-7d9ea5d4368a
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S328|SOAK_AB_SECRET_328_f74ceb9f
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=353|id=fmsg-14b2ebd4-1a68-4962-aeaf-8577470fdde0
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S329|SOAK_AB_SECRET_329_1e3dadbc
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=354|id=fmsg-64b3ac87-c7fe-4ee5-842c-365a0798ada6
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S330|SOAK_AB_SECRET_330_2395efc5
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=355|id=fmsg-04a6e063-8995-4fc1-9733-bc6f4024cc23
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S331|SOAK_AB_SECRET_331_6af51515
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=356|id=fmsg-66a4fc04-1c2f-40ac-99de-b8d0d869de47
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S332|SOAK_AB_SECRET_332_41f45c31
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=357|id=fmsg-5c299832-b289-4a38-bc69-52f1be14a376
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S333|SOAK_AB_SECRET_333_f80e9f2f
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=358|id=fmsg-cd126dee-8c22-42f0-b793-8139b541810a
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S334|SOAK_AB_SECRET_334_47e718f7
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=359|id=fmsg-b3a76eaf-1cb0-4a86-ba96-b43527a3aab7
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S335|SOAK_AB_SECRET_335_32e532e2
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=360|id=fmsg-bf0e6408-8b96-464b-ad73-cbabb3e06005
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S336|SOAK_AB_SECRET_336_7024e66a
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=361|id=fmsg-134dc041-cd63-4042-bb1a-41c1c276be43
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S337|SOAK_AB_SECRET_337_2f25687b
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=362|id=fmsg-efa9fbab-5e0c-4c66-a13f-300365a7ad94
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S338|SOAK_AB_SECRET_338_ece17d68
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=363|id=fmsg-519bb4e6-3282-484b-92b0-78d904c05647
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S339|SOAK_AB_SECRET_339_0a0ad035
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=364|id=fmsg-8c8680fa-fd22-4d86-ad88-3e09c79dd183
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S340|SOAK_AB_SECRET_340_d9211124
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=365|id=fmsg-b30155b5-6742-4696-acdd-2ce7b239f427
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob Off340|SOAK_OFFLINE_340_6ab0c910
+vmail-fed: [HPKE E2EE] QUEUED_OFFLINE|HPKE E2EE|seq=366
+veltrix> vmail fed flush
+FLUSH|sent=1|pending=0|rejected=0
+veltrix> vmail fed contact bob id-597904e7-9eb0-44e9-bd78-2fa64252a759 dom-peer-b VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU=
+vmail: fed contact failed: permission denied / not logged in
+veltrix> mem
+PMM: total=523264 KiB used=10080 KiB free=513184 KiB (pages=128296/130816)
+SHM: objects=0 pages=0 | active procs=12 threads=12
+veltrix> net nstats
+[net] stats socks=0 waiters=0 tcp_tx=10839 tcp_rx=9754 retrans=0 bad=3
+veltrix> vmail fed stats
+online=1 bound=1 auth_ok=1 id=id-c27edb4b-4cf7-4a3b-a878-43fa1d51a0fe domain=dom-vos-a treaty=trty-5e1ed152-b7f9-40f6-8f79-caaca605aff4 tls_ok=1085 tls_fail=17 hpke_seal=366 hpke_open=340 hpke_fail=0 shm_maps=811 shm_unmaps=810 outbox_pending=0 outbox_sent=365 offline_flushed=17 inbox=48 dedup=0 auth_denies=88 grants=1 restarts=0 sec=[LOCAL:OK,TLS:OK,HPKE_E2EE:OK,MLS_E2EE:E_NOSYS]
+veltrix> vmail fed send bob S341|SOAK_AB_SECRET_341_41256093
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=367|id=fmsg-d7af24a3-04fd-4e18-b5b2-00bda67f420b
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S342|SOAK_AB_SECRET_342_30ea990d
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=368|id=fmsg-81b0178b-8aa5-4d9b-952d-fdda823081b8
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S343|SOAK_AB_SECRET_343_60b1414d
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=369|id=fmsg-51e922fd-d251-4734-8034-9f150983ce53
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S344|SOAK_AB_SECRET_344_d438d78b
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=370|id=fmsg-14e74358-8e23-41e5-87d0-d4717c08f7d1
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S345|SOAK_AB_SECRET_345_e3d82cc9
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=371|id=fmsg-d1300a65-7bdb-4628-9b43-33b9a29b00bc
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S346|SOAK_AB_SECRET_346_9133e9ea
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=372|id=fmsg-c78cfca5-40ac-41f7-b252-ae630bdba6f5
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S347|SOAK_AB_SECRET_347_3a856050
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=373|id=fmsg-efa20de1-0fcd-4121-858a-1a18764822d7
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S348|SOAK_AB_SECRET_348_375cccbc
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=374|id=fmsg-2970f5b3-c201-40c8-a12f-70fe6c7f4f4f
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S349|SOAK_AB_SECRET_349_7a16780b
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=375|id=fmsg-a567ab12-05eb-4750-a736-5a6432f6de6a
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S350|SOAK_AB_SECRET_350_77649b55
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=376|id=fmsg-70ea8a47-3b42-4750-b6bc-76a643d07ce5
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S351|SOAK_AB_SECRET_351_68270201
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=377|id=fmsg-dbb7718f-06ad-4d78-b480-8a2d58735b28
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S352|SOAK_AB_SECRET_352_dd5b065d
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=378|id=fmsg-5f929995-d67f-451a-951d-a20dd5f54af3
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S353|SOAK_AB_SECRET_353_6386ffb3
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=379|id=fmsg-fca26d31-09fc-4aa9-b4a3-ac92b6ae19dc
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S354|SOAK_AB_SECRET_354_9ba2d768
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=380|id=fmsg-22bbb0a6-b06b-4e1d-aae2-c0617aff1bb5
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S355|SOAK_AB_SECRET_355_3895ce46
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=381|id=fmsg-f8c58e4e-5e1a-449e-8f5f-450962cc88cf
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S356|SOAK_AB_SECRET_356_93278ea1
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=382|id=fmsg-152fd3d3-9130-41bf-9ebf-c9afa5896705
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S357|SOAK_AB_SECRET_357_f7d35657
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=383|id=fmsg-45fe916e-f9bc-4105-ab1e-809568944397
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S358|SOAK_AB_SECRET_358_6a6790e9
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=384|id=fmsg-97ab73f4-067e-4a2e-b155-d7b2c3efec71
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S359|SOAK_AB_SECRET_359_a187d775
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=385|id=fmsg-00432af3-e0e8-4823-a436-3e39a3e541f8
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S360|SOAK_AB_SECRET_360_4ef3dace
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=386|id=fmsg-408d6092-1280-4bb3-9ef6-93d2c9b550b0
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob Off360|SOAK_OFFLINE_360_0b29fcc7
+vmail-fed: [HPKE E2EE] QUEUED_OFFLINE|HPKE E2EE|seq=387
+veltrix> vmail fed flush
+FLUSH|sent=1|pending=0|rejected=0
+veltrix> vmail fed contact bob id-597904e7-9eb0-44e9-bd78-2fa64252a759 dom-peer-b VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU=
+vmail: fed contact failed: permission denied / not logged in
+veltrix> vmail fed agent-test bob Ag360|SOAK_AGENT_360_89612bc5
+[u_fed_agent] PASS default_deny_isolation_and_vfs_acl pid=24
+[u_fed_agent] send_1=SENT|HPKE E2EE|seq=388|id=fmsg-3891e23b-a04e-4c6f-9013-a6378c36007a
+[u_fed_agent] PASS multi_app_scoped_grant_and_quota
+vmail-fed: agent-test grant_rc=0 pid=24 exit=0 faulted=0
+veltrix> mem
+PMM: total=523264 KiB used=10080 KiB free=513184 KiB (pages=128296/130816)
+SHM: objects=0 pages=0 | active procs=12 threads=12
+veltrix> net nstats
+[net] stats socks=0 waiters=0 tcp_tx=11480 tcp_rx=10331 retrans=0 bad=3
+veltrix> vmail fed stats
+online=1 bound=1 auth_ok=1 id=id-c27edb4b-4cf7-4a3b-a878-43fa1d51a0fe domain=dom-vos-a treaty=trty-5e1ed152-b7f9-40f6-8f79-caaca605aff4 tls_ok=1149 tls_fail=18 hpke_seal=388 hpke_open=360 hpke_fail=0 shm_maps=860 shm_unmaps=859 outbox_pending=0 outbox_sent=387 offline_flushed=18 inbox=48 dedup=0 auth_denies=99 grants=1 restarts=0 sec=[LOCAL:OK,TLS:OK,HPKE_E2EE:OK,MLS_E2EE:E_NOSYS]
+veltrix> vmail fed send bob S361|SOAK_AB_SECRET_361_8fd493e0
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=389|id=fmsg-8d7e0b42-53d2-4f09-840e-851e02bb2d01
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S362|SOAK_AB_SECRET_362_22ec31b4
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=390|id=fmsg-662ee5a3-44dc-4a9f-b852-ad964a707736
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S363|SOAK_AB_SECRET_363_550eabc2
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=391|id=fmsg-b2499b15-0f86-4fd3-8162-e67c3b9f16db
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S364|SOAK_AB_SECRET_364_c590dfdd
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=392|id=fmsg-14a9484f-82ee-41af-a7fb-5614e81e19c8
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S365|SOAK_AB_SECRET_365_b99ddfb9
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=393|id=fmsg-3e1ac9ee-124b-4610-8a9b-38d7eeeeb371
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S366|SOAK_AB_SECRET_366_bbb7e33e
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=394|id=fmsg-4da23bf9-964a-4fb4-a6ca-3b03a733467f
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S367|SOAK_AB_SECRET_367_4b4b9430
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=395|id=fmsg-8a14c997-6261-4ce0-ba65-5ae804b1892a
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S368|SOAK_AB_SECRET_368_8c0e8e25
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=396|id=fmsg-5137005d-3dc7-40bc-947c-2c82b623d179
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S369|SOAK_AB_SECRET_369_1844c4f1
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=397|id=fmsg-0c3a9c65-2b2a-4878-8380-106d6bd44c66
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S370|SOAK_AB_SECRET_370_178a72f8
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=398|id=fmsg-473dd973-dd02-401e-a0a6-3d7ee4e60381
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S371|SOAK_AB_SECRET_371_b24ed340
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=399|id=fmsg-d31020d3-6072-4cd9-997e-a110e6fdaf88
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S372|SOAK_AB_SECRET_372_23024e78
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=400|id=fmsg-07a0254f-becd-430a-b892-615645248b7c
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S373|SOAK_AB_SECRET_373_c83bb4ff
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=401|id=fmsg-d2f9ee78-714a-4913-b9d7-57619f4bfc3c
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S374|SOAK_AB_SECRET_374_b232c2bb
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=402|id=fmsg-75b3f32d-1d5a-4006-a5a1-7ecef601b025
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S375|SOAK_AB_SECRET_375_84dd2b58
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=403|id=fmsg-7fb04b9c-651f-4c12-a936-675d5c9efb92
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S376|SOAK_AB_SECRET_376_22085344
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=404|id=fmsg-7023cad6-dbab-4d54-9551-0f19c383b768
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S377|SOAK_AB_SECRET_377_34904756
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=405|id=fmsg-9ce510a4-e3ba-4753-88b1-e480108fe449
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S378|SOAK_AB_SECRET_378_777b750d
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=406|id=fmsg-8d6dee39-8700-4402-a847-11f924ef0782
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S379|SOAK_AB_SECRET_379_8109b727
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=407|id=fmsg-e0239777-807d-4318-9b0d-a400a7fcef78
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S380|SOAK_AB_SECRET_380_3da660ae
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=408|id=fmsg-1f2dc41c-07d9-4fb6-8c89-5eee8f7be308
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob Off380|SOAK_OFFLINE_380_be668322
+vmail-fed: [HPKE E2EE] QUEUED_OFFLINE|HPKE E2EE|seq=409
+veltrix> vmail fed flush
+FLUSH|sent=1|pending=0|rejected=0
+veltrix> vmail fed contact bob id-597904e7-9eb0-44e9-bd78-2fa64252a759 dom-peer-b VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU=
+vmail: fed contact failed: permission denied / not logged in
+veltrix> mem
+PMM: total=523264 KiB used=10080 KiB free=513184 KiB (pages=128296/130816)
+SHM: objects=0 pages=0 | active procs=12 threads=12
+veltrix> net nstats
+[net] stats socks=0 waiters=0 tcp_tx=12110 tcp_rx=10898 retrans=0 bad=3
+veltrix> vmail fed stats
+online=1 bound=1 auth_ok=1 id=id-c27edb4b-4cf7-4a3b-a878-43fa1d51a0fe domain=dom-vos-a treaty=trty-5e1ed152-b7f9-40f6-8f79-caaca605aff4 tls_ok=1212 tls_fail=19 hpke_seal=409 hpke_open=380 hpke_fail=0 shm_maps=906 shm_unmaps=905 outbox_pending=0 outbox_sent=408 offline_flushed=19 inbox=48 dedup=0 auth_denies=99 grants=1 restarts=0 sec=[LOCAL:OK,TLS:OK,HPKE_E2EE:OK,MLS_E2EE:E_NOSYS]
+veltrix> vmail fed send bob S381|SOAK_AB_SECRET_381_258493f8
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=410|id=fmsg-6fb2d469-1bc9-411f-ba41-4303dfde8cae
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S382|SOAK_AB_SECRET_382_916a3fbb
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=411|id=fmsg-06ebaf78-4765-4d42-b23b-2e79905d0203
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S383|SOAK_AB_SECRET_383_e554c689
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=412|id=fmsg-fab0c4f9-e1a8-4fdd-b5ec-de948d5da5b3
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S384|SOAK_AB_SECRET_384_8bf7c09a
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=413|id=fmsg-b17b957c-0664-484c-86f2-f395add23168
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S385|SOAK_AB_SECRET_385_2d4dfe3e
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=414|id=fmsg-cf9f81bb-fad6-4353-8a4d-653287e8f970
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S386|SOAK_AB_SECRET_386_ca4e05a5
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=415|id=fmsg-505178a7-ab25-46cb-8068-c66cdea36674
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S387|SOAK_AB_SECRET_387_6e772ba2
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=416|id=fmsg-3b10dea6-e646-4f68-a3b1-951d96dda905
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S388|SOAK_AB_SECRET_388_f29d3870
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=417|id=fmsg-058f157f-f1e3-4647-b738-4d043a63bb71
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S389|SOAK_AB_SECRET_389_6bc7ed5c
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=418|id=fmsg-bc368b99-24b9-42e2-9ae9-28fef7f502bb
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S390|SOAK_AB_SECRET_390_608bb07f
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=419|id=fmsg-65806d83-ef62-4239-901e-b851441f0a21
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S391|SOAK_AB_SECRET_391_b771480f
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=420|id=fmsg-436a7f46-1f2f-41ff-b0bf-c7d36706b6e1
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S392|SOAK_AB_SECRET_392_8216721e
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=421|id=fmsg-e2d8f22b-c34f-44b6-a328-80a11cd62f7e
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S393|SOAK_AB_SECRET_393_a44283ed
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=422|id=fmsg-e70cbb19-8772-4fdd-928b-dd340232f1c9
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S394|SOAK_AB_SECRET_394_2ed06cce
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=423|id=fmsg-950e89f7-3b31-4a73-81a7-e23208c01e06
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S395|SOAK_AB_SECRET_395_57e426e8
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=424|id=fmsg-77d3c05c-2da7-4f98-b45e-7532073475fc
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S396|SOAK_AB_SECRET_396_85c0fe60
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=425|id=fmsg-dc74c6f9-9f5d-4715-af60-aab549fbea2f
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S397|SOAK_AB_SECRET_397_a26d4683
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=426|id=fmsg-30ded90e-a36c-487d-a835-77bfc507e409
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S398|SOAK_AB_SECRET_398_7544618b
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=427|id=fmsg-cd19f9a3-890c-43de-92e1-159709b43972
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S399|SOAK_AB_SECRET_399_d1581443
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=428|id=fmsg-7f7fce35-39ca-4a8a-87fd-bb0364814cd7
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S400|SOAK_AB_SECRET_400_d51ad797
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=429|id=fmsg-f2d34571-974a-4bbc-8238-b222d7433dd7
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob Off400|SOAK_OFFLINE_400_12b64015
+vmail-fed: [HPKE E2EE] QUEUED_OFFLINE|HPKE E2EE|seq=430
+veltrix> vmail fed flush
+FLUSH|sent=1|pending=0|rejected=0
+veltrix> vmail fed contact bob id-597904e7-9eb0-44e9-bd78-2fa64252a759 dom-peer-b VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU=
+vmail: fed contact failed: permission denied / not logged in
+veltrix> vmail fed agent-test bob Ag400|SOAK_AGENT_400_11054c34
+[u_fed_agent] PASS default_deny_isolation_and_vfs_acl pid=25
+[u_fed_agent] send_1=SENT|HPKE E2EE|seq=431|id=fmsg-a94f9e88-b49d-424a-9363-4fb2d5ae803e
+[u_fed_agent] PASS multi_app_scoped_grant_and_quota
+vmail-fed: agent-test grant_rc=0 pid=25 exit=0 faulted=0
+veltrix> mem
+PMM: total=523264 KiB used=10080 KiB free=513184 KiB (pages=128296/130816)
+SHM: objects=0 pages=0 | active procs=12 threads=12
+veltrix> net nstats
+[net] stats socks=0 waiters=0 tcp_tx=12749 tcp_rx=11473 retrans=0 bad=3
+veltrix> vmail fed stats
+online=1 bound=1 auth_ok=1 id=id-c27edb4b-4cf7-4a3b-a878-43fa1d51a0fe domain=dom-vos-a treaty=trty-5e1ed152-b7f9-40f6-8f79-caaca605aff4 tls_ok=1276 tls_fail=20 hpke_seal=431 hpke_open=400 hpke_fail=0 shm_maps=955 shm_unmaps=954 outbox_pending=0 outbox_sent=430 offline_flushed=20 inbox=48 dedup=0 auth_denies=110 grants=1 restarts=0 sec=[LOCAL:OK,TLS:OK,HPKE_E2EE:OK,MLS_E2EE:E_NOSYS]
+veltrix> vmail fed send bob S401|SOAK_AB_SECRET_401_489af182
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=432|id=fmsg-2de50675-ba9c-4646-b580-5e0898edbe27
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S402|SOAK_AB_SECRET_402_1daa9e70
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=433|id=fmsg-24a845c9-e5e8-48ab-9e3f-dff4049f23a8
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S403|SOAK_AB_SECRET_403_c7be3714
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=434|id=fmsg-130cf999-90c5-46b1-bcb0-b962899bc05f
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S404|SOAK_AB_SECRET_404_4874b2e9
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=435|id=fmsg-b9dbb25f-e658-4683-ac75-de2dbdb976f8
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S405|SOAK_AB_SECRET_405_2efa72bd
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=436|id=fmsg-df620d8d-521f-48b7-9b14-acf0049af7ff
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S406|SOAK_AB_SECRET_406_a9e0f8b2
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=437|id=fmsg-d2f0244c-f761-4ae7-8126-7f74e22497a6
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S407|SOAK_AB_SECRET_407_a6b7804f
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=438|id=fmsg-a6abb9e5-a4c9-48ca-b59d-784f199571cd
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S408|SOAK_AB_SECRET_408_82e8f92b
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=439|id=fmsg-fb388725-4336-4cf2-9dab-3c1ec5530c8c
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S409|SOAK_AB_SECRET_409_0a81a969
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=440|id=fmsg-f33caaaa-68a1-4098-a2c4-90a50793761b
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S410|SOAK_AB_SECRET_410_b3110bfc
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=441|id=fmsg-596e6f51-d9a9-4a54-a943-df7cd086ae59
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S411|SOAK_AB_SECRET_411_e187882c
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=442|id=fmsg-7f0de7f8-5b1a-4c46-8caa-e39502ecd75f
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S412|SOAK_AB_SECRET_412_867c756d
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=443|id=fmsg-7793b4ae-ba0f-4882-8a15-f923b458e75b
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S413|SOAK_AB_SECRET_413_2cb1b092
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=444|id=fmsg-22a7186f-b512-47a6-9b85-e9b857f50601
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S414|SOAK_AB_SECRET_414_b53c0d44
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=445|id=fmsg-5aeca9c0-98ad-486c-b9f9-cf06165b4891
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S415|SOAK_AB_SECRET_415_f1da320d
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=446|id=fmsg-b222ce61-bc20-4b0c-9ad1-0e4887cc5e49
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S416|SOAK_AB_SECRET_416_e52fe81c
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=447|id=fmsg-936697cc-ecc3-4899-b10a-5be202b97143
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S417|SOAK_AB_SECRET_417_01f0f470
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=448|id=fmsg-17401cb1-c9b4-4a11-9418-ba2ec672dec4
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S418|SOAK_AB_SECRET_418_2be45482
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=449|id=fmsg-bc5130f2-4b0a-46a0-8c38-615f9ce65e85
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S419|SOAK_AB_SECRET_419_a96dc709
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=450|id=fmsg-409ed5de-4c5d-47a1-8764-df1ffeb7f313
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S420|SOAK_AB_SECRET_420_302b353c
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=451|id=fmsg-a38c593f-d037-46df-99f6-51fc46dc7675
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob Off420|SOAK_OFFLINE_420_6474df6b
+vmail-fed: [HPKE E2EE] QUEUED_OFFLINE|HPKE E2EE|seq=452
+veltrix> vmail fed flush
+FLUSH|sent=1|pending=0|rejected=0
+veltrix> vmail fed contact bob id-597904e7-9eb0-44e9-bd78-2fa64252a759 dom-peer-b VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU=
+vmail: fed contact failed: permission denied / not logged in
+veltrix> mem
+PMM: total=523264 KiB used=10080 KiB free=513184 KiB (pages=128296/130816)
+SHM: objects=0 pages=0 | active procs=12 threads=12
+veltrix> net nstats
+[net] stats socks=0 waiters=0 tcp_tx=13378 tcp_rx=12039 retrans=0 bad=4
+veltrix> vmail fed stats
+online=1 bound=1 auth_ok=1 id=id-c27edb4b-4cf7-4a3b-a878-43fa1d51a0fe domain=dom-vos-a treaty=trty-5e1ed152-b7f9-40f6-8f79-caaca605aff4 tls_ok=1339 tls_fail=21 hpke_seal=452 hpke_open=420 hpke_fail=0 shm_maps=1001 shm_unmaps=1000 outbox_pending=0 outbox_sent=451 offline_flushed=21 inbox=48 dedup=0 auth_denies=110 grants=1 restarts=0 sec=[LOCAL:OK,TLS:OK,HPKE_E2EE:OK,MLS_E2EE:E_NOSYS]
+veltrix> vmail fed send bob S421|SOAK_AB_SECRET_421_797f0aa8
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=453|id=fmsg-27637d1d-77b6-4e73-b841-b6eab7cbe098
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S422|SOAK_AB_SECRET_422_51f2cc41
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=454|id=fmsg-0a00a188-b5d6-442f-8953-427e9d2afbd8
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S423|SOAK_AB_SECRET_423_feea4428
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=455|id=fmsg-d70282a1-4a27-405d-b7ad-f32ef0aceee9
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S424|SOAK_AB_SECRET_424_e22e7e5e
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=456|id=fmsg-7e585537-5a2f-4ee3-b719-1864b8ace7f4
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S425|SOAK_AB_SECRET_425_2a219587
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=457|id=fmsg-632f3157-2a7a-4888-9152-243513744608
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S426|SOAK_AB_SECRET_426_c35c8e5f
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=458|id=fmsg-e6dc91b0-e19f-4c84-a8e8-74f39d68a23e
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S427|SOAK_AB_SECRET_427_50264c86
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=459|id=fmsg-0de1707a-7b9d-41d5-a0a9-8fb122690cf3
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S428|SOAK_AB_SECRET_428_5e83d0f9
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=460|id=fmsg-6e774974-f3ef-4ad1-bc69-d57ae5bf6e5f
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S429|SOAK_AB_SECRET_429_1c982978
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=461|id=fmsg-ff9542a0-5aeb-4dd3-a22d-20e4daac3ed3
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S430|SOAK_AB_SECRET_430_7d25d4af
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=462|id=fmsg-70ac89ba-99ee-474e-a265-f4777040530c
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S431|SOAK_AB_SECRET_431_50c28605
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=463|id=fmsg-c581e6fd-5851-4e15-ba5c-e0eb7599b360
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S432|SOAK_AB_SECRET_432_7687cacd
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=464|id=fmsg-2d6ed9ab-027d-4351-aed9-efc311766185
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S433|SOAK_AB_SECRET_433_8ed6462a
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=465|id=fmsg-c268e953-e398-428e-ad73-519493f78439
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S434|SOAK_AB_SECRET_434_ccdfc257
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=466|id=fmsg-46a78b12-8663-484d-a385-a6420a2f7a07
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S435|SOAK_AB_SECRET_435_737cff2c
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=467|id=fmsg-0ab39a18-eb00-491e-9c96-a307074b546f
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S436|SOAK_AB_SECRET_436_eed0b3d7
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=468|id=fmsg-b9350616-cb3e-4847-892a-d66e8d8d49a0
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S437|SOAK_AB_SECRET_437_2674b966
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=469|id=fmsg-6cba3f9e-8620-45f3-bafd-1bb4f495ffe8
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S438|SOAK_AB_SECRET_438_51e04961
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=470|id=fmsg-0611de50-8615-4ee2-b5f4-4146552f57d5
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S439|SOAK_AB_SECRET_439_071bcb88
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=471|id=fmsg-621069fd-7325-44a8-b034-c84e5d29a98c
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S440|SOAK_AB_SECRET_440_4815f6e1
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=472|id=fmsg-d0dedfa5-84ac-49e2-b028-2a25da6fb774
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob Off440|SOAK_OFFLINE_440_dd3b2d8f
+vmail-fed: [HPKE E2EE] QUEUED_OFFLINE|HPKE E2EE|seq=473
+veltrix> vmail fed flush
+FLUSH|sent=1|pending=0|rejected=0
+veltrix> vmail fed contact bob id-597904e7-9eb0-44e9-bd78-2fa64252a759 dom-peer-b VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU=
+vmail: fed contact failed: permission denied / not logged in
+veltrix> vmail fed agent-test bob Ag440|SOAK_AGENT_440_70763263
+[u_fed_agent] PASS default_deny_isolation_and_vfs_acl pid=26
+[u_fed_agent] send_1=SENT|HPKE E2EE|seq=474|id=fmsg-499c01d8-b746-467c-8599-0258f92292da
+[u_fed_agent] PASS multi_app_scoped_grant_and_quota
+vmail-fed: agent-test grant_rc=0 pid=26 exit=0 faulted=0
+veltrix> mem
+PMM: total=523264 KiB used=10080 KiB free=513184 KiB (pages=128296/130816)
+SHM: objects=0 pages=0 | active procs=12 threads=12
+veltrix> net nstats
+[net] stats socks=0 waiters=0 tcp_tx=14019 tcp_rx=12616 retrans=0 bad=4
+veltrix> vmail fed stats
+online=1 bound=1 auth_ok=1 id=id-c27edb4b-4cf7-4a3b-a878-43fa1d51a0fe domain=dom-vos-a treaty=trty-5e1ed152-b7f9-40f6-8f79-caaca605aff4 tls_ok=1403 tls_fail=22 hpke_seal=474 hpke_open=440 hpke_fail=0 shm_maps=1050 shm_unmaps=1049 outbox_pending=0 outbox_sent=473 offline_flushed=22 inbox=48 dedup=0 auth_denies=121 grants=1 restarts=0 sec=[LOCAL:OK,TLS:OK,HPKE_E2EE:OK,MLS_E2EE:E_NOSYS]
+veltrix> vmail fed send bob S441|SOAK_AB_SECRET_441_f6e9a630
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=475|id=fmsg-c527a2a5-bb9a-4286-8c5f-de4e56b71999
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S442|SOAK_AB_SECRET_442_b4ca9731
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=476|id=fmsg-d559e72d-925d-4c91-8d0c-8acc8cef88e4
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S443|SOAK_AB_SECRET_443_769f72fd
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=477|id=fmsg-56ff6eb9-bc83-4617-9fdb-0b377054f66e
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S444|SOAK_AB_SECRET_444_4f0a97d1
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=478|id=fmsg-9c4d6ed4-59bc-4609-a094-c5ede961f20d
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S445|SOAK_AB_SECRET_445_7e0a7ad0
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=479|id=fmsg-677a63a8-4e17-4716-af7e-2efb88b93a3e
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S446|SOAK_AB_SECRET_446_98e0d3cf
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=480|id=fmsg-27a23191-43dc-4dc4-9bcf-fff43dae1356
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S447|SOAK_AB_SECRET_447_308a3953
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=481|id=fmsg-d2121ce9-13ea-4f2b-a088-e0adaea827b7
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S448|SOAK_AB_SECRET_448_19ec7e7e
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=482|id=fmsg-1922bdce-05ba-45dd-93c3-fbd685e89c17
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S449|SOAK_AB_SECRET_449_94973853
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=483|id=fmsg-04cfe989-b003-4edb-9a74-dafe7b51470b
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S450|SOAK_AB_SECRET_450_e4f421de
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=484|id=fmsg-5d77d156-80dc-4f17-8e46-c0260feec91f
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S451|SOAK_AB_SECRET_451_7ee78d37
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=485|id=fmsg-bdd0c7a9-ba98-425d-8eb8-afe68a72b23f
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S452|SOAK_AB_SECRET_452_220a7bcd
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=486|id=fmsg-efdad648-f5ce-4e6f-94f0-a1ce8eab539d
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S453|SOAK_AB_SECRET_453_e1c0cc44
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=487|id=fmsg-f816c037-b23c-4ec5-a18b-3f3727ac3531
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S454|SOAK_AB_SECRET_454_fd6f6031
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=488|id=fmsg-849ee5bd-6ca0-495d-8ba6-5fa1dda12e16
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S455|SOAK_AB_SECRET_455_1045ee62
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=489|id=fmsg-4be15c40-69b5-414a-b6e0-12ed5c750a7b
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S456|SOAK_AB_SECRET_456_706a1d1c
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=490|id=fmsg-029e2ed1-ba12-4d52-87ec-98ae26f0c67c
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S457|SOAK_AB_SECRET_457_adafd2c3
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=491|id=fmsg-0c1c308a-9789-4f1d-80d4-56364d434734
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S458|SOAK_AB_SECRET_458_0e733cea
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=492|id=fmsg-cfb56f2f-d2b9-4572-9ece-03ce25161bc1
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S459|SOAK_AB_SECRET_459_735abfc7
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=493|id=fmsg-9bd0dc84-9e6d-4250-9665-3379bd078dfe
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S460|SOAK_AB_SECRET_460_cd27c03d
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=494|id=fmsg-5b0b19ba-9fc5-4e94-9e91-6acbc1ca3049
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob Off460|SOAK_OFFLINE_460_c507e84d
+vmail-fed: [HPKE E2EE] QUEUED_OFFLINE|HPKE E2EE|seq=495
+veltrix> vmail fed flush
+FLUSH|sent=1|pending=0|rejected=0
+veltrix> vmail fed contact bob id-597904e7-9eb0-44e9-bd78-2fa64252a759 dom-peer-b VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU=
+vmail: fed contact failed: permission denied / not logged in
+veltrix> mem
+PMM: total=523264 KiB used=10080 KiB free=513184 KiB (pages=128296/130816)
+SHM: objects=0 pages=0 | active procs=12 threads=12
+veltrix> net nstats
+[net] stats socks=0 waiters=0 tcp_tx=14649 tcp_rx=13183 retrans=0 bad=4
+veltrix> vmail fed stats
+online=1 bound=1 auth_ok=1 id=id-c27edb4b-4cf7-4a3b-a878-43fa1d51a0fe domain=dom-vos-a treaty=trty-5e1ed152-b7f9-40f6-8f79-caaca605aff4 tls_ok=1466 tls_fail=23 hpke_seal=495 hpke_open=460 hpke_fail=0 shm_maps=1096 shm_unmaps=1095 outbox_pending=0 outbox_sent=494 offline_flushed=23 inbox=48 dedup=0 auth_denies=121 grants=1 restarts=0 sec=[LOCAL:OK,TLS:OK,HPKE_E2EE:OK,MLS_E2EE:E_NOSYS]
+veltrix> vmail fed send bob S461|SOAK_AB_SECRET_461_6c6d2230
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=496|id=fmsg-5a977009-d290-48ae-aa55-13d8d737ceb4
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S462|SOAK_AB_SECRET_462_677572cc
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=497|id=fmsg-c8f10930-8e56-4c3c-b317-b507574869bd
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S463|SOAK_AB_SECRET_463_684a8199
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=498|id=fmsg-ed880e5e-ecd1-41c0-876f-78286084c168
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S464|SOAK_AB_SECRET_464_1b8faa09
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=499|id=fmsg-ddaaac3e-14da-4491-89e5-1f5f44a31d10
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S465|SOAK_AB_SECRET_465_982661dd
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=500|id=fmsg-9dbe2342-6393-4841-a7b2-7527c24d77f1
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S466|SOAK_AB_SECRET_466_d6c3ac97
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=501|id=fmsg-9fa1d1c6-2334-4e1f-8fb6-8791b306870b
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S467|SOAK_AB_SECRET_467_834314be
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=502|id=fmsg-185db80a-94f4-4e5c-a559-7971a3c9be70
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S468|SOAK_AB_SECRET_468_deefb201
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=503|id=fmsg-26e53629-4601-4018-b81d-3b5e3b7a9a98
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S469|SOAK_AB_SECRET_469_557f7834
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=504|id=fmsg-045ea8c2-7ad8-4bf6-ab0c-5d3064e87a9b
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S470|SOAK_AB_SECRET_470_a98c002c
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=505|id=fmsg-7a708042-8289-49a3-af57-f9ee06e859c5
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S471|SOAK_AB_SECRET_471_87362a29
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=506|id=fmsg-5490c337-62be-4409-bc1a-4c13d0bd285d
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S472|SOAK_AB_SECRET_472_8ddf81d6
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=507|id=fmsg-6a36222a-6489-4678-a615-6d1377d0c3ae
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S473|SOAK_AB_SECRET_473_2b65b6cb
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=508|id=fmsg-605a523e-e558-4d03-8e2f-3a07b069c0d9
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S474|SOAK_AB_SECRET_474_7ee8f592
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=509|id=fmsg-9cd6173f-e582-4e4f-a291-90ad54a40170
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S475|SOAK_AB_SECRET_475_4c4f1a50
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=510|id=fmsg-bde87cba-c177-499a-8ba2-91459a8de7f6
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S476|SOAK_AB_SECRET_476_1e5b4a13
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=511|id=fmsg-5fb24003-fdc7-4b14-986d-0c377c912129
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S477|SOAK_AB_SECRET_477_3a3e1bab
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=512|id=fmsg-26165d63-7e3f-47cc-8522-4eb1d54eac6a
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S478|SOAK_AB_SECRET_478_feaec7a1
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=513|id=fmsg-d0eaea87-8d69-49b5-8685-f7861eba09f0
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S479|SOAK_AB_SECRET_479_ea4ccab1
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=514|id=fmsg-0ff2487c-bb8a-4eeb-b0e7-dcd5e5bcae4d
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> mem
+PMM: total=523264 KiB used=10080 KiB free=513184 KiB (pages=128296/130816)
+SHM: objects=0 pages=0 | active procs=12 threads=12
+veltrix> net nstats
+[net] stats socks=0 waiters=0 tcp_tx=15228 tcp_rx=13704 retrans=0 bad=4
+veltrix> vmail fed stats
+online=1 bound=1 auth_ok=1 id=id-c27edb4b-4cf7-4a3b-a878-43fa1d51a0fe domain=dom-vos-a treaty=trty-5e1ed152-b7f9-40f6-8f79-caaca605aff4 tls_ok=1524 tls_fail=23 hpke_seal=514 hpke_open=479 hpke_fail=0 shm_maps=1136 shm_unmaps=1135 outbox_pending=0 outbox_sent=513 offline_flushed=23 inbox=48 dedup=0 auth_denies=121 grants=1 restarts=0 sec=[LOCAL:OK,TLS:OK,HPKE_E2EE:OK,MLS_E2EE:E_NOSYS]
+veltrix> vmail fed send bob S480|SOAK_AB_SECRET_480_5510b297
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=515|id=fmsg-c814bfa0-71c6-45fc-8675-ef586bb7e182
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob Off480|SOAK_OFFLINE_480_308aec3a
+vmail-fed: [HPKE E2EE] QUEUED_OFFLINE|HPKE E2EE|seq=516
+veltrix> vmail fed flush
+FLUSH|sent=1|pending=0|rejected=0
+veltrix> vmail fed contact bob id-597904e7-9eb0-44e9-bd78-2fa64252a759 dom-peer-b VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU=
+vmail: fed contact failed: permission denied / not logged in
+veltrix> vmail fed agent-test bob Ag480|SOAK_AGENT_480_287e76ea
+[u_fed_agent] PASS default_deny_isolation_and_vfs_acl pid=27
+[u_fed_agent] send_1=SENT|HPKE E2EE|seq=517|id=fmsg-c14c73f3-f404-45a2-bfab-9267c2ed0c9a
+[u_fed_agent] PASS multi_app_scoped_grant_and_quota
+vmail-fed: agent-test grant_rc=0 pid=27 exit=0 faulted=0
+veltrix> vmail fed send bob S481|SOAK_AB_SECRET_481_443f9d6e
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=518|id=fmsg-816bb39c-f47f-42fc-8b37-33a172d5ddf4
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S482|SOAK_AB_SECRET_482_6e0a9fef
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=519|id=fmsg-4f38df8e-f836-46a5-9151-491ae69c92c4
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S483|SOAK_AB_SECRET_483_fcb60a2a
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=520|id=fmsg-3be4b458-3d55-4749-8772-fe1b1c6c2d93
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S484|SOAK_AB_SECRET_484_12c25c41
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=521|id=fmsg-93745110-155f-4352-9e21-bdd41ccc13cc
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S485|SOAK_AB_SECRET_485_b6a2ba60
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=522|id=fmsg-648c807a-a16a-4047-a879-104580a21549
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S486|SOAK_AB_SECRET_486_0595cb78
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=523|id=fmsg-3e4a863d-6cd4-4aa8-9237-7f4f52fe7028
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S487|SOAK_AB_SECRET_487_5948295b
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=524|id=fmsg-c5bc8eac-fb55-4391-95dd-d275844fdb47
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S488|SOAK_AB_SECRET_488_83f1e802
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=525|id=fmsg-bd6e9277-df78-468d-b05d-0b6a3458c08f
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S489|SOAK_AB_SECRET_489_da79e2e0
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=526|id=fmsg-48dcd395-31c5-411a-9644-f2c7a9488eba
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S490|SOAK_AB_SECRET_490_275fa0fc
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=527|id=fmsg-366c3fe2-4d6d-461e-9219-1994d095f75b
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S491|SOAK_AB_SECRET_491_2c58f586
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=528|id=fmsg-05c087f1-6562-47e7-a7b2-fb9555411c01
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S492|SOAK_AB_SECRET_492_090effcf
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=529|id=fmsg-49100d58-f152-49da-b251-85f41f813720
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S493|SOAK_AB_SECRET_493_4aaa5b0f
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=530|id=fmsg-cd6fc3d3-26c0-4594-b67c-1876d963cee6
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S494|SOAK_AB_SECRET_494_2badd299
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=531|id=fmsg-ba9627a7-a956-43dd-bd99-57e8d8b268d8
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S495|SOAK_AB_SECRET_495_8c3ec0dd
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=532|id=fmsg-9f12e363-56d2-46d2-8849-be363755308c
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S496|SOAK_AB_SECRET_496_582cdff6
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=533|id=fmsg-fa9a7778-3c54-40c9-958f-aa637d3ae99e
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S497|SOAK_AB_SECRET_497_97729d7b
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=534|id=fmsg-0f9f44fb-7b77-4911-93f5-b191435dc763
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S498|SOAK_AB_SECRET_498_28c373ad
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=535|id=fmsg-31428029-b484-4d74-b2ac-9948ae5204df
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S499|SOAK_AB_SECRET_499_89bdd40a
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=536|id=fmsg-4d8eaf25-7653-434f-b7a8-01f8129d11fb
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> mem
+PMM: total=523264 KiB used=10080 KiB free=513184 KiB (pages=128296/130816)
+SHM: objects=0 pages=0 | active procs=12 threads=12
+veltrix> net nstats
+[net] stats socks=0 waiters=0 tcp_tx=15867 tcp_rx=14279 retrans=0 bad=4
+veltrix> vmail fed stats
+online=1 bound=1 auth_ok=1 id=id-c27edb4b-4cf7-4a3b-a878-43fa1d51a0fe domain=dom-vos-a treaty=trty-5e1ed152-b7f9-40f6-8f79-caaca605aff4 tls_ok=1588 tls_fail=24 hpke_seal=536 hpke_open=499 hpke_fail=0 shm_maps=1185 shm_unmaps=1184 outbox_pending=0 outbox_sent=535 offline_flushed=24 inbox=48 dedup=0 auth_denies=132 grants=1 restarts=0 sec=[LOCAL:OK,TLS:OK,HPKE_E2EE:OK,MLS_E2EE:E_NOSYS]
+veltrix> vmail fed send bob S500|SOAK_AB_SECRET_500_ec3f5f2b
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=537|id=fmsg-78f61135-7b8e-4110-b47f-2436111d6571
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob Off500|SOAK_OFFLINE_500_9dc92a38
+vmail-fed: [HPKE E2EE] QUEUED_OFFLINE|HPKE E2EE|seq=538
+veltrix> vmail fed flush
+FLUSH|sent=1|pending=0|rejected=0
+veltrix> vmail fed contact bob id-597904e7-9eb0-44e9-bd78-2fa64252a759 dom-peer-b VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU=
+vmail: fed contact failed: permission denied / not logged in
+veltrix> vmail fed send bob S501|SOAK_AB_SECRET_501_f449d6a0
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=539|id=fmsg-c929122b-4d20-4261-b5e9-e5df492115fb
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S502|SOAK_AB_SECRET_502_7059ea7b
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=540|id=fmsg-f6081b12-3fcc-47e3-bc8d-e411e4e0e134
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S503|SOAK_AB_SECRET_503_c9dc1fa7
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=541|id=fmsg-6adf07f7-420f-4a23-86e9-6c316cde0202
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S504|SOAK_AB_SECRET_504_23f5f16f
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=542|id=fmsg-3d353dcc-f376-4637-9dc0-9d59fa247466
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S505|SOAK_AB_SECRET_505_ea7986ec
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=543|id=fmsg-16cc8257-f2fe-4d21-aeaa-c1b427b2577d
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S506|SOAK_AB_SECRET_506_5bd20e64
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=544|id=fmsg-9e8b1c76-1695-4593-86d3-2ba7f35e1657
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S507|SOAK_AB_SECRET_507_950a197f
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=545|id=fmsg-4321f0fc-0227-4149-a2cd-52803dadbc94
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S508|SOAK_AB_SECRET_508_06b1074c
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=546|id=fmsg-72eeac9b-987a-40a2-884b-2cfe6f9f12c1
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S509|SOAK_AB_SECRET_509_95ddba3a
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=547|id=fmsg-b69d7580-4eae-4e16-951e-ba35211c514a
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S510|SOAK_AB_SECRET_510_9af666a1
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=548|id=fmsg-6edffacd-261e-43d3-9ed6-14777f3ae949
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S511|SOAK_AB_SECRET_511_30024009
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=549|id=fmsg-5129e83c-7038-4bcd-b0ad-da787659702e
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S512|SOAK_AB_SECRET_512_1cd40f53
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=550|id=fmsg-f576a659-244a-4a5f-891e-49e1eb11d130
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S513|SOAK_AB_SECRET_513_e73ae929
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=551|id=fmsg-12b423d6-6220-4930-8349-fe728ae27d97
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S514|SOAK_AB_SECRET_514_eef9f441
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=552|id=fmsg-e94d8f42-cdc5-4012-887c-a660f6bcc95a
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S515|SOAK_AB_SECRET_515_c773a69d
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=553|id=fmsg-24afb19a-9379-4d0d-9186-25f48f9b5b82
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S516|SOAK_AB_SECRET_516_5233e518
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=554|id=fmsg-710ed90d-0091-401a-a7da-5a5b174e2594
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S517|SOAK_AB_SECRET_517_8d8e4adb
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=555|id=fmsg-0fdba39d-bffd-4f91-bc58-29c411e646a4
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S518|SOAK_AB_SECRET_518_97f81543
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=556|id=fmsg-927babf5-bf56-48bc-b985-ec900e360fb0
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S519|SOAK_AB_SECRET_519_9f0f747d
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=557|id=fmsg-75f87e36-64c0-4a6d-91eb-c7d389637083
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> mem
+PMM: total=523264 KiB used=10080 KiB free=513184 KiB (pages=128296/130816)
+SHM: objects=0 pages=0 | active procs=12 threads=12
+veltrix> net nstats
+[net] stats socks=0 waiters=0 tcp_tx=16496 tcp_rx=14845 retrans=0 bad=4
+veltrix> vmail fed stats
+online=1 bound=1 auth_ok=1 id=id-c27edb4b-4cf7-4a3b-a878-43fa1d51a0fe domain=dom-vos-a treaty=trty-5e1ed152-b7f9-40f6-8f79-caaca605aff4 tls_ok=1651 tls_fail=25 hpke_seal=557 hpke_open=519 hpke_fail=0 shm_maps=1231 shm_unmaps=1230 outbox_pending=0 outbox_sent=556 offline_flushed=25 inbox=48 dedup=0 auth_denies=132 grants=1 restarts=0 sec=[LOCAL:OK,TLS:OK,HPKE_E2EE:OK,MLS_E2EE:E_NOSYS]
+veltrix> vmail fed send bob S520|SOAK_AB_SECRET_520_7048a8bf
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=558|id=fmsg-ec156786-3937-47f1-9ecc-30ea14084d8d
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob Off520|SOAK_OFFLINE_520_4b604554
+vmail-fed: [HPKE E2EE] QUEUED_OFFLINE|HPKE E2EE|seq=559
+veltrix> vmail fed flush
+FLUSH|sent=1|pending=0|rejected=0
+veltrix> vmail fed contact bob id-597904e7-9eb0-44e9-bd78-2fa64252a759 dom-peer-b VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU=
+vmail: fed contact failed: permission denied / not logged in
+veltrix> vmail fed agent-test bob Ag520|SOAK_AGENT_520_7728cc19
+[u_fed_agent] PASS default_deny_isolation_and_vfs_acl pid=28
+[u_fed_agent] send_1=SENT|HPKE E2EE|seq=560|id=fmsg-7c298bdf-7c6a-41a4-aee2-04bf38fdcad5
+[u_fed_agent] PASS multi_app_scoped_grant_and_quota
+vmail-fed: agent-test grant_rc=0 pid=28 exit=0 faulted=0
+veltrix> vmail fed send bob S521|SOAK_AB_SECRET_521_3d94009e
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=561|id=fmsg-f70edfd9-0fa8-4b0d-8b2b-dfe0341301f6
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S522|SOAK_AB_SECRET_522_8e5c0575
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=562|id=fmsg-b3923305-6407-4f38-bd25-c83a5c64bba2
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S523|SOAK_AB_SECRET_523_6b96842e
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=563|id=fmsg-e7d7f17b-0ad5-4607-b8fa-ac9bf6d2ac2f
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S524|SOAK_AB_SECRET_524_773333c7
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=564|id=fmsg-5703c41f-f9ca-4772-820a-9cda0aedadf3
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S525|SOAK_AB_SECRET_525_2a3d3dff
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=565|id=fmsg-603e9067-926f-4860-96e2-01154816f85b
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S526|SOAK_AB_SECRET_526_2d82505d
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=566|id=fmsg-b165f8da-89ea-4ac0-a078-ca7ab61f5197
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S527|SOAK_AB_SECRET_527_ceca5d60
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=567|id=fmsg-7c389f8c-135f-4b34-a5f8-963d50663646
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S528|SOAK_AB_SECRET_528_b2e10c59
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=568|id=fmsg-c9c471a5-69a7-4ddb-8096-bc1a185c80b6
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S529|SOAK_AB_SECRET_529_0b8ee036
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=569|id=fmsg-c6aa0bf4-9beb-43dd-857f-97f7f5d8a9ab
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S530|SOAK_AB_SECRET_530_9c5400e2
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=570|id=fmsg-feaa93f2-cc01-4290-aac5-0351783921bb
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S531|SOAK_AB_SECRET_531_dad11a8d
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=571|id=fmsg-76c1cede-81ae-4e60-aca4-debf69428ef2
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S532|SOAK_AB_SECRET_532_d604fd53
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=572|id=fmsg-650a07a7-a5be-43aa-8197-4850e5a5d9f7
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S533|SOAK_AB_SECRET_533_148668c5
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=573|id=fmsg-b89070f8-0b51-4d91-957d-5da9e90589a4
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S534|SOAK_AB_SECRET_534_43c60751
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=574|id=fmsg-e4cf2719-5db3-415d-b5c9-7e48edf4fce5
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S535|SOAK_AB_SECRET_535_0297b594
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=575|id=fmsg-1e193d70-9a48-4832-9950-ccc272fac9ab
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S536|SOAK_AB_SECRET_536_9652e1de
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=576|id=fmsg-15264432-ccf0-4210-af47-b3ec815733ac
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S537|SOAK_AB_SECRET_537_d17c976f
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=577|id=fmsg-ec6592fd-53a9-47b3-8faa-6ed50be1aeb0
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S538|SOAK_AB_SECRET_538_60fa526c
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=578|id=fmsg-e8776c4a-0091-411f-8b2f-e35cbb8cfa1c
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S539|SOAK_AB_SECRET_539_d760833d
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=579|id=fmsg-f0c19fb3-2b9a-49b0-b107-34a6553f35e7
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> mem
+PMM: total=523264 KiB used=10080 KiB free=513184 KiB (pages=128296/130816)
+SHM: objects=0 pages=0 | active procs=12 threads=12
+veltrix> net nstats
+[net] stats socks=0 waiters=0 tcp_tx=17137 tcp_rx=15422 retrans=0 bad=4
+veltrix> vmail fed stats
+online=1 bound=1 auth_ok=1 id=id-c27edb4b-4cf7-4a3b-a878-43fa1d51a0fe domain=dom-vos-a treaty=trty-5e1ed152-b7f9-40f6-8f79-caaca605aff4 tls_ok=1715 tls_fail=26 hpke_seal=579 hpke_open=539 hpke_fail=0 shm_maps=1280 shm_unmaps=1279 outbox_pending=0 outbox_sent=578 offline_flushed=26 inbox=48 dedup=0 auth_denies=143 grants=1 restarts=0 sec=[LOCAL:OK,TLS:OK,HPKE_E2EE:OK,MLS_E2EE:E_NOSYS]
+veltrix> vmail fed send bob S540|SOAK_AB_SECRET_540_bddb1c23
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=580|id=fmsg-761be945-48ad-4fef-9068-704bacc28c89
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob Off540|SOAK_OFFLINE_540_af043801
+vmail-fed: [HPKE E2EE] QUEUED_OFFLINE|HPKE E2EE|seq=581
+veltrix> vmail fed flush
+FLUSH|sent=1|pending=0|rejected=0
+veltrix> vmail fed contact bob id-597904e7-9eb0-44e9-bd78-2fa64252a759 dom-peer-b VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU=
+vmail: fed contact failed: permission denied / not logged in
+veltrix> vmail fed send bob S541|SOAK_AB_SECRET_541_999e8758
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=582|id=fmsg-66ed10a9-1744-4928-ba20-b211eab423dc
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S542|SOAK_AB_SECRET_542_e262e204
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=583|id=fmsg-f26c8cc5-8d06-4894-8463-9a0c268cf3fb
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S543|SOAK_AB_SECRET_543_724f7758
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=584|id=fmsg-c617e25e-64d5-41da-a553-97792b06d20d
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S544|SOAK_AB_SECRET_544_9506f2f0
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=585|id=fmsg-63eb0317-484d-4e39-bc82-9e0f1b7c7b78
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S545|SOAK_AB_SECRET_545_9673d543
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=586|id=fmsg-e1b621d6-bad3-45fb-8859-5fd2c65144df
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S546|SOAK_AB_SECRET_546_246fa782
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=587|id=fmsg-b9638e48-806d-4be2-93bd-4d4937358dc5
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S547|SOAK_AB_SECRET_547_b09c2291
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=588|id=fmsg-fe541c55-9b5c-4070-9f6c-fb438f02e73c
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S548|SOAK_AB_SECRET_548_a53dfff7
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=589|id=fmsg-576b877b-8479-4f6a-adaf-03f7998ec911
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S549|SOAK_AB_SECRET_549_48091b46
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=590|id=fmsg-42be5fcd-cbaf-45dc-a0bf-4e7de0f99a41
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S550|SOAK_AB_SECRET_550_1af95b26
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=591|id=fmsg-db59bceb-35fb-4a19-8cb2-4b4098d03033
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S551|SOAK_AB_SECRET_551_7bfc5e51
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=592|id=fmsg-a91667cd-5b67-4d82-9e34-d3789783a8ab
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S552|SOAK_AB_SECRET_552_181f38da
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=593|id=fmsg-807964e5-ffda-4aad-8e7f-b16a1095fe45
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S553|SOAK_AB_SECRET_553_6fc8a0ab
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=594|id=fmsg-0c211de9-3315-4071-ad20-478061730a2c
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S554|SOAK_AB_SECRET_554_e65a47e7
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=595|id=fmsg-1ab32cc3-dce0-4804-a28d-07e9234241f6
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S555|SOAK_AB_SECRET_555_d38545ce
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=596|id=fmsg-ab58a8ab-5514-4d11-8f9e-e4372c1c796b
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S556|SOAK_AB_SECRET_556_49dab8a0
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=597|id=fmsg-58562ba8-d0be-477a-ab99-8b0b0a8cc0ac
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S557|SOAK_AB_SECRET_557_6e995cc0
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=598|id=fmsg-fdd2cde6-d7ba-425f-999f-e61fa8fee3c3
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S558|SOAK_AB_SECRET_558_d382dfdc
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=599|id=fmsg-16747519-ceb3-424b-8099-e40d76ccd53f
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S559|SOAK_AB_SECRET_559_38e71b3c
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=600|id=fmsg-3db3ec26-4948-4d57-9c29-acc85643b9f9
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> mem
+PMM: total=523264 KiB used=10080 KiB free=513184 KiB (pages=128296/130816)
+SHM: objects=0 pages=0 | active procs=12 threads=12
+veltrix> net nstats
+[net] stats socks=0 waiters=0 tcp_tx=17766 tcp_rx=15988 retrans=0 bad=4
+veltrix> vmail fed stats
+online=1 bound=1 auth_ok=1 id=id-c27edb4b-4cf7-4a3b-a878-43fa1d51a0fe domain=dom-vos-a treaty=trty-5e1ed152-b7f9-40f6-8f79-caaca605aff4 tls_ok=1778 tls_fail=27 hpke_seal=600 hpke_open=559 hpke_fail=0 shm_maps=1326 shm_unmaps=1325 outbox_pending=0 outbox_sent=599 offline_flushed=27 inbox=48 dedup=0 auth_denies=143 grants=1 restarts=0 sec=[LOCAL:OK,TLS:OK,HPKE_E2EE:OK,MLS_E2EE:E_NOSYS]
+veltrix> vmail fed send bob S560|SOAK_AB_SECRET_560_c8f0e19b
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=601|id=fmsg-b17a7bc3-1ae5-4987-8aa9-3a7d50c881da
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob Off560|SOAK_OFFLINE_560_87eb3d9e
+vmail-fed: [HPKE E2EE] QUEUED_OFFLINE|HPKE E2EE|seq=602
+veltrix> vmail fed flush
+FLUSH|sent=1|pending=0|rejected=0
+veltrix> vmail fed contact bob id-597904e7-9eb0-44e9-bd78-2fa64252a759 dom-peer-b VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU=
+vmail: fed contact failed: permission denied / not logged in
+veltrix> vmail fed agent-test bob Ag560|SOAK_AGENT_560_0dc37549
+[u_fed_agent] PASS default_deny_isolation_and_vfs_acl pid=29
+[u_fed_agent] send_1=SENT|HPKE E2EE|seq=603|id=fmsg-f7bc5caa-4f4a-4897-8db1-78edaf6a020f
+[u_fed_agent] PASS multi_app_scoped_grant_and_quota
+vmail-fed: agent-test grant_rc=0 pid=29 exit=0 faulted=0
+veltrix> vmail fed send bob S561|SOAK_AB_SECRET_561_1579eb58
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=604|id=fmsg-01e75e22-935d-4434-890f-2d4cfdea09ca
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S562|SOAK_AB_SECRET_562_acae8027
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=605|id=fmsg-1bd9a390-fe81-4013-a4f5-a38327b404fe
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S563|SOAK_AB_SECRET_563_a3e57d23
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=606|id=fmsg-fc6430f3-e2c8-4d12-aa32-c8c29710be43
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S564|SOAK_AB_SECRET_564_8dcd4297
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=607|id=fmsg-f6d1d283-dee4-409c-8c60-50e1eaaa8b58
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S565|SOAK_AB_SECRET_565_98d1a324
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=608|id=fmsg-25795948-4532-4a79-bb16-2c4df215305d
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S566|SOAK_AB_SECRET_566_18615823
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=609|id=fmsg-b8ea7186-b29a-458f-80d0-da39b499accf
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S567|SOAK_AB_SECRET_567_16bfa5a3
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=610|id=fmsg-4ee73098-9699-43d4-a870-ec8ce372de15
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S568|SOAK_AB_SECRET_568_8828ccef
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=611|id=fmsg-72d656af-ad4e-4e17-b593-a4bf54f3a689
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S569|SOAK_AB_SECRET_569_832efbf6
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=612|id=fmsg-1626fb68-bcec-4004-8773-4b873a14f2f4
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S570|SOAK_AB_SECRET_570_d6c27642
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=613|id=fmsg-51b8ebc8-fc01-4f44-b6a5-99552ca7f9f5
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S571|SOAK_AB_SECRET_571_3de97d76
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=614|id=fmsg-5105e1e3-2a6c-4a42-a1ae-15c504a2bf8d
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S572|SOAK_AB_SECRET_572_b7536a43
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=615|id=fmsg-7302a39c-1f5a-4ded-babe-1560ee2b8c58
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S573|SOAK_AB_SECRET_573_137d958f
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=616|id=fmsg-ad73a09f-8e2e-4589-bb5e-ef5400aae909
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S574|SOAK_AB_SECRET_574_18122415
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=617|id=fmsg-7761965e-779a-48f0-bbd6-63f2fc069220
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S575|SOAK_AB_SECRET_575_13b0c371
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=618|id=fmsg-27fbddf0-249d-4f25-a99a-d01ed554dcd2
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S576|SOAK_AB_SECRET_576_1c507706
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=619|id=fmsg-85515327-5ad8-4862-b0ab-c446dd206b4c
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S577|SOAK_AB_SECRET_577_a5ea3dab
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=620|id=fmsg-f8f62b49-1302-4953-9620-225b58af17e1
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S578|SOAK_AB_SECRET_578_e88fed74
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=621|id=fmsg-633fe36a-107c-4a0c-9499-db2a0234cee3
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S579|SOAK_AB_SECRET_579_c0785552
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=622|id=fmsg-bde6a65d-edb8-4ae3-9fba-a6ca9322c2be
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> mem
+PMM: total=523264 KiB used=10080 KiB free=513184 KiB (pages=128296/130816)
+SHM: objects=0 pages=0 | active procs=12 threads=12
+veltrix> net nstats
+[net] stats socks=0 waiters=0 tcp_tx=18405 tcp_rx=16563 retrans=0 bad=4
+veltrix> vmail fed stats
+online=1 bound=1 auth_ok=1 id=id-c27edb4b-4cf7-4a3b-a878-43fa1d51a0fe domain=dom-vos-a treaty=trty-5e1ed152-b7f9-40f6-8f79-caaca605aff4 tls_ok=1842 tls_fail=28 hpke_seal=622 hpke_open=579 hpke_fail=0 shm_maps=1375 shm_unmaps=1374 outbox_pending=0 outbox_sent=621 offline_flushed=28 inbox=48 dedup=0 auth_denies=154 grants=1 restarts=0 sec=[LOCAL:OK,TLS:OK,HPKE_E2EE:OK,MLS_E2EE:E_NOSYS]
+veltrix> vmail fed send bob S580|SOAK_AB_SECRET_580_b86aca91
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=623|id=fmsg-c8fb0790-9dc4-4f5e-a18f-118a28e3697b
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob Off580|SOAK_OFFLINE_580_00e748e1
+vmail-fed: [HPKE E2EE] QUEUED_OFFLINE|HPKE E2EE|seq=624
+veltrix> vmail fed flush
+FLUSH|sent=1|pending=0|rejected=0
+veltrix> vmail fed contact bob id-597904e7-9eb0-44e9-bd78-2fa64252a759 dom-peer-b VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU=
+vmail: fed contact failed: permission denied / not logged in
+veltrix> vmail fed send bob S581|SOAK_AB_SECRET_581_a9e325b2
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=625|id=fmsg-31d4507f-404e-4307-9a97-1347439cec7c
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S582|SOAK_AB_SECRET_582_dc3582e2
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=626|id=fmsg-9298094d-4ea3-4116-94e0-8d7f43ad43fa
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S583|SOAK_AB_SECRET_583_d76f2b1b
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=627|id=fmsg-8dd65e08-c697-4538-b723-92909931d399
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S584|SOAK_AB_SECRET_584_e59397e4
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=628|id=fmsg-458b916c-25f1-4aee-bac7-5eb9041bbcfc
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S585|SOAK_AB_SECRET_585_c6a8c55d
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=629|id=fmsg-898de6cc-87bd-4324-b63f-f46357752dbe
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S586|SOAK_AB_SECRET_586_c1e5dd23
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=630|id=fmsg-aaae1bcf-6ea7-45d4-958e-fbe92e61ee81
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S587|SOAK_AB_SECRET_587_42324a3b
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=631|id=fmsg-ee78d014-d012-48f8-9432-5c48834f35fc
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S588|SOAK_AB_SECRET_588_cd788f75
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=632|id=fmsg-2350b94e-d62a-4558-b2a9-2f3fccfb2b03
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S589|SOAK_AB_SECRET_589_82a869d5
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=633|id=fmsg-b29e44df-5e92-4f97-98a2-f79cff0280da
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S590|SOAK_AB_SECRET_590_5aed3949
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=634|id=fmsg-f83de3c2-ddf2-498d-af18-4766ca63b4f3
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed poll
+POLL|new=0|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S591|SOAK_AB_SECRET_591_a92d6d62
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=635|id=fmsg-c826eb21-6698-4d7a-86c0-2f5cf3a4dd76
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S592|SOAK_AB_SECRET_592_11bf6318
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=636|id=fmsg-d97eef24-2730-43cf-b5a2-a4cd3ad73cea
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S593|SOAK_AB_SECRET_593_2fd4e796
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=637|id=fmsg-b6487797-1186-4e54-91f6-022559067d9d
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> vmail fed send bob S594|SOAK_AB_SECRET_594_7b15e756
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=638|id=fmsg-b7a5eff1-87f5-432d-b792-99646400bfb0
+veltrix> vmail fed poll
+POLL|new=1|total=48|open_fail=0|dedup=0
+veltrix> mem
+PMM: total=523264 KiB used=10080 KiB free=513184 KiB (pages=128296/130816)
+SHM: objects=0 pages=0 | active procs=12 threads=12
+veltrix> net nstats
+[net] stats socks=0 waiters=0 tcp_tx=18884 tcp_rx=16994 retrans=0 bad=4
+veltrix> vmail fed stats
+online=1 bound=1 auth_ok=1 id=id-c27edb4b-4cf7-4a3b-a878-43fa1d51a0fe domain=dom-vos-a treaty=trty-5e1ed152-b7f9-40f6-8f79-caaca605aff4 tls_ok=1890 tls_fail=29 hpke_seal=638 hpke_open=594 hpke_fail=0 shm_maps=1411 shm_unmaps=1410 outbox_pending=0 outbox_sent=637 offline_flushed=29 inbox=48 dedup=0 auth_denies=154 grants=1 restarts=0 sec=[LOCAL:OK,TLS:OK,HPKE_E2EE:OK,MLS_E2EE:E_NOSYS]
+veltrix> dmesg
+[1490391ms][WARN][pid=11] [svc:fed] ipc_perm_denied
+[1490454ms][WARN][pid=11] [svc:fed] ipc_perm_denied
+[1490454ms][WARN][pid=11] [svc:fed] ipc_perm_denied
+[1490454ms][WARN][pid=11] [svc:fed] ipc_perm_denied
+[1490582ms][WARN][pid=11] [svc:fed] ipc_perm_denied
+[1551409ms][WARN][pid=11] [svc:fed] anomalous_contact_key_change
+[1612055ms][WARN][pid=11] [svc:fed] anomalous_contact_key_change
+[1612366ms][WARN][pid=11] [svc:fed] claim_admin_denied
+[1612366ms][WARN][pid=11] [svc:fed] ipc_perm_denied
+[1612366ms][WARN][pid=11] [svc:fed] ipc_perm_denied
+[1612366ms][WARN][pid=11] [svc:fed] ipc_perm_denied
+[1612366ms][WARN][pid=11] [svc:fed] ipc_perm_denied
+[1612366ms][WARN][pid=11] [svc:fed] ipc_perm_denied
+[1612420ms][WARN][pid=11] [svc:fed] ipc_perm_denied
+[1612477ms][WARN][pid=11] [svc:fed] ipc_perm_denied
+[1612477ms][WARN][pid=11] [svc:fed] ipc_perm_denied
+[1612477ms][WARN][pid=11] [svc:fed] ipc_perm_denied
+[1612618ms][WARN][pid=11] [svc:fed] ipc_perm_denied
+[1673477ms][WARN][pid=11] [svc:fed] anomalous_contact_key_change
+[1734202ms][WARN][pid=11] [svc:fed] anomalous_contact_key_change
+[1734484ms][WARN][pid=11] [svc:fed] claim_admin_denied
+[1734484ms][WARN][pid=11] [svc:fed] ipc_perm_denied
+[1734484ms][WARN][pid=11] [svc:fed] ipc_perm_denied
+[1734484ms][WARN][pid=11] [svc:fed] ipc_perm_denied
+[1734484ms][WARN][pid=11] [svc:fed] ipc_perm_denied
+[1734484ms][WARN][pid=11] [svc:fed] ipc_perm_denied
+[1734534ms][WARN][pid=11] [svc:fed] ipc_perm_denied
+[1734594ms][WARN][pid=11] [svc:fed] ipc_perm_denied
+[1734594ms][WARN][pid=11] [svc:fed] ipc_perm_denied
+[1734594ms][WARN][pid=11] [svc:fed] ipc_perm_denied
+[1734764ms][WARN][pid=11] [svc:fed] ipc_perm_denied
+[1795481ms][WARN][pid=11] [svc:fed] anomalous_contact_key_change
+veltrix> sync
+sync ok
+veltrix> exit

@@ -1,0 +1,9 @@
+Phase 6.1 Cross-System Integration & Stability Soak Summary
+ok=True duration_s=1830.23 (requested=1830) cycles=594
+reconciliation_ok=True vos_total_sent=637 bob_acked=637 bob_replies=594 vos_hpke_open=594 offline_flushed=29 dedup_checks=59 unauth_rejects=61
+leaks: pmm_leak=False (free 128296->128296) shm_leak=False sock_leak=False (socks=0, waiters=0) host_fd_leak=False key_plaintext_leak=False
+latency_vos_to_bob_ms: p50=423.47 p95=487.23 p99=701.68
+latency_bob_to_vos_ms: p50=322.8 p95=374.92 p99=452.38
+resilience: nats_restart_ok=True cold_reboot_reauth_ok=True treaty_term_revoke_ok=True
+PULSE-SOAK-001: OPEN (mitigated; NOT auto-closed)
+MLS E2EE: UNAVAILABLE (E_NOSYS) on VOS EL0 — preserved honestly

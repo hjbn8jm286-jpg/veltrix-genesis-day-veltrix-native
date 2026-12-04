@@ -1,0 +1,40 @@
+[soak:start] duration_s=1830 treaty=trty-5e1ed152-b7f9-40f6-8f79-caaca605aff4 alice=id-c27edb4b-4cf7-4a3b-a878-43fa1d51a0fe bob=id-597904e7-9eb0-44e9-bd78-2fa64252a759 pmm_free=128296 shm=(0,0) socks=0 waiters=0 PULSE-SOAK-001=OPEN
+[soak:ckpt] t=60s/1830s cyc=21 sent=22 replies=21 pmm_free=128296 shm=(0,0) socks=0 waiters=0 ab_p95=449.0ms ba_p95=357.38ms
+[soak:ckpt] t=122s/1830s cyc=41 sent=44 replies=41 pmm_free=128296 shm=(0,0) socks=0 waiters=0 ab_p95=425.85ms ba_p95=359.92ms
+[soak:ckpt] t=182s/1830s cyc=61 sent=65 replies=61 pmm_free=128296 shm=(0,0) socks=0 waiters=0 ab_p95=426.32ms ba_p95=359.92ms
+[soak:ckpt] t=243s/1830s cyc=81 sent=87 replies=81 pmm_free=128296 shm=(0,0) socks=0 waiters=0 ab_p95=433.97ms ba_p95=359.35ms
+[soak:ckpt] t=305s/1830s cyc=101 sent=108 replies=101 pmm_free=128296 shm=(0,0) socks=0 waiters=0 ab_p95=458.92ms ba_p95=360.94ms
+[soak:ckpt] t=366s/1830s cyc=120 sent=129 replies=120 pmm_free=128296 shm=(0,0) socks=0 waiters=0 ab_p95=479.31ms ba_p95=369.58ms
+[soak:ckpt] t=429s/1830s cyc=140 sent=150 replies=140 pmm_free=128296 shm=(0,0) socks=0 waiters=0 ab_p95=500.5ms ba_p95=372.71ms
+[soak:ckpt] t=492s/1830s cyc=160 sent=172 replies=160 pmm_free=128296 shm=(0,0) socks=0 waiters=0 ab_p95=501.16ms ba_p95=374.08ms
+[soak:ckpt] t=554s/1830s cyc=180 sent=193 replies=180 pmm_free=128296 shm=(0,0) socks=0 waiters=0 ab_p95=500.37ms ba_p95=376.58ms
+[soak:ckpt] t=617s/1830s cyc=200 sent=215 replies=200 pmm_free=128296 shm=(0,0) socks=0 waiters=0 ab_p95=500.37ms ba_p95=381.2ms
+[soak:ckpt] t=678s/1830s cyc=220 sent=236 replies=220 pmm_free=128296 shm=(0,0) socks=0 waiters=0 ab_p95=500.37ms ba_p95=382.69ms
+[soak:ckpt] t=739s/1830s cyc=240 sent=258 replies=240 pmm_free=128296 shm=(0,0) socks=0 waiters=0 ab_p95=497.66ms ba_p95=381.3ms
+[soak:ckpt] t=800s/1830s cyc=260 sent=279 replies=260 pmm_free=128296 shm=(0,0) socks=0 waiters=0 ab_p95=497.66ms ba_p95=381.3ms
+[soak:ckpt] t=862s/1830s cyc=280 sent=301 replies=280 pmm_free=128296 shm=(0,0) socks=0 waiters=0 ab_p95=497.66ms ba_p95=381.2ms
+[soak:nats-restart] t=916s restarted nats-server cleanly on 53048
+[soak:ckpt] t=925s/1830s cyc=300 sent=322 replies=300 pmm_free=128296 shm=(0,0) socks=0 waiters=0 ab_p95=495.8ms ba_p95=381.15ms
+[soak:ckpt] t=987s/1830s cyc=320 sent=344 replies=320 pmm_free=128296 shm=(0,0) socks=0 waiters=0 ab_p95=492.1ms ba_p95=377.53ms
+[soak:ckpt] t=1048s/1830s cyc=340 sent=365 replies=340 pmm_free=128296 shm=(0,0) socks=0 waiters=0 ab_p95=491.14ms ba_p95=376.39ms
+[soak:ckpt] t=1109s/1830s cyc=360 sent=387 replies=360 pmm_free=128296 shm=(0,0) socks=0 waiters=0 ab_p95=490.06ms ba_p95=374.24ms
+[soak:ckpt] t=1170s/1830s cyc=380 sent=408 replies=380 pmm_free=128296 shm=(0,0) socks=0 waiters=0 ab_p95=487.59ms ba_p95=376.39ms
+[soak:ckpt] t=1231s/1830s cyc=400 sent=430 replies=400 pmm_free=128296 shm=(0,0) socks=0 waiters=0 ab_p95=487.13ms ba_p95=374.24ms
+[soak:ckpt] t=1293s/1830s cyc=420 sent=451 replies=420 pmm_free=128296 shm=(0,0) socks=0 waiters=0 ab_p95=486.88ms ba_p95=374.13ms
+[soak:ckpt] t=1355s/1830s cyc=440 sent=473 replies=440 pmm_free=128296 shm=(0,0) socks=0 waiters=0 ab_p95=485.93ms ba_p95=373.97ms
+[soak:ckpt] t=1416s/1830s cyc=460 sent=494 replies=460 pmm_free=128296 shm=(0,0) socks=0 waiters=0 ab_p95=485.7ms ba_p95=372.71ms
+[soak:ckpt] t=1476s/1830s cyc=479 sent=513 replies=479 pmm_free=128296 shm=(0,0) socks=0 waiters=0 ab_p95=491.18ms ba_p95=381.15ms
+[soak:ckpt] t=1537s/1830s cyc=499 sent=535 replies=499 pmm_free=128296 shm=(0,0) socks=0 waiters=0 ab_p95=490.12ms ba_p95=377.72ms
+[soak:ckpt] t=1598s/1830s cyc=519 sent=556 replies=519 pmm_free=128296 shm=(0,0) socks=0 waiters=0 ab_p95=487.72ms ba_p95=376.63ms
+[soak:ckpt] t=1659s/1830s cyc=539 sent=578 replies=539 pmm_free=128296 shm=(0,0) socks=0 waiters=0 ab_p95=487.15ms ba_p95=376.36ms
+[soak:ckpt] t=1720s/1830s cyc=559 sent=599 replies=559 pmm_free=128296 shm=(0,0) socks=0 waiters=0 ab_p95=487.15ms ba_p95=376.36ms
+[soak:ckpt] t=1781s/1830s cyc=579 sent=621 replies=579 pmm_free=128296 shm=(0,0) socks=0 waiters=0 ab_p95=486.9ms ba_p95=374.38ms
+Phase 6.1 Cross-System Integration & Stability Soak Summary
+ok=True duration_s=1830.23 (requested=1830) cycles=594
+reconciliation_ok=True vos_total_sent=637 bob_acked=637 bob_replies=594 vos_hpke_open=594 offline_flushed=29 dedup_checks=59 unauth_rejects=61
+leaks: pmm_leak=False (free 128296->128296) shm_leak=False sock_leak=False (socks=0, waiters=0) host_fd_leak=False key_plaintext_leak=False
+latency_vos_to_bob_ms: p50=423.47 p95=487.23 p99=701.68
+latency_bob_to_vos_ms: p50=322.8 p95=374.92 p99=452.38
+resilience: nats_restart_ok=True cold_reboot_reauth_ok=True treaty_term_revoke_ok=True
+PULSE-SOAK-001: OPEN (mitigated; NOT auto-closed)
+MLS E2EE: UNAVAILABLE (E_NOSYS) on VOS EL0 — preserved honestly

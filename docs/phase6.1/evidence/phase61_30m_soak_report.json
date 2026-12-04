@@ -1,0 +1,1519 @@
+{
+  "ok": true,
+  "environment": "QEMU aarch64 HVF virtual hardware + macOS host Federation dual-node + NATS JetStream + vault-sidecar + rustls TLS 1.3 gateway",
+  "duration_requested_s": 1830,
+  "duration_actual_s": 1830.23,
+  "total_wall_s": 1851.02,
+  "cycles": 594,
+  "reconciliation": {
+    "ok": true,
+    "vos_online_sent": 594,
+    "vos_offline_flushed": 29,
+    "vos_agent_sent": 14,
+    "vos_total_sent": 637,
+    "svc_fed_outbox_sent": 637,
+    "svc_fed_outbox_pending": 0,
+    "bob_received_total": 637,
+    "bob_decrypted_ok": 637,
+    "bob_acked_ok": 637,
+    "bob_replies_sent": 594,
+    "vos_hpke_open_ok": 594,
+    "vos_hpke_open_fail": 0,
+    "dedup_checks_ok": 59,
+    "svc_fed_dedup_drops": 0,
+    "unauth_rejects": 61,
+    "svc_fed_auth_denies": 154
+  },
+  "leaks": {
+    "pmm_leak": false,
+    "pmm_free_start": 128296,
+    "pmm_free_end": 128296,
+    "pmm_delta_pages": 0,
+    "shm_leak": false,
+    "shm_objects_end": 0,
+    "shm_maps_end": 1411,
+    "shm_unmaps_end": 1410,
+    "sock_leak": false,
+    "vos_socks_start": 0,
+    "vos_socks_end": 0,
+    "vos_waiters_end": 0,
+    "host_fd_leak": false,
+    "host_fd_delta_py": 0,
+    "host_fd_delta_gw": 0,
+    "key_or_plaintext_leak": false,
+    "db_a_leaks": 0,
+    "db_b_leaks": 0,
+    "dmesg_leaks": 0
+  },
+  "latency_ms": {
+    "vos_to_bob": {
+      "count": 594,
+      "p50": 423.47,
+      "p95": 487.23,
+      "p99": 701.68,
+      "max": 986.03
+    },
+    "bob_to_vos": {
+      "count": 594,
+      "p50": 322.8,
+      "p95": 374.92,
+      "p99": 452.38,
+      "max": 693.29
+    },
+    "combined": {
+      "count": 1188,
+      "p50": 388.14,
+      "p95": 473.97,
+      "p99": 542.31
+    }
+  },
+  "resilience": {
+    "nats_restart_ok": true,
+    "cold_reboot_reauth_ok": true,
+    "post_soak_treaty_terminate_403_ok": true,
+    "post_soak_identity_revoke_403_ok": true
+  },
+  "pulse_soak_001": {
+    "status": "OPEN (mitigated; NOT auto-closed)",
+    "note": "Historical Federation PULSE-SOAK-001 (fail=7523 under prior 30m run, unproven single-message exception class, no 60m run) remains OPEN per Phase 6.1 non-auto-close rule."
+  },
+  "mls_e2ee_status": "UNAVAILABLE (E_NOSYS) on VOS EL0 \u2014 preserved honestly",
+  "host_resources_start": {
+    "qemu": {
+      "rss_kb": 749840,
+      "open_fds": 75
+    },
+    "tls13_gateway": {
+      "rss_kb": 2048,
+      "open_fds": 7
+    },
+    "vault_sidecar": {
+      "rss_kb": 2448,
+      "open_fds": 7
+    },
+    "nats": {
+      "rss_kb": 18896,
+      "open_fds": 13
+    },
+    "fed_python": {
+      "rss_kb": 44464,
+      "open_fds": 86
+    }
+  },
+  "host_resources_end": {
+    "qemu": {
+      "rss_kb": 310640,
+      "open_fds": 78
+    },
+    "tls13_gateway": {
+      "rss_kb": 2784,
+      "open_fds": 7
+    },
+    "vault_sidecar": {
+      "rss_kb": 2800,
+      "open_fds": 7
+    },
+    "nats": {
+      "rss_kb": 18784,
+      "open_fds": 13
+    },
+    "fed_python": {
+      "rss_kb": 52752,
+      "open_fds": 86
+    }
+  },
+  "checkpoints": [
+    {
+      "t_s": 60.9,
+      "cycles": 21,
+      "vos_sent_total": 22,
+      "bob_replies_sent": 21,
+      "mem": {
+        "pmm_free": 128296,
+        "pmm_total": 130816,
+        "shm_objects": 0,
+        "shm_pages": 0
+      },
+      "net": {
+        "socks": 0,
+        "waiters": 0,
+        "tcp_tx": 715,
+        "tcp_rx": 643,
+        "retrans": 0,
+        "bad": 1
+      },
+      "fed_shm": [
+        53,
+        52
+      ],
+      "host": {
+        "qemu": {
+          "rss_kb": 751968,
+          "open_fds": 83
+        },
+        "tls13_gateway": {
+          "rss_kb": 2048,
+          "open_fds": 7
+        },
+        "vault_sidecar": {
+          "rss_kb": 3024,
+          "open_fds": 7
+        },
+        "nats": {
+          "rss_kb": 19312,
+          "open_fds": 13
+        },
+        "fed_python": {
+          "rss_kb": 46000,
+          "open_fds": 86
+        }
+      },
+      "ab_p95_ms": 449.0,
+      "ba_p95_ms": 357.38
+    },
+    {
+      "t_s": 122.0,
+      "cycles": 41,
+      "vos_sent_total": 44,
+      "bob_replies_sent": 41,
+      "mem": {
+        "pmm_free": 128296,
+        "pmm_total": 130816,
+        "shm_objects": 0,
+        "shm_pages": 0
+      },
+      "net": {
+        "socks": 0,
+        "waiters": 0,
+        "tcp_tx": 1354,
+        "tcp_rx": 1218,
+        "retrans": 0,
+        "bad": 1
+      },
+      "fed_shm": [
+        102,
+        101
+      ],
+      "host": {
+        "qemu": {
+          "rss_kb": 752320,
+          "open_fds": 81
+        },
+        "tls13_gateway": {
+          "rss_kb": 2096,
+          "open_fds": 7
+        },
+        "vault_sidecar": {
+          "rss_kb": 3056,
+          "open_fds": 7
+        },
+        "nats": {
+          "rss_kb": 19616,
+          "open_fds": 13
+        },
+        "fed_python": {
+          "rss_kb": 44704,
+          "open_fds": 86
+        }
+      },
+      "ab_p95_ms": 425.85,
+      "ba_p95_ms": 359.92
+    },
+    {
+      "t_s": 182.5,
+      "cycles": 61,
+      "vos_sent_total": 65,
+      "bob_replies_sent": 61,
+      "mem": {
+        "pmm_free": 128296,
+        "pmm_total": 130816,
+        "shm_objects": 0,
+        "shm_pages": 0
+      },
+      "net": {
+        "socks": 0,
+        "waiters": 0,
+        "tcp_tx": 1984,
+        "tcp_rx": 1785,
+        "retrans": 0,
+        "bad": 1
+      },
+      "fed_shm": [
+        148,
+        147
+      ],
+      "host": {
+        "qemu": {
+          "rss_kb": 752320,
+          "open_fds": 83
+        },
+        "tls13_gateway": {
+          "rss_kb": 2048,
+          "open_fds": 7
+        },
+        "vault_sidecar": {
+          "rss_kb": 3056,
+          "open_fds": 7
+        },
+        "nats": {
+          "rss_kb": 19968,
+          "open_fds": 13
+        },
+        "fed_python": {
+          "rss_kb": 45440,
+          "open_fds": 86
+        }
+      },
+      "ab_p95_ms": 426.32,
+      "ba_p95_ms": 359.92
+    },
+    {
+      "t_s": 243.5,
+      "cycles": 81,
+      "vos_sent_total": 87,
+      "bob_replies_sent": 81,
+      "mem": {
+        "pmm_free": 128296,
+        "pmm_total": 130816,
+        "shm_objects": 0,
+        "shm_pages": 0
+      },
+      "net": {
+        "socks": 0,
+        "waiters": 0,
+        "tcp_tx": 2623,
+        "tcp_rx": 2360,
+        "retrans": 0,
+        "bad": 1
+      },
+      "fed_shm": [
+        197,
+        196
+      ],
+      "host": {
+        "qemu": {
+          "rss_kb": 752336,
+          "open_fds": 81
+        },
+        "tls13_gateway": {
+          "rss_kb": 2080,
+          "open_fds": 7
+        },
+        "vault_sidecar": {
+          "rss_kb": 3056,
+          "open_fds": 7
+        },
+        "nats": {
+          "rss_kb": 21024,
+          "open_fds": 13
+        },
+        "fed_python": {
+          "rss_kb": 46080,
+          "open_fds": 86
+        }
+      },
+      "ab_p95_ms": 433.97,
+      "ba_p95_ms": 359.35
+    },
+    {
+      "t_s": 305.7,
+      "cycles": 101,
+      "vos_sent_total": 108,
+      "bob_replies_sent": 101,
+      "mem": {
+        "pmm_free": 128296,
+        "pmm_total": 130816,
+        "shm_objects": 0,
+        "shm_pages": 0
+      },
+      "net": {
+        "socks": 0,
+        "waiters": 0,
+        "tcp_tx": 3253,
+        "tcp_rx": 2927,
+        "retrans": 0,
+        "bad": 1
+      },
+      "fed_shm": [
+        243,
+        242
+      ],
+      "host": {
+        "qemu": {
+          "rss_kb": 752512,
+          "open_fds": 80
+        },
+        "tls13_gateway": {
+          "rss_kb": 2048,
+          "open_fds": 7
+        },
+        "vault_sidecar": {
+          "rss_kb": 3056,
+          "open_fds": 7
+        },
+        "nats": {
+          "rss_kb": 21136,
+          "open_fds": 13
+        },
+        "fed_python": {
+          "rss_kb": 46656,
+          "open_fds": 86
+        }
+      },
+      "ab_p95_ms": 458.92,
+      "ba_p95_ms": 360.94
+    },
+    {
+      "t_s": 366.0,
+      "cycles": 120,
+      "vos_sent_total": 129,
+      "bob_replies_sent": 120,
+      "mem": {
+        "pmm_free": 128296,
+        "pmm_total": 130816,
+        "shm_objects": 0,
+        "shm_pages": 0
+      },
+      "net": {
+        "socks": 0,
+        "waiters": 0,
+        "tcp_tx": 3862,
+        "tcp_rx": 3475,
+        "retrans": 0,
+        "bad": 1
+      },
+      "fed_shm": [
+        290,
+        289
+      ],
+      "host": {
+        "qemu": {
+          "rss_kb": 752768,
+          "open_fds": 81
+        },
+        "tls13_gateway": {
+          "rss_kb": 2032,
+          "open_fds": 7
+        },
+        "vault_sidecar": {
+          "rss_kb": 3072,
+          "open_fds": 7
+        },
+        "nats": {
+          "rss_kb": 21632,
+          "open_fds": 13
+        },
+        "fed_python": {
+          "rss_kb": 47184,
+          "open_fds": 86
+        }
+      },
+      "ab_p95_ms": 479.31,
+      "ba_p95_ms": 369.58
+    },
+    {
+      "t_s": 429.0,
+      "cycles": 140,
+      "vos_sent_total": 150,
+      "bob_replies_sent": 140,
+      "mem": {
+        "pmm_free": 128296,
+        "pmm_total": 130816,
+        "shm_objects": 0,
+        "shm_pages": 0
+      },
+      "net": {
+        "socks": 0,
+        "waiters": 0,
+        "tcp_tx": 4491,
+        "tcp_rx": 4041,
+        "retrans": 0,
+        "bad": 1
+      },
+      "fed_shm": [
+        336,
+        335
+      ],
+      "host": {
+        "qemu": {
+          "rss_kb": 752688,
+          "open_fds": 80
+        },
+        "tls13_gateway": {
+          "rss_kb": 1952,
+          "open_fds": 7
+        },
+        "vault_sidecar": {
+          "rss_kb": 3072,
+          "open_fds": 7
+        },
+        "nats": {
+          "rss_kb": 21712,
+          "open_fds": 13
+        },
+        "fed_python": {
+          "rss_kb": 47648,
+          "open_fds": 86
+        }
+      },
+      "ab_p95_ms": 500.5,
+      "ba_p95_ms": 372.71
+    },
+    {
+      "t_s": 492.4,
+      "cycles": 160,
+      "vos_sent_total": 172,
+      "bob_replies_sent": 160,
+      "mem": {
+        "pmm_free": 128296,
+        "pmm_total": 130816,
+        "shm_objects": 0,
+        "shm_pages": 0
+      },
+      "net": {
+        "socks": 0,
+        "waiters": 0,
+        "tcp_tx": 5130,
+        "tcp_rx": 4616,
+        "retrans": 0,
+        "bad": 1
+      },
+      "fed_shm": [
+        385,
+        384
+      ],
+      "host": {
+        "qemu": {
+          "rss_kb": 752704,
+          "open_fds": 81
+        },
+        "tls13_gateway": {
+          "rss_kb": 2016,
+          "open_fds": 7
+        },
+        "vault_sidecar": {
+          "rss_kb": 3072,
+          "open_fds": 7
+        },
+        "nats": {
+          "rss_kb": 21776,
+          "open_fds": 13
+        },
+        "fed_python": {
+          "rss_kb": 48176,
+          "open_fds": 86
+        }
+      },
+      "ab_p95_ms": 501.16,
+      "ba_p95_ms": 374.08
+    },
+    {
+      "t_s": 554.9,
+      "cycles": 180,
+      "vos_sent_total": 193,
+      "bob_replies_sent": 180,
+      "mem": {
+        "pmm_free": 128296,
+        "pmm_total": 130816,
+        "shm_objects": 0,
+        "shm_pages": 0
+      },
+      "net": {
+        "socks": 0,
+        "waiters": 0,
+        "tcp_tx": 5760,
+        "tcp_rx": 5183,
+        "retrans": 0,
+        "bad": 1
+      },
+      "fed_shm": [
+        431,
+        430
+      ],
+      "host": {
+        "qemu": {
+          "rss_kb": 752704,
+          "open_fds": 80
+        },
+        "tls13_gateway": {
+          "rss_kb": 1952,
+          "open_fds": 7
+        },
+        "vault_sidecar": {
+          "rss_kb": 3072,
+          "open_fds": 7
+        },
+        "nats": {
+          "rss_kb": 21792,
+          "open_fds": 13
+        },
+        "fed_python": {
+          "rss_kb": 48736,
+          "open_fds": 86
+        }
+      },
+      "ab_p95_ms": 500.37,
+      "ba_p95_ms": 376.58
+    },
+    {
+      "t_s": 617.3,
+      "cycles": 200,
+      "vos_sent_total": 215,
+      "bob_replies_sent": 200,
+      "mem": {
+        "pmm_free": 128296,
+        "pmm_total": 130816,
+        "shm_objects": 0,
+        "shm_pages": 0
+      },
+      "net": {
+        "socks": 0,
+        "waiters": 0,
+        "tcp_tx": 6399,
+        "tcp_rx": 5758,
+        "retrans": 0,
+        "bad": 2
+      },
+      "fed_shm": [
+        480,
+        479
+      ],
+      "host": {
+        "qemu": {
+          "rss_kb": 425712,
+          "open_fds": 81
+        },
+        "tls13_gateway": {
+          "rss_kb": 2000,
+          "open_fds": 7
+        },
+        "vault_sidecar": {
+          "rss_kb": 3072,
+          "open_fds": 7
+        },
+        "nats": {
+          "rss_kb": 21392,
+          "open_fds": 13
+        },
+        "fed_python": {
+          "rss_kb": 47136,
+          "open_fds": 86
+        }
+      },
+      "ab_p95_ms": 500.37,
+      "ba_p95_ms": 381.2
+    },
+    {
+      "t_s": 678.4,
+      "cycles": 220,
+      "vos_sent_total": 236,
+      "bob_replies_sent": 220,
+      "mem": {
+        "pmm_free": 128296,
+        "pmm_total": 130816,
+        "shm_objects": 0,
+        "shm_pages": 0
+      },
+      "net": {
+        "socks": 0,
+        "waiters": 0,
+        "tcp_tx": 7029,
+        "tcp_rx": 6325,
+        "retrans": 0,
+        "bad": 2
+      },
+      "fed_shm": [
+        526,
+        525
+      ],
+      "host": {
+        "qemu": {
+          "rss_kb": 310432,
+          "open_fds": 83
+        },
+        "tls13_gateway": {
+          "rss_kb": 1936,
+          "open_fds": 7
+        },
+        "vault_sidecar": {
+          "rss_kb": 2656,
+          "open_fds": 7
+        },
+        "nats": {
+          "rss_kb": 20048,
+          "open_fds": 13
+        },
+        "fed_python": {
+          "rss_kb": 42480,
+          "open_fds": 86
+        }
+      },
+      "ab_p95_ms": 500.37,
+      "ba_p95_ms": 382.69
+    },
+    {
+      "t_s": 739.7,
+      "cycles": 240,
+      "vos_sent_total": 258,
+      "bob_replies_sent": 240,
+      "mem": {
+        "pmm_free": 128296,
+        "pmm_total": 130816,
+        "shm_objects": 0,
+        "shm_pages": 0
+      },
+      "net": {
+        "socks": 0,
+        "waiters": 0,
+        "tcp_tx": 7668,
+        "tcp_rx": 6900,
+        "retrans": 0,
+        "bad": 2
+      },
+      "fed_shm": [
+        575,
+        574
+      ],
+      "host": {
+        "qemu": {
+          "rss_kb": 310464,
+          "open_fds": 81
+        },
+        "tls13_gateway": {
+          "rss_kb": 2000,
+          "open_fds": 7
+        },
+        "vault_sidecar": {
+          "rss_kb": 2720,
+          "open_fds": 7
+        },
+        "nats": {
+          "rss_kb": 20096,
+          "open_fds": 13
+        },
+        "fed_python": {
+          "rss_kb": 43120,
+          "open_fds": 86
+        }
+      },
+      "ab_p95_ms": 497.66,
+      "ba_p95_ms": 381.3
+    },
+    {
+      "t_s": 800.6,
+      "cycles": 260,
+      "vos_sent_total": 279,
+      "bob_replies_sent": 260,
+      "mem": {
+        "pmm_free": 128296,
+        "pmm_total": 130816,
+        "shm_objects": 0,
+        "shm_pages": 0
+      },
+      "net": {
+        "socks": 0,
+        "waiters": 0,
+        "tcp_tx": 8298,
+        "tcp_rx": 7467,
+        "retrans": 0,
+        "bad": 2
+      },
+      "fed_shm": [
+        621,
+        620
+      ],
+      "host": {
+        "qemu": {
+          "rss_kb": 310464,
+          "open_fds": 83
+        },
+        "tls13_gateway": {
+          "rss_kb": 1952,
+          "open_fds": 7
+        },
+        "vault_sidecar": {
+          "rss_kb": 2720,
+          "open_fds": 7
+        },
+        "nats": {
+          "rss_kb": 20112,
+          "open_fds": 13
+        },
+        "fed_python": {
+          "rss_kb": 43728,
+          "open_fds": 86
+        }
+      },
+      "ab_p95_ms": 497.66,
+      "ba_p95_ms": 381.3
+    },
+    {
+      "t_s": 862.7,
+      "cycles": 280,
+      "vos_sent_total": 301,
+      "bob_replies_sent": 280,
+      "mem": {
+        "pmm_free": 128296,
+        "pmm_total": 130816,
+        "shm_objects": 0,
+        "shm_pages": 0
+      },
+      "net": {
+        "socks": 0,
+        "waiters": 0,
+        "tcp_tx": 8938,
+        "tcp_rx": 8043,
+        "retrans": 0,
+        "bad": 3
+      },
+      "fed_shm": [
+        670,
+        669
+      ],
+      "host": {
+        "qemu": {
+          "rss_kb": 310576,
+          "open_fds": 81
+        },
+        "tls13_gateway": {
+          "rss_kb": 2032,
+          "open_fds": 7
+        },
+        "vault_sidecar": {
+          "rss_kb": 2720,
+          "open_fds": 7
+        },
+        "nats": {
+          "rss_kb": 20128,
+          "open_fds": 13
+        },
+        "fed_python": {
+          "rss_kb": 44384,
+          "open_fds": 86
+        }
+      },
+      "ab_p95_ms": 497.66,
+      "ba_p95_ms": 381.2
+    },
+    {
+      "t_s": 925.8,
+      "cycles": 300,
+      "vos_sent_total": 322,
+      "bob_replies_sent": 300,
+      "mem": {
+        "pmm_free": 128296,
+        "pmm_total": 130816,
+        "shm_objects": 0,
+        "shm_pages": 0
+      },
+      "net": {
+        "socks": 0,
+        "waiters": 0,
+        "tcp_tx": 9570,
+        "tcp_rx": 8612,
+        "retrans": 0,
+        "bad": 3
+      },
+      "fed_shm": [
+        716,
+        715
+      ],
+      "host": {
+        "qemu": {
+          "rss_kb": 310576,
+          "open_fds": 80
+        },
+        "tls13_gateway": {
+          "rss_kb": 1952,
+          "open_fds": 7
+        },
+        "vault_sidecar": {
+          "rss_kb": 2720,
+          "open_fds": 7
+        },
+        "nats": {
+          "rss_kb": 19648,
+          "open_fds": 13
+        },
+        "fed_python": {
+          "rss_kb": 45760,
+          "open_fds": 86
+        }
+      },
+      "ab_p95_ms": 495.8,
+      "ba_p95_ms": 381.15
+    },
+    {
+      "t_s": 987.5,
+      "cycles": 320,
+      "vos_sent_total": 344,
+      "bob_replies_sent": 320,
+      "mem": {
+        "pmm_free": 128296,
+        "pmm_total": 130816,
+        "shm_objects": 0,
+        "shm_pages": 0
+      },
+      "net": {
+        "socks": 0,
+        "waiters": 0,
+        "tcp_tx": 10210,
+        "tcp_rx": 9188,
+        "retrans": 0,
+        "bad": 3
+      },
+      "fed_shm": [
+        765,
+        764
+      ],
+      "host": {
+        "qemu": {
+          "rss_kb": 310576,
+          "open_fds": 81
+        },
+        "tls13_gateway": {
+          "rss_kb": 2016,
+          "open_fds": 7
+        },
+        "vault_sidecar": {
+          "rss_kb": 2720,
+          "open_fds": 7
+        },
+        "nats": {
+          "rss_kb": 20656,
+          "open_fds": 13
+        },
+        "fed_python": {
+          "rss_kb": 46352,
+          "open_fds": 86
+        }
+      },
+      "ab_p95_ms": 492.1,
+      "ba_p95_ms": 377.53
+    },
+    {
+      "t_s": 1048.3,
+      "cycles": 340,
+      "vos_sent_total": 365,
+      "bob_replies_sent": 340,
+      "mem": {
+        "pmm_free": 128296,
+        "pmm_total": 130816,
+        "shm_objects": 0,
+        "shm_pages": 0
+      },
+      "net": {
+        "socks": 0,
+        "waiters": 0,
+        "tcp_tx": 10839,
+        "tcp_rx": 9754,
+        "retrans": 0,
+        "bad": 3
+      },
+      "fed_shm": [
+        811,
+        810
+      ],
+      "host": {
+        "qemu": {
+          "rss_kb": 310576,
+          "open_fds": 83
+        },
+        "tls13_gateway": {
+          "rss_kb": 1968,
+          "open_fds": 7
+        },
+        "vault_sidecar": {
+          "rss_kb": 2720,
+          "open_fds": 7
+        },
+        "nats": {
+          "rss_kb": 20832,
+          "open_fds": 13
+        },
+        "fed_python": {
+          "rss_kb": 46944,
+          "open_fds": 86
+        }
+      },
+      "ab_p95_ms": 491.14,
+      "ba_p95_ms": 376.39
+    },
+    {
+      "t_s": 1109.7,
+      "cycles": 360,
+      "vos_sent_total": 387,
+      "bob_replies_sent": 360,
+      "mem": {
+        "pmm_free": 128296,
+        "pmm_total": 130816,
+        "shm_objects": 0,
+        "shm_pages": 0
+      },
+      "net": {
+        "socks": 0,
+        "waiters": 0,
+        "tcp_tx": 11480,
+        "tcp_rx": 10331,
+        "retrans": 0,
+        "bad": 3
+      },
+      "fed_shm": [
+        860,
+        859
+      ],
+      "host": {
+        "qemu": {
+          "rss_kb": 310576,
+          "open_fds": 81
+        },
+        "tls13_gateway": {
+          "rss_kb": 2032,
+          "open_fds": 7
+        },
+        "vault_sidecar": {
+          "rss_kb": 2720,
+          "open_fds": 7
+        },
+        "nats": {
+          "rss_kb": 21376,
+          "open_fds": 13
+        },
+        "fed_python": {
+          "rss_kb": 47520,
+          "open_fds": 86
+        }
+      },
+      "ab_p95_ms": 490.06,
+      "ba_p95_ms": 374.24
+    },
+    {
+      "t_s": 1170.6,
+      "cycles": 380,
+      "vos_sent_total": 408,
+      "bob_replies_sent": 380,
+      "mem": {
+        "pmm_free": 128296,
+        "pmm_total": 130816,
+        "shm_objects": 0,
+        "shm_pages": 0
+      },
+      "net": {
+        "socks": 0,
+        "waiters": 0,
+        "tcp_tx": 12110,
+        "tcp_rx": 10898,
+        "retrans": 0,
+        "bad": 3
+      },
+      "fed_shm": [
+        906,
+        905
+      ],
+      "host": {
+        "qemu": {
+          "rss_kb": 310592,
+          "open_fds": 83
+        },
+        "tls13_gateway": {
+          "rss_kb": 1936,
+          "open_fds": 7
+        },
+        "vault_sidecar": {
+          "rss_kb": 2720,
+          "open_fds": 7
+        },
+        "nats": {
+          "rss_kb": 21456,
+          "open_fds": 13
+        },
+        "fed_python": {
+          "rss_kb": 48080,
+          "open_fds": 86
+        }
+      },
+      "ab_p95_ms": 487.59,
+      "ba_p95_ms": 376.39
+    },
+    {
+      "t_s": 1231.9,
+      "cycles": 400,
+      "vos_sent_total": 430,
+      "bob_replies_sent": 400,
+      "mem": {
+        "pmm_free": 128296,
+        "pmm_total": 130816,
+        "shm_objects": 0,
+        "shm_pages": 0
+      },
+      "net": {
+        "socks": 0,
+        "waiters": 0,
+        "tcp_tx": 12749,
+        "tcp_rx": 11473,
+        "retrans": 0,
+        "bad": 3
+      },
+      "fed_shm": [
+        955,
+        954
+      ],
+      "host": {
+        "qemu": {
+          "rss_kb": 310640,
+          "open_fds": 84
+        },
+        "tls13_gateway": {
+          "rss_kb": 2000,
+          "open_fds": 7
+        },
+        "vault_sidecar": {
+          "rss_kb": 2720,
+          "open_fds": 7
+        },
+        "nats": {
+          "rss_kb": 21456,
+          "open_fds": 13
+        },
+        "fed_python": {
+          "rss_kb": 48624,
+          "open_fds": 86
+        }
+      },
+      "ab_p95_ms": 487.13,
+      "ba_p95_ms": 374.24
+    },
+    {
+      "t_s": 1293.9,
+      "cycles": 420,
+      "vos_sent_total": 451,
+      "bob_replies_sent": 420,
+      "mem": {
+        "pmm_free": 128296,
+        "pmm_total": 130816,
+        "shm_objects": 0,
+        "shm_pages": 0
+      },
+      "net": {
+        "socks": 0,
+        "waiters": 0,
+        "tcp_tx": 13378,
+        "tcp_rx": 12039,
+        "retrans": 0,
+        "bad": 4
+      },
+      "fed_shm": [
+        1001,
+        1000
+      ],
+      "host": {
+        "qemu": {
+          "rss_kb": 310656,
+          "open_fds": 83
+        },
+        "tls13_gateway": {
+          "rss_kb": 1952,
+          "open_fds": 7
+        },
+        "vault_sidecar": {
+          "rss_kb": 2720,
+          "open_fds": 7
+        },
+        "nats": {
+          "rss_kb": 21584,
+          "open_fds": 13
+        },
+        "fed_python": {
+          "rss_kb": 49200,
+          "open_fds": 86
+        }
+      },
+      "ab_p95_ms": 486.88,
+      "ba_p95_ms": 374.13
+    },
+    {
+      "t_s": 1355.3,
+      "cycles": 440,
+      "vos_sent_total": 473,
+      "bob_replies_sent": 440,
+      "mem": {
+        "pmm_free": 128296,
+        "pmm_total": 130816,
+        "shm_objects": 0,
+        "shm_pages": 0
+      },
+      "net": {
+        "socks": 0,
+        "waiters": 0,
+        "tcp_tx": 14019,
+        "tcp_rx": 12616,
+        "retrans": 0,
+        "bad": 4
+      },
+      "fed_shm": [
+        1050,
+        1049
+      ],
+      "host": {
+        "qemu": {
+          "rss_kb": 310656,
+          "open_fds": 81
+        },
+        "tls13_gateway": {
+          "rss_kb": 2016,
+          "open_fds": 7
+        },
+        "vault_sidecar": {
+          "rss_kb": 2800,
+          "open_fds": 7
+        },
+        "nats": {
+          "rss_kb": 21600,
+          "open_fds": 13
+        },
+        "fed_python": {
+          "rss_kb": 49760,
+          "open_fds": 86
+        }
+      },
+      "ab_p95_ms": 485.93,
+      "ba_p95_ms": 373.97
+    },
+    {
+      "t_s": 1416.0,
+      "cycles": 460,
+      "vos_sent_total": 494,
+      "bob_replies_sent": 460,
+      "mem": {
+        "pmm_free": 128296,
+        "pmm_total": 130816,
+        "shm_objects": 0,
+        "shm_pages": 0
+      },
+      "net": {
+        "socks": 0,
+        "waiters": 0,
+        "tcp_tx": 14649,
+        "tcp_rx": 13183,
+        "retrans": 0,
+        "bad": 4
+      },
+      "fed_shm": [
+        1096,
+        1095
+      ],
+      "host": {
+        "qemu": {
+          "rss_kb": 310656,
+          "open_fds": 83
+        },
+        "tls13_gateway": {
+          "rss_kb": 1936,
+          "open_fds": 7
+        },
+        "vault_sidecar": {
+          "rss_kb": 2800,
+          "open_fds": 7
+        },
+        "nats": {
+          "rss_kb": 21712,
+          "open_fds": 13
+        },
+        "fed_python": {
+          "rss_kb": 50240,
+          "open_fds": 86
+        }
+      },
+      "ab_p95_ms": 485.7,
+      "ba_p95_ms": 372.71
+    },
+    {
+      "t_s": 1476.3,
+      "cycles": 479,
+      "vos_sent_total": 513,
+      "bob_replies_sent": 479,
+      "mem": {
+        "pmm_free": 128296,
+        "pmm_total": 130816,
+        "shm_objects": 0,
+        "shm_pages": 0
+      },
+      "net": {
+        "socks": 0,
+        "waiters": 0,
+        "tcp_tx": 15228,
+        "tcp_rx": 13704,
+        "retrans": 0,
+        "bad": 4
+      },
+      "fed_shm": [
+        1136,
+        1135
+      ],
+      "host": {
+        "qemu": {
+          "rss_kb": 310656,
+          "open_fds": 81
+        },
+        "tls13_gateway": {
+          "rss_kb": 2800,
+          "open_fds": 7
+        },
+        "vault_sidecar": {
+          "rss_kb": 2816,
+          "open_fds": 7
+        },
+        "nats": {
+          "rss_kb": 21712,
+          "open_fds": 13
+        },
+        "fed_python": {
+          "rss_kb": 50720,
+          "open_fds": 86
+        }
+      },
+      "ab_p95_ms": 491.18,
+      "ba_p95_ms": 381.15
+    },
+    {
+      "t_s": 1537.6,
+      "cycles": 499,
+      "vos_sent_total": 535,
+      "bob_replies_sent": 499,
+      "mem": {
+        "pmm_free": 128296,
+        "pmm_total": 130816,
+        "shm_objects": 0,
+        "shm_pages": 0
+      },
+      "net": {
+        "socks": 0,
+        "waiters": 0,
+        "tcp_tx": 15867,
+        "tcp_rx": 14279,
+        "retrans": 0,
+        "bad": 4
+      },
+      "fed_shm": [
+        1185,
+        1184
+      ],
+      "host": {
+        "qemu": {
+          "rss_kb": 310656,
+          "open_fds": 81
+        },
+        "tls13_gateway": {
+          "rss_kb": 2800,
+          "open_fds": 7
+        },
+        "vault_sidecar": {
+          "rss_kb": 2816,
+          "open_fds": 7
+        },
+        "nats": {
+          "rss_kb": 21760,
+          "open_fds": 13
+        },
+        "fed_python": {
+          "rss_kb": 51200,
+          "open_fds": 86
+        }
+      },
+      "ab_p95_ms": 490.12,
+      "ba_p95_ms": 377.72
+    },
+    {
+      "t_s": 1598.4,
+      "cycles": 519,
+      "vos_sent_total": 556,
+      "bob_replies_sent": 519,
+      "mem": {
+        "pmm_free": 128296,
+        "pmm_total": 130816,
+        "shm_objects": 0,
+        "shm_pages": 0
+      },
+      "net": {
+        "socks": 0,
+        "waiters": 0,
+        "tcp_tx": 16496,
+        "tcp_rx": 14845,
+        "retrans": 0,
+        "bad": 4
+      },
+      "fed_shm": [
+        1231,
+        1230
+      ],
+      "host": {
+        "qemu": {
+          "rss_kb": 310672,
+          "open_fds": 81
+        },
+        "tls13_gateway": {
+          "rss_kb": 2800,
+          "open_fds": 7
+        },
+        "vault_sidecar": {
+          "rss_kb": 2816,
+          "open_fds": 7
+        },
+        "nats": {
+          "rss_kb": 21808,
+          "open_fds": 13
+        },
+        "fed_python": {
+          "rss_kb": 51744,
+          "open_fds": 86
+        }
+      },
+      "ab_p95_ms": 487.72,
+      "ba_p95_ms": 376.63
+    },
+    {
+      "t_s": 1659.7,
+      "cycles": 539,
+      "vos_sent_total": 578,
+      "bob_replies_sent": 539,
+      "mem": {
+        "pmm_free": 128296,
+        "pmm_total": 130816,
+        "shm_objects": 0,
+        "shm_pages": 0
+      },
+      "net": {
+        "socks": 0,
+        "waiters": 0,
+        "tcp_tx": 17137,
+        "tcp_rx": 15422,
+        "retrans": 0,
+        "bad": 4
+      },
+      "fed_shm": [
+        1280,
+        1279
+      ],
+      "host": {
+        "qemu": {
+          "rss_kb": 310672,
+          "open_fds": 81
+        },
+        "tls13_gateway": {
+          "rss_kb": 2816,
+          "open_fds": 7
+        },
+        "vault_sidecar": {
+          "rss_kb": 2816,
+          "open_fds": 7
+        },
+        "nats": {
+          "rss_kb": 21520,
+          "open_fds": 13
+        },
+        "fed_python": {
+          "rss_kb": 51712,
+          "open_fds": 86
+        }
+      },
+      "ab_p95_ms": 487.15,
+      "ba_p95_ms": 376.36
+    },
+    {
+      "t_s": 1720.5,
+      "cycles": 559,
+      "vos_sent_total": 599,
+      "bob_replies_sent": 559,
+      "mem": {
+        "pmm_free": 128296,
+        "pmm_total": 130816,
+        "shm_objects": 0,
+        "shm_pages": 0
+      },
+      "net": {
+        "socks": 0,
+        "waiters": 0,
+        "tcp_tx": 17766,
+        "tcp_rx": 15988,
+        "retrans": 0,
+        "bad": 4
+      },
+      "fed_shm": [
+        1326,
+        1325
+      ],
+      "host": {
+        "qemu": {
+          "rss_kb": 310640,
+          "open_fds": 81
+        },
+        "tls13_gateway": {
+          "rss_kb": 2816,
+          "open_fds": 7
+        },
+        "vault_sidecar": {
+          "rss_kb": 2800,
+          "open_fds": 7
+        },
+        "nats": {
+          "rss_kb": 18576,
+          "open_fds": 13
+        },
+        "fed_python": {
+          "rss_kb": 51776,
+          "open_fds": 86
+        }
+      },
+      "ab_p95_ms": 487.15,
+      "ba_p95_ms": 376.36
+    },
+    {
+      "t_s": 1781.8,
+      "cycles": 579,
+      "vos_sent_total": 621,
+      "bob_replies_sent": 579,
+      "mem": {
+        "pmm_free": 128296,
+        "pmm_total": 130816,
+        "shm_objects": 0,
+        "shm_pages": 0
+      },
+      "net": {
+        "socks": 0,
+        "waiters": 0,
+        "tcp_tx": 18405,
+        "tcp_rx": 16563,
+        "retrans": 0,
+        "bad": 4
+      },
+      "fed_shm": [
+        1375,
+        1374
+      ],
+      "host": {
+        "qemu": {
+          "rss_kb": 310640,
+          "open_fds": 81
+        },
+        "tls13_gateway": {
+          "rss_kb": 2816,
+          "open_fds": 7
+        },
+        "vault_sidecar": {
+          "rss_kb": 2800,
+          "open_fds": 7
+        },
+        "nats": {
+          "rss_kb": 18784,
+          "open_fds": 13
+        },
+        "fed_python": {
+          "rss_kb": 52304,
+          "open_fds": 86
+        }
+      },
+      "ab_p95_ms": 486.9,
+      "ba_p95_ms": 374.38
+    }
+  ]
+}

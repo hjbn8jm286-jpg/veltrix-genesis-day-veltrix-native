@@ -1,41 +1,360 @@
-{"ts": "2026-12-04T06:59:57.726020+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "federation core listening", "event": "listen", "path": "http://127.0.0.1:18959"}
-{"ts": "2026-12-04T06:59:57.883975+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"GET /health HTTP/1.1\" 200 -", "event": "http", "path": "/health"}
-{"ts": "2026-12-04T06:59:57.895086+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/genesis/roots HTTP/1.1\" 403 -", "event": "http", "path": "/v1/genesis/roots"}
-{"ts": "2026-12-04T06:59:57.974614+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/genesis/roots HTTP/1.1\" 200 -", "event": "http", "path": "/v1/genesis/roots"}
-{"ts": "2026-12-04T06:59:57.991068+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"GET /v1/genesis/domains HTTP/1.1\" 200 -", "event": "http", "path": "/v1/genesis/domains"}
-{"ts": "2026-12-04T06:59:58.002451+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"GET /v1/genesis/openapi.json HTTP/1.1\" 200 -", "event": "http", "path": "/v1/genesis/openapi.json"}
-{"ts": "2026-12-04T07:00:04.673618+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "federation core listening", "event": "listen", "path": "http://127.0.0.1:19035"}
-{"ts": "2026-12-04T07:00:04.834170+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/identity/register HTTP/1.1\" 400 -", "event": "http", "path": "/v1/identity/register"}
-{"ts": "2026-12-04T07:00:04.886787+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/identity/register HTTP/1.1\" 200 -", "event": "http", "path": "/v1/identity/register"}
-{"ts": "2026-12-04T07:00:05.016176+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/identity/legacy/migrate HTTP/1.1\" 200 -", "event": "http", "path": "/v1/identity/legacy/migrate"}
-{"ts": "2026-12-04T07:00:05.048831+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/identity/challenge HTTP/1.1\" 200 -", "event": "http", "path": "/v1/identity/challenge"}
-{"ts": "2026-12-04T07:00:05.087815+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/identity/verify HTTP/1.1\" 200 -", "event": "http", "path": "/v1/identity/verify"}
-{"ts": "2026-12-04T07:00:05.099607+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"GET /v1/identity/legacy/links HTTP/1.1\" 200 -", "event": "http", "path": "/v1/identity/legacy/links"}
-{"ts": "2026-12-04T07:00:05.784967+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "federation core listening", "event": "listen", "path": "http://127.0.0.1:19010"}
-{"ts": "2026-12-04T07:00:06.043260+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/identity/register HTTP/1.1\" 200 -", "event": "http", "path": "/v1/identity/register"}
-{"ts": "2026-12-04T07:00:06.069839+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/identity/challenge HTTP/1.1\" 200 -", "event": "http", "path": "/v1/identity/challenge"}
-{"ts": "2026-12-04T07:00:06.102840+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/identity/verify HTTP/1.1\" 200 -", "event": "http", "path": "/v1/identity/verify"}
-{"ts": "2026-12-04T07:00:06.199245+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/identity/id-8fcad8bb-7fa3-4b63-b913-99e404d7d795/memberships/leave HTTP/1.1\" 200 -", "event": "http", "path": "/v1/identity/id-8fcad8bb-7fa3-4b63-b913-99e404d7d795/memberships/leave"}
-{"ts": "2026-12-04T07:00:06.338618+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/identity/id-8fcad8bb-7fa3-4b63-b913-99e404d7d795/migration/execute HTTP/1.1\" 200 -", "event": "http", "path": "/v1/identity/id-8fcad8bb-7fa3-4b63-b913-99e404d7d795/migration/execute"}
-{"ts": "2026-12-04T07:00:07.028871+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "federation core listening", "event": "listen", "path": "http://127.0.0.1:19026"}
-{"ts": "2026-12-04T07:00:07.185918+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"GET /health HTTP/1.1\" 200 -", "event": "http", "path": "/health"}
-{"ts": "2026-12-04T07:00:07.238094+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/identity/register HTTP/1.1\" 200 -", "event": "http", "path": "/v1/identity/register"}
-{"ts": "2026-12-04T07:00:07.270850+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/identity/challenge HTTP/1.1\" 200 -", "event": "http", "path": "/v1/identity/challenge"}
-{"ts": "2026-12-04T07:00:07.315488+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/identity/verify HTTP/1.1\" 200 -", "event": "http", "path": "/v1/identity/verify"}
-{"ts": "2026-12-04T07:00:07.355264+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"GET /v1/identity/id-dbf936a3-2f49-4ec8-af2b-147f0fdea6fa HTTP/1.1\" 200 -", "event": "http", "path": "/v1/identity/id-dbf936a3-2f49-4ec8-af2b-147f0fdea6fa"}
-{"ts": "2026-12-04T07:00:08.081405+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "federation core listening", "event": "listen", "path": "http://127.0.0.1:18787"}
-{"ts": "2026-12-04T07:00:08.291794+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"GET /nope HTTP/1.1\" 404 -", "event": "http", "path": "/nope"}
-{"ts": "2026-12-04T07:00:08.292401+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"GET /health HTTP/1.1\" 200 -", "event": "http", "path": "/health"}
-{"ts": "2026-12-04T07:00:08.292908+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"GET /version HTTP/1.1\" 200 -", "event": "http", "path": "/version"}
-{"ts": "2026-12-04T07:00:12.375902+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "federation core listening", "event": "listen", "path": "http://127.0.0.1:8799"}
-{"ts": "2026-12-04T07:00:12.785839+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"GET /v1/pulse/health HTTP/1.1\" 200 -", "event": "http", "path": "/v1/pulse/health"}
-{"ts": "2026-12-04T07:00:12.786467+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"GET /v1/pulse/ws?domain_id=dom-ws HTTP/1.1\" 400 -", "event": "http", "path": "/v1/pulse/ws?domain_id=dom-ws"}
-{"ts": "2026-12-04T07:01:06.968660+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "federation core listening", "event": "listen", "path": "http://127.0.0.1:19185"}
-{"ts": "2026-12-04T07:01:07.127108+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"GET /health HTTP/1.1\" 200 -", "event": "http", "path": "/health"}
-{"ts": "2026-12-04T07:01:07.179366+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/vault/domains/dom-root/policy HTTP/1.1\" 200 -", "event": "http", "path": "/v1/vault/domains/dom-root/policy"}
-{"ts": "2026-12-04T07:01:07.245139+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/vault/keys/register HTTP/1.1\" 200 -", "event": "http", "path": "/v1/vault/keys/register"}
-{"ts": "2026-12-04T07:01:07.254150+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"GET /v1/vault/keys/vkey-cf71dc60-f2fd-4ad4-a229-f3f803cc52b3 HTTP/1.1\" 200 -", "event": "http", "path": "/v1/vault/keys/vkey-cf71dc60-f2fd-4ad4-a229-f3f803cc52b3"}
-{"ts": "2026-12-04T07:01:07.268391+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"GET /v1/vault/keys HTTP/1.1\" 200 -", "event": "http", "path": "/v1/vault/keys"}
-{"ts": "2026-12-04T07:01:07.313090+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/vault/keys/vkey-cf71dc60-f2fd-4ad4-a229-f3f803cc52b3/rotate HTTP/1.1\" 200 -", "event": "http", "path": "/v1/vault/keys/vkey-cf71dc60-f2fd-4ad4-a229-f3f803cc52b3/rotate"}
-{"ts": "2026-12-04T07:01:07.330969+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"GET /v1/vault/domains/dom-root/policy HTTP/1.1\" 200 -", "event": "http", "path": "/v1/vault/domains/dom-root/policy"}
-{"ts": "2026-12-04T07:01:07.344406+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/vault/envelopes/missing/decrypt HTTP/1.1\" 403 -", "event": "http", "path": "/v1/vault/envelopes/missing/decrypt"}
+test_separate_databases (test_genesis.TestDualInstance) ... ok
+test_delegation_and_revoke (test_genesis.TestGenesisEngine) ... ok
+test_duplicate_label_illegal_depth_quota (test_genesis.TestGenesisEngine) ... ok
+test_idempotency_and_concurrency (test_genesis.TestGenesisEngine) ... ok
+test_lifecycle_export_fork_migration (test_genesis.TestGenesisEngine) ... ok
+test_persistence_restart (test_genesis.TestGenesisEngine) ... ok
+test_two_roots_isolation_and_tree (test_genesis.TestGenesisEngine) ... ok
+test_http_auth_and_roots (test_genesis.TestGenesisHTTP) ... {"ts": "2026-12-04T08:02:41.853248+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "federation core listening", "event": "listen", "path": "http://127.0.0.1:18993"}
+{"ts": "2026-12-04T08:02:42.004866+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"GET /health HTTP/1.1\" 200 -", "event": "http", "path": "/health"}
+{"ts": "2026-12-04T08:02:42.006450+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/genesis/roots HTTP/1.1\" 403 -", "event": "http", "path": "/v1/genesis/roots"}
+{"ts": "2026-12-04T08:02:42.022005+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/genesis/roots HTTP/1.1\" 200 -", "event": "http", "path": "/v1/genesis/roots"}
+{"ts": "2026-12-04T08:02:42.024116+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"GET /v1/genesis/domains HTTP/1.1\" 200 -", "event": "http", "path": "/v1/genesis/domains"}
+{"ts": "2026-12-04T08:02:42.026037+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"GET /v1/genesis/openapi.json HTTP/1.1\" 200 -", "event": "http", "path": "/v1/genesis/openapi.json"}
+ok
+test_agent_and_device_metadata_enforced (test_identity.TestIdentityEngine) ... ok
+test_create_five_types_and_verify (test_identity.TestIdentityEngine) ... ok
+test_execute_migration_moves_membership_without_inheriting_role (test_identity.TestIdentityEngine) ... ok
+test_join_domain_admin_binds_genesis (test_identity.TestIdentityEngine) ... ok
+test_key_rotate_preserves_identity_and_credential_revoke (test_identity.TestIdentityEngine) ... ok
+test_leave_domain_revokes_membership_and_unbinds_genesis_admin (test_identity.TestIdentityEngine) ... ok
+test_legacy_principal_migrate_without_elevation (test_identity.TestIdentityEngine) ... ok
+test_replay_and_wrong_signature_rejected (test_identity.TestIdentityEngine) ... ok
+test_agent_register_and_legacy_migrate_routes (test_identity.TestIdentityHTTP) ... {"ts": "2026-12-04T08:02:42.835633+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "federation core listening", "event": "listen", "path": "http://127.0.0.1:19021"}
+{"ts": "2026-12-04T08:02:42.986939+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/identity/register HTTP/1.1\" 400 -", "event": "http", "path": "/v1/identity/register"}
+{"ts": "2026-12-04T08:02:42.996315+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/identity/register HTTP/1.1\" 200 -", "event": "http", "path": "/v1/identity/register"}
+{"ts": "2026-12-04T08:02:43.007553+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/identity/legacy/migrate HTTP/1.1\" 200 -", "event": "http", "path": "/v1/identity/legacy/migrate"}
+{"ts": "2026-12-04T08:02:43.010966+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/identity/challenge HTTP/1.1\" 200 -", "event": "http", "path": "/v1/identity/challenge"}
+{"ts": "2026-12-04T08:02:43.015717+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/identity/verify HTTP/1.1\" 200 -", "event": "http", "path": "/v1/identity/verify"}
+{"ts": "2026-12-04T08:02:43.017267+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"GET /v1/identity/legacy/links HTTP/1.1\" 200 -", "event": "http", "path": "/v1/identity/legacy/links"}
+ok
+test_membership_leave_and_migration_execute_routes (test_identity.TestIdentityHTTP) ... {"ts": "2026-12-04T08:02:43.538677+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "federation core listening", "event": "listen", "path": "http://127.0.0.1:19019"}
+{"ts": "2026-12-04T08:02:43.709123+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/identity/register HTTP/1.1\" 200 -", "event": "http", "path": "/v1/identity/register"}
+{"ts": "2026-12-04T08:02:43.714379+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/identity/challenge HTTP/1.1\" 200 -", "event": "http", "path": "/v1/identity/challenge"}
+{"ts": "2026-12-04T08:02:43.720199+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/identity/verify HTTP/1.1\" 200 -", "event": "http", "path": "/v1/identity/verify"}
+{"ts": "2026-12-04T08:02:43.733292+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/identity/id-8b3ee4a0-93af-4c20-831d-0f30f847b5fd/memberships/leave HTTP/1.1\" 200 -", "event": "http", "path": "/v1/identity/id-8b3ee4a0-93af-4c20-831d-0f30f847b5fd/memberships/leave"}
+{"ts": "2026-12-04T08:02:43.750830+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/identity/id-8b3ee4a0-93af-4c20-831d-0f30f847b5fd/migration/execute HTTP/1.1\" 200 -", "event": "http", "path": "/v1/identity/id-8b3ee4a0-93af-4c20-831d-0f30f847b5fd/migration/execute"}
+ok
+test_register_verify_and_health (test_identity.TestIdentityHTTP) ... {"ts": "2026-12-04T08:02:44.281488+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "federation core listening", "event": "listen", "path": "http://127.0.0.1:19054"}
+{"ts": "2026-12-04T08:02:44.438470+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"GET /health HTTP/1.1\" 200 -", "event": "http", "path": "/health"}
+{"ts": "2026-12-04T08:02:44.452307+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/identity/register HTTP/1.1\" 200 -", "event": "http", "path": "/v1/identity/register"}
+{"ts": "2026-12-04T08:02:44.458054+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/identity/challenge HTTP/1.1\" 200 -", "event": "http", "path": "/v1/identity/challenge"}
+{"ts": "2026-12-04T08:02:44.466371+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/identity/verify HTTP/1.1\" 200 -", "event": "http", "path": "/v1/identity/verify"}
+{"ts": "2026-12-04T08:02:44.470965+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"GET /v1/identity/id-ce5f3f31-bb12-4ee1-9c41-74d2dd1cf600 HTTP/1.1\" 200 -", "event": "http", "path": "/v1/identity/id-ce5f3f31-bb12-4ee1-9c41-74d2dd1cf600"}
+ok
+test_health_payload (test_phase0_core.TestConfig) ... ok
+test_load_default_yaml (test_phase0_core.TestConfig) ... ok
+test_load_json (test_phase0_core.TestConfig) ... ok
+{"ts": "2026-12-04T08:02:45.014962+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "federation core listening", "event": "listen", "path": "http://127.0.0.1:18787"}
+test_404 (test_phase0_core.TestHttpServer) ... {"ts": "2026-12-04T08:02:45.231173+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"GET /nope HTTP/1.1\" 404 -", "event": "http", "path": "/nope"}
+ok
+test_health (test_phase0_core.TestHttpServer) ... {"ts": "2026-12-04T08:02:45.233138+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"GET /health HTTP/1.1\" 200 -", "event": "http", "path": "/health"}
+ok
+test_version (test_phase0_core.TestHttpServer) ... {"ts": "2026-12-04T08:02:45.234657+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"GET /version HTTP/1.1\" 200 -", "event": "http", "path": "/version"}
+ok
+test_full_tls_sovereign_treaty_pulse_hpke_bidirectional_and_revocation (test_phase61_tls_sovereign_e2e.TestPhase61TlsSovereignE2E) ... ok
+test_transport_ssrf_and_redirect_guards (test_phase61_tls_sovereign_e2e.TestPhase61TlsSovereignE2E) ... ok
+test_cross_domain_denied (test_pulse.TestAuthz) ... ok
+test_wildcard_subscribe_denied (test_pulse.TestAuthz) ... ok
+test_ciphertext_required (test_pulse.TestEnvelope) ... ok
+test_plaintext_rejected (test_pulse.TestEnvelope) ... ok
+test_subjects (test_pulse.TestEnvelope) ... ok
+test_fast_core_pubsub (test_pulse.TestPulseBrokerLive) ... ok
+test_reliable_publish_js (test_pulse.TestPulseBrokerLive) ... ok
+test_ack_and_inbox (test_pulse.TestPulseEngineOffline) ... ok
+test_dedupe (test_pulse.TestPulseEngineOffline) ... ok
+test_publish_without_broker_fails_503 (test_pulse.TestPulseEngineOffline) ... ok
+test_rate_limit (test_pulse.TestPulseEngineOffline) ... ok
+test_session_presence (test_pulse.TestPulseEngineOffline) ... ok
+{"ts": "2026-12-04T08:02:48.423106+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "federation core listening", "event": "listen", "path": "http://127.0.0.1:8799"}
+{"ts": "2026-12-04T08:02:48.830742+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"GET /v1/pulse/health HTTP/1.1\" 200 -", "event": "http", "path": "/v1/pulse/health"}
+test_ws_rejects_http_get_without_upgrade (test_pulse_websocket.TestPulseWebSocket) ... {"ts": "2026-12-04T08:02:48.832762+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"GET /v1/pulse/ws?domain_id=dom-ws HTTP/1.1\" 400 -", "event": "http", "path": "/v1/pulse/ws?domain_id=dom-ws"}
+ok
+test_ws_welcome_subscribe_publish_push (test_pulse_websocket.TestPulseWebSocket) ... ok
+test_agent_cannot_self_approve_or_elevate (test_sovereign.SovereignCoreTests) ... ok
+test_audit_no_secrets_and_chain (test_sovereign.SovereignCoreTests) ... ok
+test_capability_no_amplification_and_revoke_cascade (test_sovereign.SovereignCoreTests) ... ok
+test_charter_conflict_and_publish (test_sovereign.SovereignCoreTests) ... ok
+test_data_egress_restricted (test_sovereign.SovereignCoreTests) ... ok
+test_dual_independent_roots (test_sovereign.SovereignCoreTests) ... ok
+test_emergency_auto_expire_and_no_decrypt (test_sovereign.SovereignCoreTests) ... ok
+test_expired_capability_denied (test_sovereign.SovereignCoreTests) ... ok
+test_governance_modes_vote_and_duplicate (test_sovereign.SovereignCoreTests) ... ok
+test_illegal_charter_invariant_disabled (test_sovereign.SovereignCoreTests) ... ok
+test_independence_plan_no_key_copy (test_sovereign.SovereignCoreTests) ... ok
+test_m_of_n_approval_and_mismatch (test_sovereign.SovereignCoreTests) ... ok
+test_peer_domain_cannot_manage (test_sovereign.SovereignCoreTests) ... ok
+test_policy_unavailable_fail_closed (test_sovereign.SovereignCoreTests) ... ok
+test_protocol_deny_decrypt (test_sovereign.SovereignCoreTests) ... ok
+test_treasury_hard_limit_and_concurrent_reserve (test_sovereign.SovereignCoreTests) ... ok
+test_policy_p95_budget_smoke (test_sovereign.SovereignPerfSmoke) ... ok
+test_expired_message_rejected (test_treaty.TreatyAdversarialTests) ... ok
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=40, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56746)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=41, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56747)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=46, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56748)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+test_handshake_replay_rejected (test_treaty.TreatyAdversarialTests) ... ok
+test_loop_reflected_to_origin_rejected (test_treaty.TreatyAdversarialTests) ... /Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/threading.py:542: ResourceWarning: unclosed <socket.socket fd=40, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56761)>
+  with self._cond:
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/threading.py:542: ResourceWarning: unclosed <socket.socket fd=41, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56762)>
+  with self._cond:
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/threading.py:542: ResourceWarning: unclosed <socket.socket fd=46, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56763)>
+  with self._cond:
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=47, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56769)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=40, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56770)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=41, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56771)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+test_message_rate_quota_is_windowed_not_lifetime (test_treaty.TreatyAdversarialTests) ... ok
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=40, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56786)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=41, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56787)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=46, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56788)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+test_non_http_endpoint_rejected (test_treaty.TreatyAdversarialTests) ... ok
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=40, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56804)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=41, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56805)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=46, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56806)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+test_protocol_version_mismatch_rejected (test_treaty.TreatyAdversarialTests) ... ok
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=40, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56812)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=41, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56813)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=46, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56814)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+test_relay_allowed_only_within_hop_budget (test_treaty.TreatyAdversarialTests) ... ok
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=40, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56830)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=41, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56831)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=46, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56832)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+test_relay_hop_rejected_without_allow_relay (test_treaty.TreatyAdversarialTests) ... ok
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=40, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56851)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=41, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56852)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=46, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56853)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+test_revoked_trust_blocks_inbound (test_treaty.TreatyAdversarialTests) ... ok
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=40, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56865)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=41, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56866)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=46, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56867)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+test_ssrf_metadata_endpoint_rejected (test_treaty.TreatyAdversarialTests) ... ok
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=40, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56877)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=41, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56878)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=46, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56879)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+test_stale_handshake_challenge_rejected (test_treaty.TreatyAdversarialTests) ... ok
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=40, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56884)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=41, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56885)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=46, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56886)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+test_unsigned_treaty_not_active_and_cannot_send (test_treaty.TreatyAdversarialTests) ... ok
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:84: ResourceWarning: unclosed <socket.socket fd=40, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56889)>
+  return self.run(*args, **kwds)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:84: ResourceWarning: unclosed <socket.socket fd=41, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56890)>
+  return self.run(*args, **kwds)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:84: ResourceWarning: unclosed <socket.socket fd=46, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56891)>
+  return self.run(*args, **kwds)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+test_local_policy_smoke (test_treaty.TreatyPerfSmoke) ... ok
+test_bilateral_treaty_and_message (test_treaty.TreatySecurityTests) ... ok
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=40, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56906)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=41, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56907)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=46, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56908)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+test_forged_digest_rejected (test_treaty.TreatySecurityTests) ... ok
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=40, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56917)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=41, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56918)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=46, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56919)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+test_gateway_no_user_keys_in_health (test_treaty.TreatySecurityTests) ... ok
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=40, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56928)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=41, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56929)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=46, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56930)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+test_key_change_denied (test_treaty.TreatySecurityTests) ... ok
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=40, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56935)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=41, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56936)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=46, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56937)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+test_non_transitive_trust (test_treaty.TreatySecurityTests) ... ok
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=40, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56944)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=41, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56945)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=46, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56947)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+test_replay_receipt_rejected (test_treaty.TreatySecurityTests) ... ok
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=40, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56953)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=41, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56954)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=46, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56955)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+test_terminate_blocks_new_messages (test_treaty.TreatySecurityTests) ... ok
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=40, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56967)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=41, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56968)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=46, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56969)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+test_unknown_peer_cannot_session (test_treaty.TreatySecurityTests) ... ok
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:84: ResourceWarning: unclosed <socket.socket fd=40, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56983)>
+  return self.run(*args, **kwds)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:84: ResourceWarning: unclosed <socket.socket fd=41, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56984)>
+  return self.run(*args, **kwds)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:84: ResourceWarning: unclosed <socket.socket fd=46, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56985)>
+  return self.run(*args, **kwds)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+test_hpke_cross_domain_roundtrip_over_treaty (test_treaty_crypto.CrossDomainCryptoTests) ... ok
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=40, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56998)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=41, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 56999)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=46, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 57000)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+test_hpke_tampered_ciphertext_rejected_across_domains (test_treaty_crypto.CrossDomainCryptoTests) ... ok
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=40, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 57014)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=41, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 57015)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:107: ResourceWarning: unclosed <socket.socket fd=46, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 57016)>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+test_mls_cross_domain_add_encrypt_remove_epoch (test_treaty_crypto.CrossDomainCryptoTests) ... ok
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:84: ResourceWarning: unclosed <socket.socket fd=40, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 57031)>
+  return self.run(*args, **kwds)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:84: ResourceWarning: unclosed <socket.socket fd=41, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 57032)>
+  return self.run(*args, **kwds)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/suite.py:84: ResourceWarning: unclosed <socket.socket fd=46, family=AddressFamily.AF_INET, type=SocketKind.SOCK_STREAM, proto=0, laddr=('127.0.0.1', 57033)>
+  return self.run(*args, **kwds)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+test_attestation_cannot_self_pass (test_vault.TestHsmAndIndependentAudit) ... ok
+test_domain_key_isolation (test_vault.TestHsmAndIndependentAudit) ... ok
+test_hsm_absent_is_not_hardware (test_vault.TestHsmAndIndependentAudit) ... ok
+test_personal_rejects_server_hsm_and_private_binding (test_vault.TestHsmAndIndependentAudit) ... ok
+test_bootstrap_policy_and_register_rotate_revoke_key (test_vault.TestVaultEngine) ... ok
+test_invalid_key_type_rejected (test_vault.TestVaultEngine) ... ok
+test_personal_mode_rejects_server_decrypt_policy (test_vault.TestVaultEngine) ... ok
+test_personal_mode_rejects_server_mls_group_state (test_vault.TestVaultEngine) ... ok
+test_vault_health_and_key_routes (test_vault.TestVaultHTTP) ... {"ts": "2026-12-04T08:03:27.861288+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "federation core listening", "event": "listen", "path": "http://127.0.0.1:19148"}
+{"ts": "2026-12-04T08:03:28.022149+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"GET /health HTTP/1.1\" 200 -", "event": "http", "path": "/health"}
+{"ts": "2026-12-04T08:03:28.027404+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/vault/domains/dom-root/policy HTTP/1.1\" 200 -", "event": "http", "path": "/v1/vault/domains/dom-root/policy"}
+{"ts": "2026-12-04T08:03:28.033141+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/vault/keys/register HTTP/1.1\" 200 -", "event": "http", "path": "/v1/vault/keys/register"}
+{"ts": "2026-12-04T08:03:28.034492+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"GET /v1/vault/keys/vkey-7684a5ea-ff22-4974-ad81-f633cf5a334a HTTP/1.1\" 200 -", "event": "http", "path": "/v1/vault/keys/vkey-7684a5ea-ff22-4974-ad81-f633cf5a334a"}
+{"ts": "2026-12-04T08:03:28.035679+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"GET /v1/vault/keys HTTP/1.1\" 200 -", "event": "http", "path": "/v1/vault/keys"}
+{"ts": "2026-12-04T08:03:28.039354+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/vault/keys/vkey-7684a5ea-ff22-4974-ad81-f633cf5a334a/rotate HTTP/1.1\" 200 -", "event": "http", "path": "/v1/vault/keys/vkey-7684a5ea-ff22-4974-ad81-f633cf5a334a/rotate"}
+{"ts": "2026-12-04T08:03:28.040519+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"GET /v1/vault/domains/dom-root/policy HTTP/1.1\" 200 -", "event": "http", "path": "/v1/vault/domains/dom-root/policy"}
+{"ts": "2026-12-04T08:03:28.041466+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/vault/envelopes/missing/decrypt HTTP/1.1\" 403 -", "event": "http", "path": "/v1/vault/envelopes/missing/decrypt"}
+ok
+test_public_recovery_excludes_private_keys (test_vault.TestVaultRecovery) ... ok
+test_backup_export_import_and_dual_instance_hpke (test_vault.TestVaultSidecarE2E) ... ok
+test_dual_sidecar_mls_via_control_plane_ciphertext (test_vault.TestVaultSidecarE2E) ... ok
+test_hpke_latency_smoke (test_vault.TestVaultSidecarE2E) ... ok
+test_hpke_roundtrip_control_plane_cannot_decrypt (test_vault.TestVaultSidecarE2E) ... ok
+test_identity_register_provisions_hpke_public_key_only (test_vault.TestVaultSidecarE2E) ... ok
+test_mls_create_add_encrypt_decrypt (test_vault.TestVaultSidecarE2E) ... ok
+test_mls_remove_denies_future_decrypt (test_vault.TestVaultSidecarE2E) ... ok
+test_mls_survives_sidecar_restart (test_vault.TestVaultSidecarE2E) ... ok
+test_01_rfc9180_three_way_compliance (test_vos_hpke_interop.VosFederationHpkeInteropTest)
+Verify 3-way RFC 9180 Base X25519/HKDF-SHA256/ChaCha20Poly1305 compliance: ... ok
+test_02_bidirectional_vos_and_vault_sidecar (test_vos_hpke_interop.VosFederationHpkeInteropTest)
+Real bidirectional VOS NativeHpkeEndpoint <-> Federation vault-sidecar. ... ok
+test_03_adversarial_negatives_and_vault_server_decrypt_forbidden (test_vos_hpke_interop.VosFederationHpkeInteropTest)
+Verify wrong recipient, malicious pubkey substitution, ciphertext/enc/AAD tampering, ... ok
+
+----------------------------------------------------------------------
+Ran 103 tests in 47.578s
+
+OK
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/asyncio/base_events.py:681: ResourceWarning: unclosed event loop <_UnixSelectorEventLoop running=False closed=False debug=False>
