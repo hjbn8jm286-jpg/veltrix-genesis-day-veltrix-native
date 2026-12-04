@@ -85,7 +85,7 @@ GIT_TAG="$(git -C "$ROOT" describe --tags --exact-match 2>/dev/null || echo v0.2
 BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 cat > "$DIST/QUICKSTART.md" << EOF
-# VELTRIX OS 0.2.0 — GENESIS DAY (`VELTRIX OS Native Developer Preview`)
+# VELTRIX OS 0.2.0 — GENESIS DAY (\`VELTRIX OS Native Developer Preview\`)
 
 - **Version Tag**: \`$GIT_TAG\`
 - **Git Commit**: \`$GIT_COMMIT\`
