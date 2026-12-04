@@ -1295,6 +1295,7 @@ name = "veltrix-user-apps"
 version = "0.0.5"
 dependencies = [
  "libveltrix",
+ "veltrix-federation-sdk",
 ]
 
 [[package]]

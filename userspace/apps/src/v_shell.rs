@@ -6,14 +6,21 @@
 //! Commands: help, version, ls, cat, ps, mem, uptime, services, run, clear,
 //!           write, rm, mkdir, stat, sync, exit.
 
+extern crate alloc;
 
 use core::ptr::{addr_of_mut, write_volatile};
+use libveltrix::heap::CoalescingHeap;
 use libveltrix::vmail_crypto::{
     derive_account_secret, derive_auth_verifier, derive_seal_key, id_slice,
     open_local_envelope, seal_local_envelope, seal_local_envelope_with_flags, valid_mailbox_id,
     valid_sni, VMAIL_KDF_ROUNDS,
 };
 use libveltrix::*;
+use veltrix_federation_sdk::hpke::{HpkePublicKey32, HpkeSecretKey, NativeHpkeEndpoint};
+use veltrix_federation_sdk::SdkError;
+
+#[global_allocator]
+static HEAP: CoalescingHeap<{ 96 * 1024 }> = CoalescingHeap::new();
 
 const MAX_LINE: usize = 128;
 const MIN_SECRET_LEN: usize = 8;
@@ -1429,7 +1436,7 @@ fn cmd_log(log_ep: Option<u32>, arg: &[u8]) {
     }
 }
 
-// ---- V-Mail interactive commands (LOCAL_SEALED, offline) ----
+// ---- V-Mail interactive commands (LOCAL_SEALED + TREATY_HPKE) ----
 
 static mut SESSION_BOX: [u8; VMAIL_MAX_ID_LEN] = [0; VMAIL_MAX_ID_LEN];
 static mut SESSION_LEN: usize = 0;
@@ -1437,6 +1444,13 @@ static mut SEND_SEQ: u32 = 0;
 static mut ENV_BUF: [u8; VMAIL_MAX_ENVELOPE_LEN] = [0; VMAIL_MAX_ENVELOPE_LEN];
 static mut SUBJ_BUF: [u8; VMAIL_MAX_SUBJECT_LEN] = [0; VMAIL_MAX_SUBJECT_LEN];
 static mut BODY_BUF: [u8; VMAIL_MAX_BODY_LEN] = [0; VMAIL_MAX_BODY_LEN];
+static mut HPKE_SK: [u8; 32] = [0; 32];
+static mut HPKE_PK: [u8; 32] = [0; 32];
+static mut HPKE_READY: bool = false;
+const MAX_PEER_KEYS: usize = 8;
+static mut PEER_NAME: [[u8; VMAIL_MAX_ID_LEN]; MAX_PEER_KEYS] = [[0; VMAIL_MAX_ID_LEN]; MAX_PEER_KEYS];
+static mut PEER_NLEN: [usize; MAX_PEER_KEYS] = [0; MAX_PEER_KEYS];
+static mut PEER_PK: [[u8; 32]; MAX_PEER_KEYS] = [[0; 32]; MAX_PEER_KEYS];
 
 fn session_name() -> Option<&'static [u8]> {
     unsafe {
@@ -1456,6 +1470,10 @@ fn set_session(name: &[u8]) {
         *b = [0; VMAIL_MAX_ID_LEN];
         b[..name.len()].copy_from_slice(name);
         SESSION_LEN = name.len();
+        // Keys are per mailbox session; wipe on identity change.
+        *addr_of_mut!(HPKE_SK) = [0; 32];
+        *addr_of_mut!(HPKE_PK) = [0; 32];
+        HPKE_READY = false;
     }
 }
 
@@ -1463,7 +1481,95 @@ fn clear_session() {
     unsafe {
         *addr_of_mut!(SESSION_BOX) = [0; VMAIL_MAX_ID_LEN];
         SESSION_LEN = 0;
+        *addr_of_mut!(HPKE_SK) = [0; 32];
+        *addr_of_mut!(HPKE_PK) = [0; 32];
+        HPKE_READY = false;
     }
+}
+
+fn vos_hpke_rng(out: &mut [u8]) -> Result<(), SdkError> {
+    let mut off = 0usize;
+    while off < out.len() {
+        let take = (out.len() - off).min(256);
+        let rc = getrandom(&mut out[off..off + take]);
+        if rc != take as i64 {
+            return Err(SdkError::EntropyUnavailable);
+        }
+        off += take;
+    }
+    Ok(())
+}
+
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn parse_hex32(s: &[u8]) -> Option<[u8; 32]> {
+    if s.len() != 64 {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for i in 0..32 {
+        let hi = hex_nibble(s[i * 2])?;
+        let lo = hex_nibble(s[i * 2 + 1])?;
+        out[i] = (hi << 4) | lo;
+    }
+    Some(out)
+}
+
+fn print_hex32(b: &[u8; 32]) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = [0u8; 64];
+    for i in 0..32 {
+        out[i * 2] = HEX[(b[i] >> 4) as usize];
+        out[i * 2 + 1] = HEX[(b[i] & 0xf) as usize];
+    }
+    print_bytes(&out);
+}
+
+fn peer_store(name: &[u8], pk: &[u8; 32]) -> bool {
+    unsafe {
+        for i in 0..MAX_PEER_KEYS {
+            if PEER_NLEN[i] == name.len() && &PEER_NAME[i][..name.len()] == name {
+                PEER_PK[i] = *pk;
+                return true;
+            }
+        }
+        for i in 0..MAX_PEER_KEYS {
+            if PEER_NLEN[i] == 0 {
+                PEER_NAME[i] = [0; VMAIL_MAX_ID_LEN];
+                PEER_NAME[i][..name.len()].copy_from_slice(name);
+                PEER_NLEN[i] = name.len();
+                PEER_PK[i] = *pk;
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn peer_lookup(name: &[u8]) -> Option<[u8; 32]> {
+    unsafe {
+        for i in 0..MAX_PEER_KEYS {
+            if PEER_NLEN[i] == name.len() && &PEER_NAME[i][..name.len()] == name {
+                return Some(PEER_PK[i]);
+            }
+        }
+    }
+    None
+}
+
+fn resolve_recipient_pk(ep: u32, name: &[u8]) -> Option<[u8; 32]> {
+    if let Some(pk) = peer_lookup(name) {
+        return Some(pk);
+    }
+    let s = core::str::from_utf8(name).ok()?;
+    vmail_get_hpke_pk(ep, s).ok()
 }
 
 fn parse_u32(s: &[u8]) -> Option<u32> {
@@ -1626,6 +1732,263 @@ fn vmail_cmd_logout(ep: u32) {
         print("vmail: logged out\n");
     } else {
         print_err("logout", rc);
+    }
+}
+
+fn vmail_cmd_keygen(ep: u32) {
+    if session_name().is_none() {
+        print("vmail: login first\n");
+        return;
+    }
+    match NativeHpkeEndpoint::generate_keypair(vos_hpke_rng) {
+        Ok((sk, pk)) => {
+            unsafe {
+                *addr_of_mut!(HPKE_SK) = sk.0;
+                *addr_of_mut!(HPKE_PK) = pk.0;
+                HPKE_READY = true;
+            }
+            let rc = vmail_set_hpke_pk(ep, &pk.0);
+            if rc == E_OK {
+                print("vmail: HPKE keypair ready; pubkey=");
+                print_hex32(&pk.0);
+                print(" (published; sk stays in this shell only)\n");
+            } else {
+                print_err("keygen publish", rc);
+            }
+        }
+        Err(SdkError::EntropyUnavailable) => {
+            print("vmail: ERR no trusted entropy (CSPRNG offline)\n");
+        }
+        Err(_) => print("vmail: keygen failed\n"),
+    }
+}
+
+fn vmail_cmd_pubkey(ep: u32, arg: &[u8]) {
+    let (who, _) = split_first(arg);
+    if who.is_empty() {
+        unsafe {
+            if !HPKE_READY {
+                print("vmail: no local HPKE key (run 'vmail keygen')\n");
+                return;
+            }
+            print("vmail: pubkey=");
+            print_hex32(&*addr_of_mut!(HPKE_PK));
+            print("\n");
+        }
+        return;
+    }
+    if !valid_mailbox_id(who) {
+        print("usage: vmail pubkey [mailbox]\n");
+        return;
+    }
+    let name = core::str::from_utf8(who).unwrap_or("");
+    match vmail_get_hpke_pk(ep, name) {
+        Ok(pk) => {
+            print("vmail: ");
+            print(name);
+            print(" pubkey=");
+            print_hex32(&pk);
+            print("\n");
+        }
+        Err(e) => print_err("pubkey", e),
+    }
+}
+
+fn vmail_cmd_export_sk() {
+    unsafe {
+        if !HPKE_READY {
+            print("vmail: no local HPKE key\n");
+            return;
+        }
+        print("vmail: sk=");
+        print_hex32(&*addr_of_mut!(HPKE_SK));
+        print(" (lab export only; wipe after transfer)\n");
+    }
+}
+
+fn vmail_cmd_import_sk(ep: u32, arg: &[u8]) {
+    if session_name().is_none() {
+        print("vmail: login first\n");
+        return;
+    }
+    let (hex, _) = split_first(arg);
+    let Some(sk_raw) = parse_hex32(hex) else {
+        print("usage: vmail import-sk <64-hex-sk>\n");
+        return;
+    };
+    let sk = HpkeSecretKey(sk_raw);
+    let pk = NativeHpkeEndpoint::public_from_secret(&sk);
+    unsafe {
+        *addr_of_mut!(HPKE_SK) = sk_raw;
+        *addr_of_mut!(HPKE_PK) = pk.0;
+        HPKE_READY = true;
+    }
+    let rc = vmail_set_hpke_pk(ep, &pk.0);
+    if rc == E_OK {
+        print("vmail: imported HPKE sk; pubkey=");
+        print_hex32(&pk.0);
+        print("\n");
+    } else {
+        print_err("import-sk publish", rc);
+    }
+}
+
+fn vmail_cmd_peer_key(arg: &[u8]) {
+    let (name, rest) = split_first(arg);
+    let (hex, _) = split_first(rest);
+    if !valid_mailbox_id(name) {
+        print("usage: vmail peer-key <mailbox> <64-hex-pk>\n");
+        return;
+    }
+    let Some(pk) = parse_hex32(hex) else {
+        print("usage: vmail peer-key <mailbox> <64-hex-pk>\n");
+        return;
+    };
+    if !peer_store(name, &pk) {
+        print("vmail: peer-key table full (max 8)\n");
+        return;
+    }
+    print("vmail: trusted peer ");
+    print_bytes(name);
+    print(" pk=");
+    print_hex32(&pk);
+    print("\n");
+}
+
+fn read_body_into(body: &mut [u8]) -> Option<usize> {
+    print("body (end with a line containing only '.', max 2048 bytes):\n");
+    let mut blen = 0usize;
+    let mut too_long = false;
+    loop {
+        let mut line = [0u8; MAX_LINE];
+        let mut over = false;
+        let n = read_line(&mut line[..], true, &mut over);
+        if n == 1 && line[0] == b'.' {
+            break;
+        }
+        if over || blen + n + 1 > VMAIL_MAX_BODY_LEN {
+            too_long = true;
+            continue;
+        }
+        body[blen..blen + n].copy_from_slice(&line[..n]);
+        blen += n;
+        body[blen] = b'\n';
+        blen += 1;
+    }
+    if too_long {
+        wipe(body);
+        print("vmail: body too long or line over 128 chars; nothing sent\n");
+        None
+    } else {
+        Some(blen)
+    }
+}
+
+fn vmail_cmd_send_hpke(ep: u32, arg: &[u8], tls: bool) {
+    let Some(me) = session_name() else {
+        print("vmail: login first\n");
+        return;
+    };
+    unsafe {
+        if !HPKE_READY {
+            print("vmail: run 'vmail keygen' first (sender identity key optional; recipient pk required)\n");
+            // Sender sk not required for Base HPKE seal; only recipient pk. Continue.
+        }
+    }
+    let (to, rest) = split_first(arg);
+    if !valid_mailbox_id(to) {
+        if tls {
+            print("usage: vmail send-hpke-tls <to> <ip>[:port] <sni> <subject>\n");
+        } else {
+            print("usage: vmail send-hpke <to> <subject>\n");
+        }
+        return;
+    }
+    let (peer_ip, peer_port, sni_str, subject) = if tls {
+        let (ipport, rest2) = split_first(rest);
+        let (sni, subject) = split_first(rest2);
+        let Some((ip_s, port)) = parse_ip_opt_port(ipport, VMAIL_PEER_DEFAULT_PORT) else {
+            print("usage: vmail send-hpke-tls <to> <ip>[:port] <sni> <subject>\n");
+            return;
+        };
+        if sni.is_empty()
+            || !valid_sni(sni)
+            || subject.is_empty()
+            || subject.len() > VMAIL_MAX_SUBJECT_LEN
+        {
+            print("usage: vmail send-hpke-tls <to> <ip>[:port] <sni> <subject>\n");
+            return;
+        }
+        let sni_str = core::str::from_utf8(sni).unwrap_or("");
+        (ip_s, port, sni_str, subject)
+    } else {
+        let (subject, _) = split_first(rest);
+        if subject.is_empty() || subject.len() > VMAIL_MAX_SUBJECT_LEN {
+            print("usage: vmail send-hpke <to> <subject>\n");
+            return;
+        }
+        ([0u8; 4], 0u16, "", subject)
+    };
+
+    let Some(pk_raw) = resolve_recipient_pk(ep, to) else {
+        print("vmail: recipient HPKE pubkey unknown (use 'vmail peer-key' or publish on same host)\n");
+        return;
+    };
+    let body = unsafe { &mut *addr_of_mut!(BODY_BUF) };
+    let Some(blen) = read_body_into(body) else {
+        return;
+    };
+    let flags = if tls {
+        VMAIL_FLAG_SEALED | VMAIL_FLAG_TLS_PEER
+    } else {
+        VMAIL_FLAG_SEALED | VMAIL_FLAG_OFFLINE_LOCAL
+    };
+    let env = unsafe { &mut *addr_of_mut!(ENV_BUF) };
+    let recip_pk = HpkePublicKey32(pk_raw);
+    let res = NativeHpkeEndpoint::seal_vmail_envelope(
+        vos_hpke_rng,
+        &recip_pk,
+        me,
+        to,
+        subject,
+        &body[..blen],
+        flags,
+        &mut env[..],
+    );
+    wipe(&mut body[..]);
+    let total = match res {
+        Ok(t) => t,
+        Err(SdkError::EntropyUnavailable) => {
+            print("vmail: ERR no trusted entropy (CSPRNG offline)\n");
+            return;
+        }
+        Err(_) => {
+            print("vmail: HPKE seal failed\n");
+            return;
+        }
+    };
+    if tls {
+        let rc = vmail_peer_send_envelope(ep, peer_ip, peer_port, sni_str, &env[..total]);
+        wipe(&mut env[..total]);
+        match rc {
+            Ok(jid) => {
+                print("vmail: queued job=");
+                print_u64(jid as u64);
+                print(" (TLS_PEER+TREATY_HPKE 1:1; not MLS)\n");
+            }
+            Err(e) => print_err("send-hpke-tls", e),
+        }
+    } else {
+        let rc = vmail_send_envelope(ep, &env[..total]);
+        wipe(&mut env[..total]);
+        match rc {
+            Ok(mid) => {
+                print("vmail: sent id=");
+                print_u64(mid as u64);
+                print(" (TREATY_HPKE 1:1, same-machine; not MLS)\n");
+            }
+            Err(e) => print_err("send-hpke", e),
+        }
     }
 }
 
@@ -1950,6 +2313,20 @@ fn fetch_header(ep: u32, id: u32) -> Result<(usize, VmailEnvelopeHeader), i64> {
     Ok((got, hdr))
 }
 
+fn vmail_print_opened(h: &VmailEnvelopeHeader, subj: &[u8], body: &[u8]) {
+    print("From: ");
+    print_bytes(id_slice(&h.sender));
+    print("\nTo: ");
+    print_bytes(id_slice(&h.recipient));
+    print("\nSubject: ");
+    print_safe(subj);
+    print("\n\n");
+    print_safe(body);
+    if body.is_empty() || body[body.len() - 1] != b'\n' {
+        print("\n");
+    }
+}
+
 fn vmail_cmd_read(ep: u32, arg: &[u8]) {
     let Some(id) = resolve_id(ep, arg) else {
         return;
@@ -1961,39 +2338,46 @@ fn vmail_cmd_read(ep: u32, arg: &[u8]) {
             return;
         }
     };
+    let env = unsafe { &mut *addr_of_mut!(ENV_BUF) };
+    let subj = unsafe { &mut *addr_of_mut!(SUBJ_BUF) };
+    let body = unsafe { &mut *addr_of_mut!(BODY_BUF) };
+
+    if hdr.security_mode == VMAIL_MODE_TREATY_HPKE_MLS {
+        let ready = unsafe { HPKE_READY };
+        if !ready {
+            wipe(&mut env[..got]);
+            print("vmail: TREATY_HPKE message needs local sk (keygen or import-sk)\n");
+            return;
+        }
+        let sk = HpkeSecretKey(unsafe { *addr_of_mut!(HPKE_SK) });
+        let res = NativeHpkeEndpoint::open_vmail_envelope(&sk, &env[..got], &mut subj[..], &mut body[..]);
+        wipe(&mut env[..got]);
+        match res {
+            Ok((h, sl, bl)) => vmail_print_opened(&h, &subj[..sl], &body[..bl]),
+            Err(_) => print("vmail: cannot open: wrong HPKE key or message was tampered with\n"),
+        }
+        wipe(&mut subj[..]);
+        wipe(&mut body[..]);
+        return;
+    }
+
     let mut pass = [0u8; MAX_SECRET_LEN];
     let mut over = false;
     print("shared passphrase: ");
     let pn = read_line(&mut pass[..], false, &mut over);
     if over || pn == 0 {
         wipe(&mut pass);
-        let env = unsafe { &mut *addr_of_mut!(ENV_BUF) };
         wipe(&mut env[..got]);
         print("vmail: no passphrase given\n");
         return;
     }
     let mut key = derive_seal_key(&pass[..pn], id_slice(&hdr.sender), id_slice(&hdr.recipient), VMAIL_KDF_ROUNDS);
     wipe(&mut pass);
-    let env = unsafe { &mut *addr_of_mut!(ENV_BUF) };
-    let subj = unsafe { &mut *addr_of_mut!(SUBJ_BUF) };
-    let body = unsafe { &mut *addr_of_mut!(BODY_BUF) };
     let res = open_local_envelope(&key, &env[..got], &mut subj[..], &mut body[..]);
     wipe(&mut env[..got]);
     wipe(&mut key);
     match res {
-        Ok((h, sl, bl)) => {
-            print("From: ");
-            print_bytes(id_slice(&h.sender));
-            print("\nTo: ");
-            print_bytes(id_slice(&h.recipient));
-            print("\nSubject: ");
-            print_safe(&subj[..sl]);
-            print("\n\n");
-            print_safe(&body[..bl]);
-            if bl == 0 || body[bl - 1] != b'\n' {
-                print("\n");
-            }
-        }
+        Ok((h, sl, bl)) => vmail_print_opened(&h, &subj[..sl], &body[..bl]),
         Err(_) => print("vmail: cannot open: wrong passphrase or message was tampered with\n"),
     }
     wipe(&mut subj[..]);
@@ -2089,7 +2473,7 @@ fn vmail_cmd_status(ep: u32) {
             print("vmail: mode=");
             match st.security_mode {
                 VMAIL_MODE_LOCAL_SEALED => print("LOCAL_SEALED"),
-                VMAIL_MODE_TREATY_HPKE_MLS => print("TREATY_HPKE_MLS(reserved)"),
+                VMAIL_MODE_TREATY_HPKE_MLS => print("TREATY_HPKE_MLS"),
                 VMAIL_MODE_SMTP_TRANSPORT => print("SMTP_TRANSPORT(reserved)"),
                 _ => print("UNKNOWN"),
             }
@@ -2112,19 +2496,20 @@ fn vmail_cmd_status(ep: u32) {
 }
 
 fn vmail_help() {
-    print("V-Mail (LOCAL_SEALED, this machine only; no network, no SMTP, no HPKE/MLS):\n");
+    print("V-Mail (LOCAL_SEALED passphrase + TREATY_HPKE 1:1; MLS/SMTP not native):\n");
     print("  vmail status                 live service status\n");
     print("  vmail register <box>         create mailbox (prompts password twice)\n");
     print("  vmail login <box>            authenticate this shell (prompts password)\n");
     print("  vmail logout | whoami\n");
-    print("  vmail send <to> <subject>    compose body, seal with shared passphrase\n");
-    print("  vmail list                   list your inbox (sender/time/size are not encrypted)\n");
-    print("  vmail read <id|last>         decrypt with shared passphrase\n");
-    print("  vmail rm <id|last>           delete a message from your inbox\n");
-    print("  vmail search from:<box>      filter by sender (metadata)\n");
-    print("  vmail search <text>          decrypt-and-match subject/body (needs passphrase)\n");
-    print("  vmail send-tls <to> <ip>[:port] <sni> <subject>  queue sealed mail via TLS 1.3\n");
-    print("  vmail outbox                 show persistent TLS peer outbox & daemon status\n");
+    print("  vmail keygen                 create HPKE keypair; publish pk (sk stays in shell)\n");
+    print("  vmail pubkey [box]           show own or directory pk (64-hex)\n");
+    print("  vmail peer-key <box> <hex>   trust remote pk (dual-VM / offline exchange)\n");
+    print("  vmail export-sk | import-sk <64-hex-sk>  lab key transfer\n");
+    print("  vmail send <to> <subject>    passphrase LOCAL_SEALED\n");
+    print("  vmail send-hpke <to> <subj>  HPKE 1:1 same-machine\n");
+    print("  vmail send-hpke-tls <to> <ip>[:port] <sni> <subj>  HPKE + TLS 1.3 peer\n");
+    print("  vmail send-tls ...           passphrase + TLS 1.3 peer\n");
+    print("  vmail list | read | rm | search | outbox\n");
 }
 
 fn cmd_vmail(arg: &[u8]) {
@@ -2151,7 +2536,14 @@ fn cmd_vmail(arg: &[u8]) {
             }
             None => print("(not logged in)\n"),
         },
+        b"keygen" => vmail_cmd_keygen(ep),
+        b"pubkey" => vmail_cmd_pubkey(ep, rest),
+        b"export-sk" => vmail_cmd_export_sk(),
+        b"import-sk" => vmail_cmd_import_sk(ep, rest),
+        b"peer-key" => vmail_cmd_peer_key(rest),
         b"send" => vmail_cmd_send(ep, rest),
+        b"send-hpke" => vmail_cmd_send_hpke(ep, rest, false),
+        b"send-hpke-tls" => vmail_cmd_send_hpke(ep, rest, true),
         b"send-tls" => vmail_cmd_send_tls(ep, rest),
         b"outbox" => vmail_cmd_outbox(ep),
         b"list" => vmail_cmd_list(ep, None),

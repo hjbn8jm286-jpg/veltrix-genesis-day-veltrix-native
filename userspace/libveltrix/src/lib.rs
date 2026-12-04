@@ -1124,6 +1124,47 @@ pub fn vmail_logout(vmail_ep: u32) -> i64 {
     }
 }
 
+/// Publish this session's HPKE X25519 public key (32 raw bytes). Secret key never sent.
+pub fn vmail_set_hpke_pk(vmail_ep: u32, pk: &[u8; 32]) -> i64 {
+    let mut req = IpcMsg::empty();
+    req.tag = VMAIL_OP_SET_HPKE_PK;
+    req.len = 32;
+    req.data[..32].copy_from_slice(pk);
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(vmail_ep, &req, &mut rep);
+    if rc < 0 {
+        rc
+    } else {
+        rep.tag as i64
+    }
+}
+
+/// Fetch a mailbox's published HPKE public key (directory lookup; no auth required).
+pub fn vmail_get_hpke_pk(vmail_ep: u32, mailbox: &str) -> Result<[u8; 32], i64> {
+    if mailbox.is_empty() || mailbox.len() > VMAIL_MAX_ID_LEN {
+        return Err(E_INVAL);
+    }
+    let mut req = IpcMsg::empty();
+    req.tag = VMAIL_OP_GET_HPKE_PK;
+    req.len = (4 + mailbox.len()) as u32;
+    req.data[0..4].copy_from_slice(&(mailbox.len() as u32).to_le_bytes());
+    req.data[4..4 + mailbox.len()].copy_from_slice(mailbox.as_bytes());
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(vmail_ep, &req, &mut rep);
+    if rc < 0 {
+        return Err(rc);
+    }
+    if rep.tag != 0 {
+        return Err(rep.tag as i64);
+    }
+    if rep.len < 32 {
+        return Err(E_INVAL);
+    }
+    let mut pk = [0u8; 32];
+    pk.copy_from_slice(&rep.data[..32]);
+    Ok(pk)
+}
+
 pub fn vmail_send_envelope(vmail_ep: u32, envelope: &[u8]) -> Result<u32, i64> {
     if envelope.len() < VmailEnvelopeHeader::SIZE || envelope.len() > VMAIL_MAX_ENVELOPE_LEN {
         return Err(E_INVAL);

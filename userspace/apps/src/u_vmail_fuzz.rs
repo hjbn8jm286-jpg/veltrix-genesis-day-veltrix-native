@@ -461,7 +461,8 @@ pub extern "C" fn _start() -> ! {
         h.sender = [0; VMAIL_MAX_ID_LEN];
         h.sender[..5].copy_from_slice(b"alice");
     });
-    check("mode_treaty", E_NOSYS, &|h| h.security_mode = VMAIL_MODE_TREATY_HPKE_MLS);
+    // Treaty HPKE is opaque client-sealed storage (daemon accepts after CRC); SMTP still reserved.
+    check("mode_treaty", E_OK, &|h| h.security_mode = VMAIL_MODE_TREATY_HPKE_MLS);
     check("mode_smtp", E_NOSYS, &|h| h.security_mode = VMAIL_MODE_SMTP_TRANSPORT);
     check("mode_unknown", E_INVAL, &|h| h.security_mode = 99);
     check("mode_zero", E_INVAL, &|h| h.security_mode = 0);
@@ -499,6 +500,8 @@ pub extern "C" fn _start() -> ! {
     print("[user:vmailfuzz] PASS targeted_malformed_headers\n");
 
     // ---- 8. Per-sender quota ----
+    // Treaty HPKE opaque accepts (CRC-repaired mode flip) leave sender-owned rows; clear first.
+    let _ = drain_inbox(ep);
     let mut sent = 0usize;
     let mut quota_hit = false;
     for seq in 0..(VMAIL_MAX_PER_SENDER + 4) {

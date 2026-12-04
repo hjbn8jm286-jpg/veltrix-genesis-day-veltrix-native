@@ -7,6 +7,8 @@ description = "Veltrix Native Life 0.0.3, Nexus 0.0.4 & Foundation 0.0.5 real EL
 
 [dependencies]
 libveltrix = { path = "../libveltrix" }
+# Used only by `v_shell` for V-Mail Treaty HPKE (other bins do not reference it).
+veltrix-federation-sdk = { path = "../../crates/federation-sdk", default-features = false, features = ["native-hpke"] }
 
 [[bin]]
 name = "u_worker_a"

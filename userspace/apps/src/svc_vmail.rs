@@ -6,8 +6,8 @@
 //! - Exclusively owns `/data/vmail/*` enforced by `svc_vfs` via kernel-verified `SYS_SYSINFO`.
 //! - Blind storage & routing daemon: stores only `auth_verifier` hashes and sealed envelopes;
 //!   NEVER possesses or accepts plaintext message decryption keys.
-//! - Honest boundary: `VMAIL_MODE_LOCAL_SEALED` only (`network_online = 0`);
-//!   `VMAIL_MODE_TREATY_HPKE_MLS` and `VMAIL_MODE_SMTP_TRANSPORT` return `E_NOSYS`.
+//! - Honest boundary: blind store for `VMAIL_MODE_LOCAL_SEALED` and `VMAIL_MODE_TREATY_HPKE_MLS`
+//!   (CRC + routing only; never decrypts). SMTP and group MLS remain `E_NOSYS`.
 
 use core::ptr::addr_of_mut;
 use libveltrix::vmail_crypto::{
@@ -32,12 +32,21 @@ const BOXES_MAGIC: [u8; 4] = *b"VMBX";
 const BOX_REC_SIZE: usize = VMAIL_MAX_ID_LEN + 4 + 32; // 60 bytes
 const BOXES_FILE_MAX: usize = 16 + MAX_BOXES * BOX_REC_SIZE;
 
+/// Companion public-key directory (X25519 PK only; never stores HPKE secret keys).
+const PUBKEYS_PATH: &str = "/data/vmail/pubkeys.bin";
+const PUBKEYS_MAGIC: [u8; 4] = *b"VMPK";
+const PK_REC_SIZE: usize = VMAIL_MAX_ID_LEN + 4 + 32;
+const PUBKEYS_FILE_MAX: usize = 16 + MAX_BOXES * PK_REC_SIZE;
+
 #[derive(Clone, Copy)]
 struct Mailbox {
     used: bool,
     name: [u8; VMAIL_MAX_ID_LEN],
     name_len: usize,
     verifier: [u8; 32],
+    /// Published HPKE X25519 public key (optional; secret key stays client-side).
+    hpke_pk: [u8; 32],
+    hpke_pk_set: bool,
     /// Consecutive failed logins (in-memory only; resets when the service restarts).
     fail_count: u32,
     locked_until_ms: u64,
@@ -73,6 +82,8 @@ impl Mailbox {
             name: [0; VMAIL_MAX_ID_LEN],
             name_len: 0,
             verifier: [0; 32],
+            hpke_pk: [0; 32],
+            hpke_pk_set: false,
             fail_count: 0,
             locked_until_ms: 0,
         }
@@ -474,6 +485,91 @@ impl VmailState {
         }
     }
 
+    fn persist_pubkeys(&self) -> Result<(), i64> {
+        let mut buf = [0u8; PUBKEYS_FILE_MAX];
+        let mut count = 0u32;
+        for i in 0..MAX_BOXES {
+            if self.boxes[i].used && self.boxes[i].hpke_pk_set {
+                let off = 16 + (count as usize) * PK_REC_SIZE;
+                buf[off..off + VMAIL_MAX_ID_LEN].copy_from_slice(&self.boxes[i].name);
+                wr_u32(&mut buf, off + VMAIL_MAX_ID_LEN, self.boxes[i].name_len as u32);
+                buf[off + VMAIL_MAX_ID_LEN + 4..off + PK_REC_SIZE]
+                    .copy_from_slice(&self.boxes[i].hpke_pk);
+                count += 1;
+            }
+        }
+        let total_len = 16 + (count as usize) * PK_REC_SIZE;
+        buf[0..4].copy_from_slice(&PUBKEYS_MAGIC);
+        wr_u32(&mut buf, 4, count);
+        let c = crc32(&buf[16..total_len]);
+        wr_u32(&mut buf, 8, c);
+        wr_u32(&mut buf, 12, 0);
+        self.vfs_write_file_from_buf(PUBKEYS_PATH, &buf[..total_len])
+    }
+
+    fn load_pubkeys(&mut self) {
+        let mut buf = [0u8; PUBKEYS_FILE_MAX];
+        let Ok(got) = self.vfs_read_file_to_buf(PUBKEYS_PATH, &mut buf) else {
+            return;
+        };
+        if got < 16 || &buf[0..4] != &PUBKEYS_MAGIC {
+            return;
+        }
+        let count = rd_u32(&buf, 4) as usize;
+        if count > MAX_BOXES || 16 + count * PK_REC_SIZE != got {
+            return;
+        }
+        let stored_crc = rd_u32(&buf, 8);
+        if crc32(&buf[16..got]) != stored_crc {
+            return;
+        }
+        for i in 0..count {
+            let off = 16 + i * PK_REC_SIZE;
+            let nlen = rd_u32(&buf, off + VMAIL_MAX_ID_LEN) as usize;
+            if nlen == 0 || nlen > VMAIL_MAX_ID_LEN {
+                continue;
+            }
+            let name = &buf[off..off + nlen];
+            let Some(bi) = self.find_box(name) else {
+                continue;
+            };
+            self.boxes[bi].hpke_pk
+                .copy_from_slice(&buf[off + VMAIL_MAX_ID_LEN + 4..off + PK_REC_SIZE]);
+            self.boxes[bi].hpke_pk_set = true;
+        }
+    }
+
+    fn handle_set_hpke_pk(&mut self, sender_pid: u32, pk: &[u8; 32]) -> i64 {
+        let Some(bi) = self.find_session_box(sender_pid) else {
+            return E_PERM;
+        };
+        if pk.iter().all(|&b| b == 0) {
+            return E_INVAL;
+        }
+        self.boxes[bi].hpke_pk = *pk;
+        self.boxes[bi].hpke_pk_set = true;
+        if self.persist_pubkeys().is_err() {
+            return E_IO;
+        }
+        E_OK
+    }
+
+    fn handle_get_hpke_pk(&self, name: &[u8], out: &mut IpcMsg) -> i64 {
+        if !valid_mailbox_id(name) {
+            return E_INVAL;
+        }
+        let Some(bi) = self.find_box(name) else {
+            return E_NOTFOUND;
+        };
+        if !self.boxes[bi].hpke_pk_set {
+            return E_NOTFOUND;
+        }
+        out.tag = 0;
+        out.len = 32;
+        out.data[..32].copy_from_slice(&self.boxes[bi].hpke_pk);
+        E_OK
+    }
+
     fn scan_messages(&mut self) {
         let mut idx = 0u32;
         let mut name_buf = [0u8; 40];
@@ -514,7 +610,7 @@ impl VmailState {
             let clen = hdr.cipher_len as usize;
             if hdr.magic != VMAIL_MAGIC
                 || hdr.version != VMAIL_VERSION
-                || hdr.security_mode != VMAIL_MODE_LOCAL_SEALED
+                || !vmail_mode_is_opaque_sealed(hdr.security_mode)
                 || clen < 2
                 || clen > VMAIL_MAX_CIPHER_LEN
                 || VmailEnvelopeHeader::SIZE + clen != got
@@ -631,7 +727,7 @@ impl VmailState {
             let clen = ehdr.cipher_len as usize;
             if ehdr.magic != VMAIL_MAGIC
                 || ehdr.version != VMAIL_VERSION
-                || ehdr.security_mode != VMAIL_MODE_LOCAL_SEALED
+                || !vmail_mode_is_opaque_sealed(ehdr.security_mode)
                 || clen < 2
                 || clen > VMAIL_MAX_CIPHER_LEN
                 || VmailEnvelopeHeader::SIZE + clen != elen
@@ -1063,13 +1159,11 @@ impl VmailState {
         if hdr.magic != VMAIL_MAGIC || hdr.version != VMAIL_VERSION {
             return Err(E_INVAL);
         }
-        // Reserved network / cross-domain modes must honestly return E_NOSYS.
-        if hdr.security_mode == VMAIL_MODE_TREATY_HPKE_MLS
-            || hdr.security_mode == VMAIL_MODE_SMTP_TRANSPORT
-        {
+        // SMTP still reserved. Treaty HPKE is opaque client-sealed storage (daemon never opens).
+        if hdr.security_mode == VMAIL_MODE_SMTP_TRANSPORT {
             return Err(E_NOSYS);
         }
-        if hdr.security_mode != VMAIL_MODE_LOCAL_SEALED {
+        if !vmail_mode_is_opaque_sealed(hdr.security_mode) {
             return Err(E_INVAL);
         }
         let clen = hdr.cipher_len as usize;
@@ -1504,7 +1598,7 @@ impl VmailState {
         }
         if ehdr.magic != VMAIL_MAGIC
             || ehdr.version != VMAIL_VERSION
-            || ehdr.security_mode != VMAIL_MODE_LOCAL_SEALED
+            || !vmail_mode_is_opaque_sealed(ehdr.security_mode)
         {
             wipe_slice(&mut wbuf[..total]);
             return Err(E_INVAL);
@@ -1821,7 +1915,7 @@ impl VmailState {
         }
         if hdr.magic != VMAIL_MAGIC
             || hdr.version != VMAIL_VERSION
-            || hdr.security_mode != VMAIL_MODE_LOCAL_SEALED
+            || !vmail_mode_is_opaque_sealed(hdr.security_mode)
             || (hdr.flags & VMAIL_FLAG_SEALED) == 0
         {
             wipe_slice(&mut work[..total]);
@@ -1945,6 +2039,7 @@ pub extern "C" fn _start() -> ! {
     st.storage_ok = mk == E_OK || mk == E_EXISTS;
     if st.storage_ok {
         st.load_boxes();
+        st.load_pubkeys();
         st.scan_messages();
         st.scan_outbox();
     }
@@ -1955,7 +2050,7 @@ pub extern "C" fn _start() -> ! {
     print_u64(st.box_count() as u64);
     print(" msgs=");
     print_u64(st.msg_count() as u64);
-    print(" mode=LOCAL_SEALED net=offline\n");
+    print(" mode=LOCAL_SEALED+TREATY_HPKE net=tls_peer\n");
     let _ = st.log_connect(uptime_ms());
 
     loop {
@@ -2211,6 +2306,34 @@ pub extern "C" fn _start() -> ! {
                     l.i(err_i);
                     st.vlog(LOG_LEVEL_WARN, &l);
                     rep.tag = E_OK as u64;
+                }
+            }
+            VMAIL_OP_SET_HPKE_PK => {
+                if req.cap != CAP_NONE {
+                    let _ = cap_close(req.cap);
+                }
+                if req.len < 32 {
+                    rep.tag = E_INVAL as u64;
+                } else {
+                    let mut pk = [0u8; 32];
+                    pk.copy_from_slice(&req.data[..32]);
+                    rep.tag = st.handle_set_hpke_pk(req.sender_pid, &pk) as u64;
+                }
+            }
+            VMAIL_OP_GET_HPKE_PK => {
+                if req.cap != CAP_NONE {
+                    let _ = cap_close(req.cap);
+                }
+                let nlen = rd_u32(&req.data, 0) as usize;
+                if nlen == 0 || nlen > VMAIL_MAX_ID_LEN || (req.len as usize) < 4 + nlen {
+                    rep.tag = E_INVAL as u64;
+                } else {
+                    let name = &req.data[4..4 + nlen];
+                    let rc = st.handle_get_hpke_pk(name, &mut rep);
+                    if rc != E_OK {
+                        rep.tag = rc as u64;
+                        rep.len = 0;
+                    }
                 }
             }
             _ => {

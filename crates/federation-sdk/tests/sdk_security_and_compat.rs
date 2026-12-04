@@ -4,7 +4,7 @@ use base64ct::{Base64UrlUnpadded, Encoding};
 use ed25519_dalek::{Signer, SigningKey};
 use veltrix_abi::{
     VmailEnvelopeHeader, VMAIL_FLAG_OFFLINE_LOCAL, VMAIL_FLAG_SEALED, VMAIL_FLAG_TLS_PEER,
-    VMAIL_MODE_LOCAL_SEALED, VMAIL_MODE_TREATY_HPKE_MLS,
+    VMAIL_MAX_ENVELOPE_LEN, VMAIL_MODE_LOCAL_SEALED, VMAIL_MODE_TREATY_HPKE_MLS,
 };
 use veltrix_federation_sdk::boundary::{
     EncryptionSuite, ExecutionLocality, GovernanceMode, SecurityBoundaryPolicy,
@@ -438,6 +438,37 @@ fn vmail_vcp_bridge_honestly_reports_security_mode_and_eval_matrix() {
     hdr.security_mode = VMAIL_MODE_TREATY_HPKE_MLS;
     let bridge_e2e = VmailVcpBridge::from_vmail_sealed(&hdr, b"12345678").expect("e2e header");
     assert!(bridge_e2e.is_treaty_hpke_mls());
+
+    // V-Mail Treaty HPKE 1:1 seal/open roundtrip with AAD binding
+    let (sk_b, pk_b) = NativeHpkeEndpoint::generate_keypair(test_entropy).expect("bob kp");
+    let mut envbuf = vec![0u8; VMAIL_MAX_ENVELOPE_LEN];
+    let total = NativeHpkeEndpoint::seal_vmail_envelope(
+        test_entropy,
+        &pk_b,
+        b"alice",
+        b"bob",
+        b"Hi",
+        b"body-secret",
+        VMAIL_FLAG_SEALED | VMAIL_FLAG_OFFLINE_LOCAL,
+        &mut envbuf,
+    )
+    .expect("seal_vmail");
+    let mut subj = [0u8; 64];
+    let mut body = [0u8; 2048];
+    let (oh, sl, bl) =
+        NativeHpkeEndpoint::open_vmail_envelope(&sk_b, &envbuf[..total], &mut subj, &mut body)
+            .expect("open_vmail");
+    assert_eq!(oh.security_mode, VMAIL_MODE_TREATY_HPKE_MLS);
+    assert_eq!(&subj[..sl], b"Hi");
+    assert_eq!(&body[..bl], b"body-secret");
+    let (sk_wrong, _) = NativeHpkeEndpoint::generate_keypair(test_entropy).expect("wrong");
+    assert!(NativeHpkeEndpoint::open_vmail_envelope(
+        &sk_wrong,
+        &envbuf[..total],
+        &mut subj,
+        &mut body
+    )
+    .is_err());
 
     // Readiness evaluation accurately reports HPKE supported no_std and MLS blocked
     let evals = evaluate_native_crypto_readiness();

@@ -530,8 +530,14 @@ pub const VMAIL_VERSION: u32 = 1;
 
 /// Explicit security/transport mode tags (never conflate local sealed envelopes with network TLS/HPKE).
 pub const VMAIL_MODE_LOCAL_SEALED: u32 = 1; // Client-side Encrypt-then-MAC (SHA256-CTR + HMAC-SHA256), blind daemon
-pub const VMAIL_MODE_TREATY_HPKE_MLS: u32 = 2; // Reserved (awaits VirtIO-Net + TCP/IP + CSPRNG + no_std HPKE/MLS)
+pub const VMAIL_MODE_TREATY_HPKE_MLS: u32 = 2; // Client-side HPKE 1:1 (HPKE_X25519_HKDF_SHA256_CHACHA20POLY1305); MLS group still sidecar-only
 pub const VMAIL_MODE_SMTP_TRANSPORT: u32 = 3; // Reserved (awaits VirtIO-Net + TCP/IP + TLS)
+
+/// Blind-daemon opaque sealed modes: store/route by header+CRC only; never decrypt.
+#[inline]
+pub const fn vmail_mode_is_opaque_sealed(mode: u32) -> bool {
+    mode == VMAIL_MODE_LOCAL_SEALED || mode == VMAIL_MODE_TREATY_HPKE_MLS
+}
 
 pub const VMAIL_OP_STATUS: u64 = 1;
 pub const VMAIL_OP_REGISTER_BOX: u64 = 2;
@@ -549,9 +555,9 @@ pub const VMAIL_OP_NET_SYNTH_SEND: u64 = 10;   // [transport: u8, ip: 4B, port_b
 pub const VMAIL_OP_NET_SYNTH_RECV: u64 = 11;   // [transport: u8, port_be: 2B, tmo_le: u16] + cap=SHM(RW) -> [len: u32]
 
 /// Native TLS 1.3 peer-to-peer V-Mail transport opcodes (Task 6).
-/// Client sealing remains pre-shared passphrase Encrypt-then-MAC (`VMAIL_MODE_LOCAL_SEALED` +
-/// `VMAIL_FLAG_TLS_PEER`), transported strictly over authenticated TLS 1.3 (`svc_vmail_net`).
-/// Does NOT claim asymmetric HPKE/MLS E2EE (`VMAIL_MODE_TREATY_HPKE_MLS` remains `E_NOSYS`).
+/// Payload may be `VMAIL_MODE_LOCAL_SEALED` (passphrase EtM) or `VMAIL_MODE_TREATY_HPKE_MLS`
+/// (client HPKE 1:1). Transport is authenticated TLS 1.3 via `svc_vmail_net`.
+/// Group MLS remains sidecar-only (`E_NOSYS` at V-Mail daemon).
 pub const VMAIL_OP_PEER_SEND_SHM: u64 = 12;        // [len: u32] + cap=SHM(R: VmailPeerJobHeader + VML1) -> [job_id: u32]
 pub const VMAIL_OP_PEER_OUTBOX_STAT: u64 = 13;     // [] -> 28B [pending, delivered, failed_perm, tls_online, tx_bytes, rx_bytes, tls_rejects]
 pub const VMAIL_OP_PEER_QUEUE_PULL: u64 = 14;      // [max_len: u32] + cap=SHM(RW) -> [total_len: u32] (svc_vmail_net ONLY)
@@ -560,6 +566,10 @@ pub const VMAIL_OP_PEER_QUEUE_NACK: u64 = 16;      // [job_id: u32, err_i32: u32
 pub const VMAIL_OP_PEER_DELIVER_INBOUND: u64 = 17; // [len: u32, bytes_rx: u32] + cap=SHM(R: VML1) -> [msg_id: u32] (svc_vmail_net ONLY)
 pub const VMAIL_OP_PEER_OUTBOX_LIST: u64 = 18;     // [idx: u32] -> [job_id, attempts, peer_ip, peer_port, sni_len, sni[..24]]
 pub const VMAIL_OP_PEER_TLS_REJECT: u64 = 19;      // [dir: u32, err_i32: u32] (svc_vmail_net ONLY: records TLS rejection metric)
+
+/// Public HPKE key directory (X25519 raw 32-byte public keys only; private keys never accepted).
+pub const VMAIL_OP_SET_HPKE_PK: u64 = 20; // session required; data[0..32]=pk -> E_OK
+pub const VMAIL_OP_GET_HPKE_PK: u64 = 21; // [name_len:u32][name..] -> [pk:32] (public; no auth)
 
 pub const VMAIL_NET_OP_STATUS: u64 = 1;            // [] -> VmailNetDaemonStatus (32B)
 pub const VMAIL_NET_OP_FLUSH: u64 = 2;             // [] -> triggers immediate outbox pump
@@ -582,8 +592,14 @@ pub const VMAIL_MAX_SNI_LEN: usize = 64;
 pub const VMAIL_MAX_ID_LEN: usize = 24;
 pub const VMAIL_MAX_SUBJECT_LEN: usize = 64;
 pub const VMAIL_MAX_BODY_LEN: usize = 2048;
-pub const VMAIL_MAX_CIPHER_LEN: usize = 2 + VMAIL_MAX_SUBJECT_LEN + VMAIL_MAX_BODY_LEN;
+/// ChaCha20-Poly1305 tag overhead for `VMAIL_MODE_TREATY_HPKE_MLS` ciphertext.
+pub const VMAIL_HPKE_AEAD_TAG_LEN: usize = 16;
+/// Upper bound covers LOCAL_SEALED plaintext and HPKE ciphertext (`plain + AEAD tag`).
+pub const VMAIL_MAX_CIPHER_LEN: usize =
+    2 + VMAIL_MAX_SUBJECT_LEN + VMAIL_MAX_BODY_LEN + VMAIL_HPKE_AEAD_TAG_LEN;
 pub const VMAIL_MAX_ENVELOPE_LEN: usize = VmailEnvelopeHeader::SIZE + VMAIL_MAX_CIPHER_LEN;
+/// HPKE encapsulated key length (X25519); stored as `nonce[16] || auth_tag[0..16]`.
+pub const VMAIL_HPKE_ENC_LEN: usize = 32;
 
 /// Fixed 136-byte sealed V-Mail envelope header (stored on VFS `/data/vmail/m_XXXX.vml`).
 /// `svc_vmail` routes strictly on `sender`/`recipient` and NEVER possesses decryption keys.

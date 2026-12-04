@@ -23,6 +23,13 @@ use subtle::ConstantTimeEq;
 use x25519_dalek::{PublicKey as X25519PublicKey, StaticSecret as X25519StaticSecret};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
+use veltrix_abi::vmail_crypto::{compute_envelope_crc32, valid_mailbox_id};
+use veltrix_abi::{
+    VmailEnvelopeHeader, VMAIL_FLAG_SEALED, VMAIL_HPKE_ENC_LEN, VMAIL_MAGIC, VMAIL_MAX_BODY_LEN,
+    VMAIL_MAX_CIPHER_LEN, VMAIL_MAX_ENVELOPE_LEN, VMAIL_MAX_ID_LEN, VMAIL_MAX_SUBJECT_LEN,
+    VMAIL_MODE_TREATY_HPKE_MLS, VMAIL_VERSION,
+};
+
 use crate::boundary::EncryptionSuite;
 use crate::json::JsonValue;
 use crate::vcp::{FederationEnvelope, VaultEnvelopeAad};
@@ -60,7 +67,7 @@ pub fn evaluate_native_crypto_readiness() -> [CryptoReadinessEval; 2] {
                 "Requires alloc (provided by libveltrix CoalescingHeap in EL0 userspace)",
                 "Phase 6.1 cross-repo identity/vault key-directory sync pending user authorization",
             ],
-            recommendation: "Use hpke-rs 0.8.1 + VeltrixHpkeCrypto natively in EL0 apps/services when Phase 6.1 enables remote public-key directory & V-Mail E2EE",
+            recommendation: "V-Mail Treaty HPKE 1:1 is wired via NativeHpkeEndpoint::seal_vmail_envelope / open_vmail_envelope; Phase 6.1 still needed for cross-repo identity directory sync",
         },
         CryptoReadinessEval {
             protocol: "MLS (RFC 9420 Group E2EE)",
@@ -72,7 +79,7 @@ pub fn evaluate_native_crypto_readiness() -> [CryptoReadinessEval; 2] {
                 "openmls & thiserror require std::error::Error (pre-RFC/edition std assumptions) and tls_codec std::io::{Read,Write}",
                 "Single EL0 loader limit (640 KiB ELF, 160 SHM pages) & lack of multi-threaded ratchet-tree storage in svc_vmail",
             ],
-            recommendation: "Proxy group MLS operations to authenticated endpoint vault-sidecar over V-SHM/TLS 1.3 in Personal/Sovereign mode (or develop an alloc-only no_std TreeKEM crate post-Phase 6.1)",
+            recommendation: "Keep group MLS on authenticated vault-sidecar (UDS/HMAC + TLS 1.3); V-Mail must never claim MLS until a no_std TreeKEM exists or sidecar boundary is enforced in-tree",
         },
     ]
 }
@@ -404,6 +411,13 @@ impl NativeHpkeEndpoint {
         Ok((HpkeSecretKey(sk_arr), HpkePublicKey32(pk_arr)))
     }
 
+    /// Derive the X25519 public key matching a raw HPKE secret key (lab import path).
+    pub fn public_from_secret(sk: &HpkeSecretKey) -> HpkePublicKey32 {
+        let secret = X25519StaticSecret::from(sk.0);
+        let pk = X25519PublicKey::from(&secret);
+        HpkePublicKey32(pk.to_bytes())
+    }
+
     pub fn seal(
         fill_fn: fn(&mut [u8]) -> Result<(), SdkError>,
         recipient_pk: &HpkePublicKey32,
@@ -522,5 +536,162 @@ impl NativeHpkeEndpoint {
         };
         let aad_bytes = aad.to_canonical_bytes();
         Self::open(recipient_sk, &aad_bytes, &boxed)
+    }
+
+    /// Canonical AAD for V-Mail Treaty HPKE: binds mode, flags, sender, and recipient.
+    /// Encapsulated key / CRC are excluded (they are ciphertext-adjacent wire fields).
+    pub fn vmail_hpke_aad(sender: &[u8], recipient: &[u8], flags: u32) -> [u8; 56] {
+        let mut aad = [0u8; 56];
+        aad[0..4].copy_from_slice(&VMAIL_MODE_TREATY_HPKE_MLS.to_le_bytes());
+        aad[4..8].copy_from_slice(&flags.to_le_bytes());
+        let sl = sender.len().min(VMAIL_MAX_ID_LEN);
+        let rl = recipient.len().min(VMAIL_MAX_ID_LEN);
+        aad[8..8 + sl].copy_from_slice(&sender[..sl]);
+        aad[32..32 + rl].copy_from_slice(&recipient[..rl]);
+        aad
+    }
+
+    /// Seal subject/body into a VML1 envelope (`VMAIL_MODE_TREATY_HPKE_MLS`).
+    /// Wire: `nonce||auth_tag[0..16]` = HPKE encapsulated key; `cipher` = HPKE AEAD ciphertext.
+    /// Daemon stores opaquely (CRC only). Private key never leaves the client.
+    pub fn seal_vmail_envelope(
+        fill_fn: fn(&mut [u8]) -> Result<(), SdkError>,
+        recipient_pk: &HpkePublicKey32,
+        sender: &[u8],
+        recipient: &[u8],
+        subject: &[u8],
+        body: &[u8],
+        flags: u32,
+        out_buf: &mut [u8],
+    ) -> Result<usize, SdkError> {
+        if !valid_mailbox_id(sender) || !valid_mailbox_id(recipient) {
+            return Err(SdkError::InvalidField("vmail_mailbox_id"));
+        }
+        if subject.len() > VMAIL_MAX_SUBJECT_LEN || body.len() > VMAIL_MAX_BODY_LEN {
+            return Err(SdkError::PayloadTooLarge);
+        }
+        let flags = flags | VMAIL_FLAG_SEALED;
+        let plain_len = 2 + subject.len() + body.len();
+        let mut plain = vec![0u8; plain_len];
+        plain[0..2].copy_from_slice(&(subject.len() as u16).to_le_bytes());
+        plain[2..2 + subject.len()].copy_from_slice(subject);
+        plain[2 + subject.len()..plain_len].copy_from_slice(body);
+
+        let aad = Self::vmail_hpke_aad(sender, recipient, flags);
+        let boxed = Self::seal(fill_fn, recipient_pk, &aad, &plain)?;
+        let clen = boxed.ciphertext.len();
+        if clen < 2 || clen > VMAIL_MAX_CIPHER_LEN {
+            return Err(SdkError::PayloadTooLarge);
+        }
+        let total = VmailEnvelopeHeader::SIZE + clen;
+        if total > VMAIL_MAX_ENVELOPE_LEN || out_buf.len() < total {
+            return Err(SdkError::PayloadTooLarge);
+        }
+        if boxed.encapsulated_key.len() != VMAIL_HPKE_ENC_LEN {
+            return Err(SdkError::CryptoError("hpke_enc_len"));
+        }
+
+        let mut hdr = VmailEnvelopeHeader::empty();
+        hdr.magic = VMAIL_MAGIC;
+        hdr.version = VMAIL_VERSION;
+        hdr.security_mode = VMAIL_MODE_TREATY_HPKE_MLS;
+        hdr.flags = flags;
+        hdr.sender[..sender.len()].copy_from_slice(sender);
+        hdr.recipient[..recipient.len()].copy_from_slice(recipient);
+        hdr.cipher_len = clen as u32;
+        hdr.nonce.copy_from_slice(&boxed.encapsulated_key[..16]);
+        hdr.auth_tag[..16].copy_from_slice(&boxed.encapsulated_key[16..32]);
+        // auth_tag[16..32] remains zero; AEAD tag lives inside HPKE ciphertext.
+
+        out_buf[VmailEnvelopeHeader::SIZE..total].copy_from_slice(&boxed.ciphertext);
+        hdr.envelope_crc32 =
+            compute_envelope_crc32(&hdr, &out_buf[VmailEnvelopeHeader::SIZE..total]);
+        let hdr_bytes = unsafe {
+            core::slice::from_raw_parts(
+                (&hdr as *const VmailEnvelopeHeader) as *const u8,
+                VmailEnvelopeHeader::SIZE,
+            )
+        };
+        out_buf[..VmailEnvelopeHeader::SIZE].copy_from_slice(hdr_bytes);
+        Ok(total)
+    }
+
+    /// Open a VML1 Treaty HPKE envelope into subject/body buffers.
+    pub fn open_vmail_envelope(
+        recipient_sk: &HpkeSecretKey,
+        envelope: &[u8],
+        subject_out: &mut [u8],
+        body_out: &mut [u8],
+    ) -> Result<(VmailEnvelopeHeader, usize, usize), SdkError> {
+        if envelope.len() < VmailEnvelopeHeader::SIZE {
+            return Err(SdkError::InvalidField("vmail_envelope_short"));
+        }
+        let mut hdr = VmailEnvelopeHeader::empty();
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                envelope.as_ptr(),
+                (&mut hdr as *mut VmailEnvelopeHeader) as *mut u8,
+                VmailEnvelopeHeader::SIZE,
+            );
+        }
+        if hdr.magic != VMAIL_MAGIC || hdr.version != VMAIL_VERSION {
+            return Err(SdkError::InvalidField("vmail_magic"));
+        }
+        if hdr.security_mode != VMAIL_MODE_TREATY_HPKE_MLS {
+            return Err(SdkError::InvalidField("vmail_mode"));
+        }
+        if (hdr.flags & VMAIL_FLAG_SEALED) == 0 {
+            return Err(SdkError::PlaintextForbidden("unsealed_vmail_envelope"));
+        }
+        let clen = hdr.cipher_len as usize;
+        if clen < 2 || clen > VMAIL_MAX_CIPHER_LEN || envelope.len() < VmailEnvelopeHeader::SIZE + clen
+        {
+            return Err(SdkError::InvalidField("vmail_cipher_len"));
+        }
+        let ciphertext = &envelope[VmailEnvelopeHeader::SIZE..VmailEnvelopeHeader::SIZE + clen];
+        if compute_envelope_crc32(&hdr, ciphertext) != hdr.envelope_crc32 {
+            return Err(SdkError::CryptoError("vmail_crc"));
+        }
+
+        let mut enc = [0u8; VMAIL_HPKE_ENC_LEN];
+        enc[..16].copy_from_slice(&hdr.nonce);
+        enc[16..].copy_from_slice(&hdr.auth_tag[..16]);
+        let sender = {
+            let mut end = 0usize;
+            while end < VMAIL_MAX_ID_LEN && hdr.sender[end] != 0 {
+                end += 1;
+            }
+            &hdr.sender[..end]
+        };
+        let recipient = {
+            let mut end = 0usize;
+            while end < VMAIL_MAX_ID_LEN && hdr.recipient[end] != 0 {
+                end += 1;
+            }
+            &hdr.recipient[..end]
+        };
+        let aad = Self::vmail_hpke_aad(sender, recipient, hdr.flags);
+        let boxed = HpkeSealedBox {
+            encapsulated_key: enc,
+            ciphertext: ciphertext.to_vec(),
+        };
+        let plain = Self::open(recipient_sk, &aad, &boxed)?;
+        if plain.len() < 2 {
+            return Err(SdkError::InvalidField("vmail_plain"));
+        }
+        let subj_len = u16::from_le_bytes([plain[0], plain[1]]) as usize;
+        if 2 + subj_len > plain.len() || subj_len > VMAIL_MAX_SUBJECT_LEN {
+            return Err(SdkError::InvalidField("vmail_subject"));
+        }
+        let body_len = plain.len() - 2 - subj_len;
+        if body_len > VMAIL_MAX_BODY_LEN
+            || subject_out.len() < subj_len
+            || body_out.len() < body_len
+        {
+            return Err(SdkError::PayloadTooLarge);
+        }
+        subject_out[..subj_len].copy_from_slice(&plain[2..2 + subj_len]);
+        body_out[..body_len].copy_from_slice(&plain[2 + subj_len..]);
+        Ok((hdr, subj_len, body_len))
     }
 }

@@ -1,0 +1,25 @@
+V-Mail Treaty HPKE 1:1 wiring — expanded-auth leftover blockers
+date=2026-12-04
+worktree=/Users/dangzihao/Documents/ChatGPT/Veltrix-Native-net01
+branch=net-foundation-0.1
+
+## Done
+- NativeHpkeEndpoint::seal_vmail_envelope / open_vmail_envelope (VML1 wire: enc in nonce||auth_tag[0..16])
+- svc_vmail accepts LOCAL_SEALED + TREATY_HPKE as opaque sealed; SMTP still E_NOSYS
+- Public key directory VMAIL_OP_SET/GET_HPKE_PK + /data/vmail/pubkeys.bin (pk only; sk never daemon-side)
+- v_shell: keygen/pubkey/peer-key/export-sk/import-sk/send-hpke/send-hpke-tls; read auto-detects mode
+- docs/MLS-SIDECAR-BOUNDARY.md + docs/PHASE-6.1-FEDERATION-ALIGN.md
+- veltrix-federation repo: unchanged
+
+## Evidence
+- cargo test -p veltrix-abi --target aarch64-apple-darwin: 10/10
+- cargo test -p veltrix-federation-sdk --target aarch64-apple-darwin: 8/8
+- ./scripts/test_vmail_hpke.sh: vmail_hpke_pass=20 vmail_hpke_fail=0 (dual-VM TLS+HPKE + same-host)
+- ./scripts/test_vmail.sh 1: RESULT=PASS (56 markers + persist + tamper + superblock)
+- QEMU aarch64 HVF only — not physical ARM64
+
+## Honest leftovers (still need human)
+- Group MLS: blocked (rayon/std); sidecar contract documented, not implemented in EL0
+- Phase 6.1 live identity directory sync / federation repo write: not authorized / not done
+- Aikido scan: requires user login / AIKIDO_API_KEY
+- Physical ARM64 hardware: not run

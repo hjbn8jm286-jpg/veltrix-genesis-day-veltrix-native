@@ -6,7 +6,7 @@
 //!  1. Service status & honest local-only boundary (`LOCAL_SEALED`, `network_online=0`).
 //!  2. VFS private namespace ACL isolation (`/data/vmail/*` denied to non-`svc_vmail` callers).
 //!  3. Mailbox registration (verifier-only), auth rejection on bad secret, and session enforcement.
-//!  4. Reserved network/cross-domain modes (`TREATY_HPKE_MLS`, `SMTP_TRANSPORT`) returning `E_NOSYS`.
+//!  4. SMTP remains `E_NOSYS`; Treaty HPKE opaque envelopes accepted for blind storage.
 //!  5. Client-side Encrypt-then-MAC sealing, blind daemon storage, sender-spoof rejection.
 //!  6. Cross-mailbox isolation (`carol` denied reading/deleting `bob`'s mail).
 //!  7. Authenticated decryption, wrong-key & 1-bit ciphertext tamper rejection, and delete.
@@ -202,11 +202,11 @@ pub extern "C" fn _start() -> ! {
         fail("plaintext_leak_in_cipher", 0);
     }
 
-    // Reserved mode checks (must honestly return E_NOSYS)
-    for reserved_mode in [VMAIL_MODE_TREATY_HPKE_MLS, VMAIL_MODE_SMTP_TRANSPORT] {
+    // SMTP remains reserved (E_NOSYS). Treaty HPKE is accepted as opaque sealed storage.
+    {
         let mut rbuf = [0u8; VmailEnvelopeHeader::SIZE + 16];
         let mut rhdr = VmailEnvelopeHeader::empty();
-        rhdr.security_mode = reserved_mode;
+        rhdr.security_mode = VMAIL_MODE_SMTP_TRANSPORT;
         rhdr.sender[..5].copy_from_slice(b"alice");
         rhdr.recipient[..3].copy_from_slice(b"bob");
         rhdr.cipher_len = 16;
@@ -219,7 +219,46 @@ pub extern "C" fn _start() -> ! {
             );
         }
         if vmail_send_envelope(vmail_ep, &rbuf).err() != Some(E_NOSYS) {
-            fail("reserved_mode_nosys", reserved_mode as i64);
+            fail("smtp_mode_nosys", VMAIL_MODE_SMTP_TRANSPORT as i64);
+        }
+    }
+    {
+        let mut rbuf = [0u8; VmailEnvelopeHeader::SIZE + 16];
+        let mut rhdr = VmailEnvelopeHeader::empty();
+        rhdr.magic = VMAIL_MAGIC;
+        rhdr.version = VMAIL_VERSION;
+        rhdr.security_mode = VMAIL_MODE_TREATY_HPKE_MLS;
+        rhdr.flags = VMAIL_FLAG_SEALED | VMAIL_FLAG_OFFLINE_LOCAL;
+        rhdr.sender[..5].copy_from_slice(b"alice");
+        rhdr.recipient[..3].copy_from_slice(b"bob");
+        rhdr.cipher_len = 16;
+        rhdr.envelope_crc32 = compute_envelope_crc32(&rhdr, &rbuf[VmailEnvelopeHeader::SIZE..]);
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                (&rhdr as *const VmailEnvelopeHeader) as *const u8,
+                rbuf.as_mut_ptr(),
+                VmailEnvelopeHeader::SIZE,
+            );
+        }
+        let treaty_id = match vmail_send_envelope(vmail_ep, &rbuf) {
+            Ok(id) => id,
+            Err(_) => fail("treaty_hpke_opaque_accept", VMAIL_MODE_TREATY_HPKE_MLS as i64),
+        };
+        // Do not leave the opaque probe on disk (cross-reboot persist expects msgs=1).
+        if vmail_logout(vmail_ep) != E_OK {
+            fail("treaty_probe_logout", 0);
+        }
+        if vmail_auth_box(vmail_ep, "bob", &bob_secret) != E_OK {
+            fail("treaty_probe_auth_bob", 0);
+        }
+        if vmail_delete(vmail_ep, treaty_id) != E_OK {
+            fail("treaty_probe_delete", treaty_id as i64);
+        }
+        if vmail_logout(vmail_ep) != E_OK {
+            fail("treaty_probe_relayout", 0);
+        }
+        if vmail_auth_box(vmail_ep, "alice", &alice_secret) != E_OK {
+            fail("treaty_probe_reauth_alice", 0);
         }
     }
 

@@ -5,8 +5,8 @@
 //! - Implements `VMAIL_MODE_LOCAL_SEALED`: client-side Encrypt-then-MAC (SHA256-CTR + HMAC-SHA256)
 //!   with domain-separated subkeys (`enc_key`, `mac_key`) and AAD binding all routing/mode metadata.
 //! - `svc_vmail` only verifies auth verifiers and envelope CRC32; it NEVER possesses decryption keys.
-//! - Network transport (`VMAIL_MODE_SMTP_TRANSPORT`) and cross-domain asymmetric E2E
-//!   (`VMAIL_MODE_TREATY_HPKE_MLS`) are explicitly RESERVED and not implemented here.
+//! - `VMAIL_MODE_TREATY_HPKE_MLS` sealing/opening lives in `veltrix-federation-sdk` (`NativeHpkeEndpoint`);
+//!   this module stays passphrase EtM only. SMTP transport remains reserved.
 
 use crate::{
     crc32, VmailEnvelopeHeader, E_INVAL, E_PERM, VMAIL_FLAG_OFFLINE_LOCAL, VMAIL_FLAG_SEALED,
