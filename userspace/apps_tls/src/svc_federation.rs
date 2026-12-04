@@ -115,6 +115,7 @@ struct FedDaemon {
     hpke_sk: [u8; 32],
     hpke_pk: [u8; 32],
     session_token: String,
+    mail_email: String,
 
     // Collections persisted to /data/fed/*
     contacts: Vec<ContactEntry>,
@@ -162,6 +163,7 @@ impl FedDaemon {
             hpke_sk: [0u8; 32],
             hpke_pk: [0u8; 32],
             session_token: String::new(),
+            mail_email: String::new(),
             contacts: Vec::new(),
             outbox: Vec::new(),
             inbox: Vec::new(),
@@ -272,6 +274,7 @@ impl FedDaemon {
         m.insert("hpke_sk".to_string(), JsonValue::Str(Base64::encode_string(&self.hpke_sk)));
         m.insert("hpke_pk".to_string(), JsonValue::Str(Base64::encode_string(&self.hpke_pk)));
         m.insert("session_token".to_string(), JsonValue::Str(self.session_token.clone()));
+        m.insert("mail_email".to_string(), JsonValue::Str(self.mail_email.clone()));
         m.insert("next_outbox_seq".to_string(), JsonValue::Int(self.next_outbox_seq as i64));
         m.insert("next_inbox_id".to_string(), JsonValue::Int(self.next_inbox_id as i64));
         m.insert("restarts".to_string(), JsonValue::Int(self.restarts as i64));
@@ -378,6 +381,9 @@ impl FedDaemon {
                     }
                     if let Some(tok) = json_str(&v, "session_token") {
                         self.session_token = tok.to_string();
+                    }
+                    if let Some(em) = json_str(&v, "mail_email") {
+                        self.mail_email = em.to_string();
                     }
                     if let Some(n) = json_int(&v, "next_outbox_seq") {
                         self.next_outbox_seq = (n as u32).max(1);
@@ -1202,11 +1208,12 @@ impl FedDaemon {
         let active_grants = self.grants.iter().filter(|g| g.used).count();
         let pending = self.outbox.iter().filter(|o| o.state == 0).count();
         format!(
-            "online={} bound={} auth_ok={} id={} domain={} treaty={} tls_ok={} tls_fail={} hpke_seal={} hpke_open={} hpke_fail={} shm_maps={} shm_unmaps={} outbox_pending={} outbox_sent={} offline_flushed={} inbox={} dedup={} auth_denies={} grants={} restarts={} sec=[LOCAL:OK,TLS:OK,HPKE_E2EE:OK,MLS_E2EE:E_NOSYS]\n",
+            "online={} bound={} auth_ok={} id={} mail={} domain={} treaty={} tls_ok={} tls_fail={} hpke_seal={} hpke_open={} hpke_fail={} shm_maps={} shm_unmaps={} outbox_pending={} outbox_sent={} offline_flushed={} inbox={} dedup={} auth_denies={} grants={} restarts={} sec=[LOCAL:OK,STANDARD_CLEAR:OK,STANDARD_TLS:OK,TLS:OK,HPKE_E2EE:OK,MLS_E2EE:E_NOSYS]\n",
             self.online as u8,
             self.bound as u8,
             self.auth_ok as u8,
             if self.identity_id.is_empty() { "-" } else { &self.identity_id },
+            if self.mail_email.is_empty() { "-" } else { &self.mail_email },
             if self.domain_id.is_empty() { "-" } else { &self.domain_id },
             if self.treaty_id.is_empty() { "-" } else { &self.treaty_id },
             self.tls_ok,
@@ -1225,6 +1232,389 @@ impl FedDaemon {
             active_grants,
             self.restarts,
         )
+    }
+
+    // ---- Phase 7 V-Mail Global Mail Ops (SMTP/IMAP/JMAP + Dual-System Smart Routing) ----
+
+    fn open_hpke_json(&mut self, env: &JsonValue) -> Option<(String, String)> {
+        let enc_b64 = json_str(env, "encapsulated_key")?;
+        let ct_b64 = json_str(env, "ciphertext")?;
+        let aad_b64 = json_str(env, "aad_b64").unwrap_or("");
+        let enc_vec = Base64::decode_vec(enc_b64).ok()?;
+        if enc_vec.len() != 32 {
+            self.hpke_open_fail = self.hpke_open_fail.saturating_add(1);
+            return None;
+        }
+        let mut enc = [0u8; 32];
+        enc.copy_from_slice(&enc_vec);
+        let ct = Base64::decode_vec(ct_b64).ok()?;
+        let aad = Base64::decode_vec(aad_b64).unwrap_or_default();
+        let sk = HpkeSecretKey(self.hpke_sk);
+        let boxed = HpkeSealedBox {
+            encapsulated_key: enc,
+            ciphertext: ct,
+        };
+        match NativeHpkeEndpoint::open(&sk, &aad, &boxed) {
+            Ok(pt) => {
+                self.hpke_open_ok = self.hpke_open_ok.saturating_add(1);
+                let pt_str = String::from_utf8(pt).unwrap_or_else(|_| String::from("<bin>"));
+                if let Some(rest) = pt_str.strip_prefix("Subject: ") {
+                    if let Some((s, b)) = rest.split_once("\n\n") {
+                        return Some((s.to_string(), b.to_string()));
+                    }
+                    return Some((rest.to_string(), String::new()));
+                }
+                Some((String::from("(hpke)"), pt_str))
+            }
+            Err(_) => {
+                self.hpke_open_fail = self.hpke_open_fail.saturating_add(1);
+                None
+            }
+        }
+    }
+
+    fn op_mail_bind(&mut self, req: &str) -> Result<String, i64> {
+        let mut it = req.splitn(2, '|');
+        let email = it.next().ok_or(E_INVAL)?.trim();
+        let pw = it.next().unwrap_or("-").trim();
+        if email.is_empty() || !email.contains('@') || pw.is_empty() {
+            return Err(E_INVAL);
+        }
+        if !self.bound || !self.auth_ok {
+            return Err(E_PERM);
+        }
+        let hpke_pk_b64 = Base64::encode_string(&self.hpke_pk);
+        let mut m = BTreeMap::new();
+        m.insert("account".to_string(), JsonValue::Str(email.to_string()));
+        m.insert("identity_id".to_string(), JsonValue::Str(self.identity_id.clone()));
+        m.insert("vault_hpke_pk".to_string(), JsonValue::Str(hpke_pk_b64));
+        m.insert("routing_policy".to_string(), JsonValue::Str("auto".to_string()));
+        if pw != "-" {
+            m.insert("account_password".to_string(), JsonValue::Str(pw.to_string()));
+        }
+        let body = JsonValue::Object(m).to_canonical_json();
+        let tok = self.session_token.clone();
+        let (st, resp) = self.tls_request("POST", "/v1/mail/bindings", Some(&tok), Some(&body))?;
+        if st == 401 || st == 403 {
+            return Err(E_PERM);
+        }
+        if st == 404 {
+            return Err(E_NOTFOUND);
+        }
+        if st != 200 {
+            return Err(E_IO);
+        }
+        let v = JsonValue::parse(&resp).map_err(|_| E_IO)?;
+        let acc = v.as_object().and_then(|o| o.get("account")).ok_or(E_IO)?;
+        let bound_addr = json_str(acc, "email_address").unwrap_or(email).to_string();
+        self.mail_email = bound_addr.clone();
+        self.save_state();
+        self.audit(LOG_LEVEL_INFO, "[svc:fed] vmail_global_bound");
+        Ok(format!("MAIL_BOUND|email={bound_addr}|id={}", self.identity_id))
+    }
+
+    fn op_mail_route(&mut self, req: &str) -> Result<String, i64> {
+        let mut parts = req.trim().split('|');
+        let to = parts.next().unwrap_or("").trim();
+        let policy = parts.next().unwrap_or("auto").trim();
+        let sec_req = parts.next().unwrap_or("").trim();
+        if to.is_empty() {
+            return Err(E_INVAL);
+        }
+        if sec_req.eq_ignore_ascii_case("mls") || sec_req.eq_ignore_ascii_case("FEDERATION MLS E2EE") {
+            return Err(E_NOSYS);
+        }
+        if !self.bound || !self.auth_ok {
+            return Err(E_PERM);
+        }
+        let mut path = format!("/v1/mail/resolve-route?to={}", url_encode(to));
+        if !policy.is_empty() {
+            path.push_str("&policy=");
+            path.push_str(&url_encode(policy));
+        }
+        if !sec_req.is_empty() {
+            path.push_str("&security=");
+            path.push_str(&url_encode(sec_req));
+        }
+        let tok = self.session_token.clone();
+        let (st, resp) = self.tls_request("GET", &path, Some(&tok), None)?;
+        if st == 401 || st == 403 {
+            self.auth_ok = false;
+            return Err(E_PERM);
+        }
+        if st != 200 {
+            return Err(E_IO);
+        }
+        let v = JsonValue::parse(&resp).map_err(|_| E_IO)?;
+        let route = v.as_object().and_then(|o| o.get("route")).ok_or(E_IO)?;
+        let avail = json_bool(route, "available").unwrap_or(false);
+        let chan = json_str(route, "channel").unwrap_or("unknown");
+        let sec = json_str(route, "security_level").unwrap_or("UNKNOWN");
+        let errno = json_str(route, "errno").unwrap_or("");
+        if !avail && errno == "E_NOSYS" {
+            return Err(E_NOSYS);
+        }
+        Ok(format!(
+            "ROUTE|sec={sec}|channel={chan}|available={avail}{}",
+            if errno.is_empty() {
+                String::new()
+            } else {
+                format!("|errno={errno}")
+            }
+        ))
+    }
+
+    fn op_mail_send(&mut self, req: &str) -> Result<String, i64> {
+        // Format: mode|to|subj|body (mode = auto | standard | hpke | mls)
+        let mut it = req.splitn(4, '|');
+        let mode = it.next().ok_or(E_INVAL)?.trim();
+        let to = it.next().ok_or(E_INVAL)?.trim();
+        let subj = it.next().ok_or(E_INVAL)?;
+        let body = it.next().ok_or(E_INVAL)?;
+
+        if mode.eq_ignore_ascii_case("mls") {
+            self.audit(LOG_LEVEL_WARN, "[svc:fed] mail_mls_enosys");
+            return Err(E_NOSYS);
+        }
+        if to.is_empty() || !self.bound || !self.auth_ok {
+            return Err(if to.is_empty() { E_INVAL } else { E_PERM });
+        }
+
+        let policy = match mode {
+            "standard" => "standard_only",
+            "hpke" => "federation_required",
+            _ => "auto",
+        };
+        let route_path = format!(
+            "/v1/mail/resolve-route?to={}&policy={}",
+            url_encode(to),
+            url_encode(policy)
+        );
+        let tok = self.session_token.clone();
+        let (rst, rresp) = self.tls_request("GET", &route_path, Some(&tok), None)?;
+        if rst == 401 || rst == 403 {
+            self.auth_ok = false;
+            return Err(E_PERM);
+        }
+        if rst != 200 {
+            return Err(E_IO);
+        }
+        let rv = JsonValue::parse(&rresp).map_err(|_| E_IO)?;
+        let route = rv.as_object().and_then(|o| o.get("route")).ok_or(E_IO)?;
+        if !json_bool(route, "available").unwrap_or(false) {
+            return Err(if json_str(route, "errno") == Some("E_NOSYS") {
+                E_NOSYS
+            } else {
+                E_PERM
+            });
+        }
+
+        let chan = json_str(route, "channel").unwrap_or("standard_smtp");
+        if chan == "federation_hpke_e2ee" {
+            let peer_id = json_str(route, "peer_identity_id").ok_or(E_IO)?;
+            let peer_pk_b64 = json_str(route, "peer_hpke_pk").ok_or(E_IO)?;
+            let pk = HpkePublicKey32::from_base64(peer_pk_b64).map_err(|_| E_IO)?;
+            let aad = format!("vf-mail/v1|{}|{}", self.identity_id, peer_id);
+            let plaintext = format!("Subject: {subj}\n\n{body}");
+            let boxed = NativeHpkeEndpoint::seal(
+                vos_fed_rng,
+                &pk,
+                aad.as_bytes(),
+                plaintext.as_bytes(),
+            )
+            .map_err(|_| E_IO)?;
+            self.hpke_seal_ok = self.hpke_seal_ok.saturating_add(1);
+
+            let mut env_m = BTreeMap::new();
+            env_m.insert(
+                "suite".to_string(),
+                JsonValue::Str("HPKE_X25519_HKDF_SHA256_CHACHA20POLY1305".to_string()),
+            );
+            env_m.insert(
+                "encapsulated_key".to_string(),
+                JsonValue::Str(Base64::encode_string(&boxed.encapsulated_key)),
+            );
+            env_m.insert(
+                "ciphertext".to_string(),
+                JsonValue::Str(Base64::encode_string(&boxed.ciphertext)),
+            );
+            env_m.insert(
+                "aad_b64".to_string(),
+                JsonValue::Str(Base64::encode_string(aad.as_bytes())),
+            );
+            let mut sm = BTreeMap::new();
+            sm.insert("to".to_string(), JsonValue::Array(vec![JsonValue::Str(to.to_string())]));
+            sm.insert("policy".to_string(), JsonValue::Str("federation_required".to_string()));
+            sm.insert("hpke_envelope".to_string(), JsonValue::Object(env_m));
+            let sbody = JsonValue::Object(sm).to_canonical_json();
+            let (st, sresp) = self.tls_request("POST", "/v1/mail/send", Some(&tok), Some(&sbody))?;
+            if st == 401 || st == 403 {
+                return Err(E_PERM);
+            }
+            if st != 200 {
+                return Err(E_IO);
+            }
+            let sv = JsonValue::parse(&sresp).map_err(|_| E_IO)?;
+            let fmid = json_str(&sv, "federation_message_id").unwrap_or("ok");
+            self.outbox_sent_total = self.outbox_sent_total.saturating_add(1);
+            self.save_state();
+            self.audit(LOG_LEVEL_INFO, "[svc:fed] mail_sent_hpke_e2ee");
+            return Ok(format!("SENT|FEDERATION HPKE E2EE|federation_treaty|id={fmid}"));
+        }
+
+        // Standard Email path (SMTP/TLS or CLEAR; server handles DKIM/SPF/DMARC & MX queue)
+        let mut sm = BTreeMap::new();
+        sm.insert("to".to_string(), JsonValue::Array(vec![JsonValue::Str(to.to_string())]));
+        sm.insert("subject".to_string(), JsonValue::Str(subj.to_string()));
+        sm.insert("text_body".to_string(), JsonValue::Str(body.to_string()));
+        sm.insert("policy".to_string(), JsonValue::Str("standard_only".to_string()));
+        sm.insert("deliver_immediately".to_string(), JsonValue::Bool(true));
+        let sbody = JsonValue::Object(sm).to_canonical_json();
+        let (st, sresp) = self.tls_request("POST", "/v1/mail/send", Some(&tok), Some(&sbody))?;
+        if st == 401 || st == 403 {
+            return Err(E_PERM);
+        }
+        if st == 404 {
+            return Err(E_NOTFOUND);
+        }
+        if st != 200 {
+            return Err(E_IO);
+        }
+        let sv = JsonValue::parse(&sresp).map_err(|_| E_IO)?;
+        let sec = json_str(&sv, "security_level").unwrap_or("STANDARD TLS");
+        let ch = json_str(&sv, "channel").unwrap_or("standard_smtp");
+        let sent_cnt = sv
+            .as_object()
+            .and_then(|o| o.get("delivery_summary"))
+            .and_then(|d| json_int(d, "sent"))
+            .unwrap_or(if ch == "standard_local" { 1 } else { 0 });
+        let mid = sv
+            .as_object()
+            .and_then(|o| o.get("sent_message"))
+            .and_then(|m| json_str(m, "msg_id"))
+            .unwrap_or("sent");
+        self.outbox_sent_total = self.outbox_sent_total.saturating_add(1);
+        self.save_state();
+        self.audit(LOG_LEVEL_INFO, "[svc:fed] mail_sent_standard");
+        Ok(format!("SENT|{sec}|{ch}|id={mid}|delivered={sent_cnt}"))
+    }
+
+    fn op_mail_inbox(&mut self, req: &str) -> Result<String, i64> {
+        if !self.bound || !self.auth_ok {
+            return Err(E_PERM);
+        }
+        let q = req.trim();
+        let path = if let Some(needle) = q.strip_prefix("q:") {
+            format!("/v1/mail/search?q={}&limit=10", url_encode(needle.trim()))
+        } else {
+            let mbox = if q.is_empty() { "INBOX" } else { q };
+            format!("/v1/mail/messages?mailbox={}&limit=10", url_encode(mbox))
+        };
+        let tok = self.session_token.clone();
+        let (st, resp) = self.tls_request("GET", &path, Some(&tok), None)?;
+        if st == 401 || st == 403 {
+            self.auth_ok = false;
+            return Err(E_PERM);
+        }
+        if st != 200 {
+            return Err(E_IO);
+        }
+        let v = JsonValue::parse(&resp).map_err(|_| E_IO)?;
+        let msgs = v
+            .as_object()
+            .and_then(|o| o.get("messages"))
+            .and_then(|m| m.as_array())
+            .map(|s| s.to_vec())
+            .unwrap_or_default();
+        let mut out = String::new();
+        for m in msgs {
+            let mid = json_str(&m, "msg_id").unwrap_or("-");
+            let sec = json_str(&m, "security_level").unwrap_or("UNKNOWN");
+            let tr = json_str(&m, "transport_protocol").unwrap_or("-");
+            let from = json_str(&m, "from_addr").unwrap_or("-");
+            let mut subj = json_str(&m, "subject").unwrap_or("").to_string();
+            let mut body_prev = json_str(&m, "text_body").unwrap_or("").to_string();
+            if sec == "FEDERATION HPKE E2EE" {
+                if let Some(env) = m.as_object().and_then(|o| o.get("hpke_envelope")) {
+                    if let Some((ds, db)) = self.open_hpke_json(env) {
+                        subj = ds;
+                        body_prev = db;
+                    }
+                }
+            }
+            let prev: String = body_prev.replace(['\r', '\n'], " ").chars().take(72).collect();
+            let line = format!("[{sec}] {mid} ({tr}) from={from} subj={subj} | {prev}\n");
+            if out.len() + line.len() >= FED_SHM_MAX - 64 {
+                break;
+            }
+            out.push_str(&line);
+        }
+        if out.is_empty() {
+            out.push_str("(empty)\n");
+        }
+        Ok(out)
+    }
+
+    fn op_mail_read(&mut self, req: &str) -> Result<String, i64> {
+        let mid = req.trim();
+        if mid.is_empty() {
+            return Err(E_INVAL);
+        }
+        if !self.bound || !self.auth_ok {
+            return Err(E_PERM);
+        }
+        let path = format!("/v1/mail/messages/{}", url_encode(mid));
+        let tok = self.session_token.clone();
+        let (st, resp) = self.tls_request("GET", &path, Some(&tok), None)?;
+        if st == 401 || st == 403 {
+            self.auth_ok = false;
+            return Err(E_PERM);
+        }
+        if st == 404 {
+            return Err(E_NOTFOUND);
+        }
+        if st != 200 {
+            return Err(E_IO);
+        }
+        let v = JsonValue::parse(&resp).map_err(|_| E_IO)?;
+        let m = v.as_object().and_then(|o| o.get("message")).ok_or(E_IO)?;
+        let sec = json_str(m, "security_level").unwrap_or("UNKNOWN");
+        let tr = json_str(m, "transport_protocol").unwrap_or("-");
+        let from = json_str(m, "from_addr").unwrap_or("-");
+        let mut subj = json_str(m, "subject").unwrap_or("").replace('\r', "");
+        let mut body = json_str(m, "text_body").unwrap_or("").replace('\r', "");
+        if sec == "FEDERATION HPKE E2EE" {
+            if let Some(env) = m.as_object().and_then(|o| o.get("hpke_envelope")) {
+                if let Some((ds, db)) = self.open_hpke_json(env) {
+                    subj = ds;
+                    body = db;
+                }
+            }
+        }
+        let spf = m
+            .as_object()
+            .and_then(|o| o.get("auth_results"))
+            .and_then(|a| a.as_object())
+            .and_then(|ao| ao.get("spf"))
+            .and_then(|s| json_str(s, "result"))
+            .unwrap_or("-");
+        let dkim = m
+            .as_object()
+            .and_then(|o| o.get("auth_results"))
+            .and_then(|a| a.as_object())
+            .and_then(|ao| ao.get("dkim"))
+            .and_then(|s| json_str(s, "result"))
+            .unwrap_or("-");
+        let dmarc = m
+            .as_object()
+            .and_then(|o| o.get("auth_results"))
+            .and_then(|a| a.as_object())
+            .and_then(|ao| ao.get("dmarc"))
+            .and_then(|s| json_str(s, "result"))
+            .unwrap_or("-");
+        Ok(format!(
+            "Security: [{sec}]\nTransport: {tr}\nAuth: spf={spf} dkim={dkim} dmarc={dmarc}\nFrom: {from}\nSubject: {subj}\n\n{body}\n"
+        ))
     }
 
     fn op_revoke_self(&mut self) -> Result<String, i64> {
@@ -1376,7 +1766,7 @@ impl FedDaemon {
                     false
                 }
             }
-            FED_OP_CONFIG | FED_OP_IDENTITY_BIND | FED_OP_REAUTH | FED_OP_REVOKE_SELF => {
+            FED_OP_CONFIG | FED_OP_IDENTITY_BIND | FED_OP_REAUTH | FED_OP_REVOKE_SELF | FED_OP_MAIL_BIND => {
                 self.check_cap(pid, FED_CAP_ADMIN, false)
             }
             FED_OP_CONTACT_UPSERT | FED_OP_CONTACT_SYNC => {
@@ -1390,9 +1780,11 @@ impl FedDaemon {
                     false
                 }
             }
-            FED_OP_SEND_HPKE => self.check_cap(pid, FED_CAP_SEND, true),
+            FED_OP_SEND_HPKE | FED_OP_MAIL_SEND => self.check_cap(pid, FED_CAP_SEND, true),
             FED_OP_FLUSH => self.check_cap(pid, FED_CAP_SEND, false),
-            FED_OP_POLL_INBOX | FED_OP_INBOX_SEARCH => self.check_cap(pid, FED_CAP_RECV, false),
+            FED_OP_POLL_INBOX | FED_OP_INBOX_SEARCH | FED_OP_MAIL_ROUTE | FED_OP_MAIL_INBOX | FED_OP_MAIL_READ => {
+                self.check_cap(pid, FED_CAP_RECV, false)
+            }
             _ => false,
         };
         if !allowed {
@@ -1435,6 +1827,11 @@ impl FedDaemon {
                 String::from("REAUTH_OK")
             }),
             FED_OP_REVOKE_SELF => self.op_revoke_self(),
+            FED_OP_MAIL_BIND => self.op_mail_bind(req_str),
+            FED_OP_MAIL_ROUTE => self.op_mail_route(req_str),
+            FED_OP_MAIL_SEND => self.op_mail_send(req_str),
+            FED_OP_MAIL_INBOX => self.op_mail_inbox(req_str),
+            FED_OP_MAIL_READ => self.op_mail_read(req_str),
             _ => Err(E_NOSYS),
         };
 
@@ -1492,6 +1889,22 @@ fn parse_ipv4(s: &str) -> Option<[u8; 4]> {
         i += 1;
     }
     if i == 4 { Some(out) } else { None }
+}
+
+fn url_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for &b in s.as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            let hi = b >> 4;
+            let lo = b & 0x0F;
+            out.push('%');
+            out.push(char::from_digit(hi as u32, 16).unwrap_or('0').to_ascii_uppercase());
+            out.push(char::from_digit(lo as u32, 16).unwrap_or('0').to_ascii_uppercase());
+        }
+    }
+    out
 }
 
 #[no_mangle]

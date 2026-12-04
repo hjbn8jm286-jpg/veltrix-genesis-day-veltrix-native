@@ -81,14 +81,28 @@ def wait_port(host: str, port: int, timeout: float = 10.0) -> None:
 def gen_https_certs(d: Path) -> tuple[Path, Path, Path]:
     ca_key = d / "ca.key"
     ca_crt = d / "ca.crt"
+    ca_ext = d / "ca.ext"
     srv_key = d / "srv.key"
     srv_csr = d / "srv.csr"
     srv_crt = d / "srv.crt"
     ext = d / "srv.ext"
+    ca_ext.write_text(
+        "[v3_ca]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\nsubjectKeyIdentifier=hash\n",
+        encoding="utf-8",
+    )
+    ext.write_text(
+        "basicConstraints=critical,CA:FALSE\n"
+        "keyUsage=critical,digitalSignature,keyEncipherment\n"
+        "extendedKeyUsage=serverAuth\n"
+        "subjectKeyIdentifier=hash\n"
+        "authorityKeyIdentifier=keyid,issuer\n"
+        "subjectAltName=DNS:localhost,IP:127.0.0.1\n",
+        encoding="utf-8",
+    )
     subprocess.run(["openssl", "genrsa", "-out", str(ca_key), "2048"], check=True, capture_output=True)
     subprocess.run(
         ["openssl", "req", "-x509", "-new", "-nodes", "-key", str(ca_key), "-sha256", "-days", "7",
-         "-subj", "/CN=Veltrix-P61-CA", "-out", str(ca_crt)],
+         "-subj", "/CN=Veltrix-P61-CA", "-config", str(ca_ext), "-extensions", "v3_ca", "-out", str(ca_crt)],
         check=True, capture_output=True,
     )
     subprocess.run(["openssl", "genrsa", "-out", str(srv_key), "2048"], check=True, capture_output=True)
@@ -96,7 +110,6 @@ def gen_https_certs(d: Path) -> tuple[Path, Path, Path]:
         ["openssl", "req", "-new", "-key", str(srv_key), "-subj", "/CN=127.0.0.1", "-out", str(srv_csr)],
         check=True, capture_output=True,
     )
-    ext.write_text("subjectAltName=DNS:localhost,IP:127.0.0.1\n", encoding="utf-8")
     subprocess.run(
         ["openssl", "x509", "-req", "-in", str(srv_csr), "-CA", str(ca_crt), "-CAkey", str(ca_key),
          "-CAcreateserial", "-out", str(srv_crt), "-days", "7", "-sha256", "-extfile", str(ext)],

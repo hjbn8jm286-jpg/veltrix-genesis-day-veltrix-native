@@ -812,6 +812,12 @@ pub const FED_OP_STATS: u64 = 12;           // SHM(RW) -> detailed zero-leak & p
 pub const FED_OP_CONTACT_LIST: u64 = 13;    // SHM(RW) -> contact list text (DIR|RECV|SEND|ADMIN)
 pub const FED_OP_REVOKE_SELF: u64 = 14;     // SHM(RW) -> revoke bound identity on Federation (ADMIN)
 pub const FED_OP_CLAIM_ADMIN: u64 = 15;     // one-time admin bootstrap claim (first caller or v_shell)
+// ---- Phase 7 V-Mail Global Mail ops over Federation TLS 1.3 ----
+pub const FED_OP_MAIL_BIND: u64 = 16;       // SHM(RW: "email|pw_or_dash" -> "MAIL_BOUND|...") (ADMIN)
+pub const FED_OP_MAIL_ROUTE: u64 = 17;      // SHM(RW: "to[|policy[|sec]]" -> "ROUTE|...") (RECV)
+pub const FED_OP_MAIL_SEND: u64 = 18;       // SHM(RW: "mode|to|subj|body" -> "SENT|...") (SEND)
+pub const FED_OP_MAIL_INBOX: u64 = 19;      // SHM(RW: "[mailbox|q:...]" -> unified inbox lines) (RECV)
+pub const FED_OP_MAIL_READ: u64 = 20;       // SHM(RW: "msg_id" -> full decrypted/verified email) (RECV)
 
 /// Per-application Federation capability bitmask (default-deny).
 pub const FED_CAP_STATUS: u32 = 1 << 0;
@@ -827,6 +833,8 @@ pub const FED_SEC_LOCAL: u8 = 1;      // LOCAL (local sealed mailbox)
 pub const FED_SEC_TLS: u8 = 2;        // TLS (TLS 1.3 transport only)
 pub const FED_SEC_HPKE_E2EE: u8 = 3;  // HPKE E2EE (RFC 9180 X25519/HKDF-SHA256/ChaCha20Poly1305)
 pub const FED_SEC_MLS_E2EE: u8 = 4;   // MLS E2EE (UNAVAILABLE / E_NOSYS on VOS EL0)
+pub const FED_SEC_STD_CLEAR: u8 = 5;  // STANDARD CLEAR (unencrypted SMTP/IMAP)
+pub const FED_SEC_STD_TLS: u8 = 6;    // STANDARD TLS (STARTTLS/TLS + SPF/DKIM/DMARC)
 
 pub const FED_SHM_MAX: usize = 16384;
 
