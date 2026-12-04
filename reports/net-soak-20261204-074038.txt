@@ -1,0 +1,21 @@
+VOS >=30-minute dual-VM network stability soak. Virtual QEMU virt/HVF only, not physical ARM64.
+soak_loop_s=2728 total_wall_s=2747 requested_s=1830
+udp_ok=637 udp_fail=0 tcp_ok=127 tcp_fail=0
+conc_ok=4 conc_fail=0 vmail_tls_ok=4 vmail_tls_fail=0 sdk_ok=5 sdk_fail=0
+sock_leak_events=0 pmm_leak=0 shm_leaks=0 secret_leak=0 panic_markers=0
+pmm_free_pages_A_start=128616 pmm_free_pages_A_end=128616
+pmm_free_pages_B_start=128616 pmm_free_pages_B_end=128616
+--- Memory Timeline (t_s, (freeA, totA, shmObjA), (freeB, totB, shmObjB)) ---
+(0, (128616, 130816, 0), (128616, 130816, 0))
+(300, (128616, 130816, 0), (128616, 130816, 0))
+(600, (128616, 130816, 0), (128616, 130816, 0))
+(901, (128616, 130816, 0), (128616, 130816, 0))
+(1294, (128616, 130816, 0), (128616, 130816, 0))
+(2727, (128616, 130816, 0), (128616, 130816, 0))
+--- NetStats Timeline (t_s, nstatsA, nstatsB) ---
+(0, {'socks': 1, 'waiters': 0, 'tcp_tx': 23, 'tcp_rx': 23, 'retrans': 0, 'bad': 1}, {'socks': 1, 'waiters': 0, 'tcp_tx': 23, 'tcp_rx': 23, 'retrans': 0, 'bad': 1})
+(300, {'socks': 2, 'waiters': 1, 'tcp_tx': 179, 'tcp_rx': 218, 'retrans': 0, 'bad': 1}, {'socks': 2, 'waiters': 1, 'tcp_tx': 218, 'tcp_rx': 179, 'retrans': 0, 'bad': 1})
+(600, {'socks': 2, 'waiters': 1, 'tcp_tx': 331, 'tcp_rx': 408, 'retrans': 0, 'bad': 1}, {'socks': 2, 'waiters': 0, 'tcp_tx': 408, 'tcp_rx': 331, 'retrans': 0, 'bad': 1})
+(901, {'socks': 2, 'waiters': 1, 'tcp_tx': 494, 'tcp_rx': 608, 'retrans': 0, 'bad': 1}, {'socks': 2, 'waiters': 1, 'tcp_tx': 608, 'tcp_rx': 494, 'retrans': 0, 'bad': 1})
+(1294, {'socks': 2, 'waiters': 1, 'tcp_tx': 538, 'tcp_rx': 663, 'retrans': 0, 'bad': 1}, {'socks': 2, 'waiters': 1, 'tcp_tx': 663, 'tcp_rx': 538, 'retrans': 0, 'bad': 1})
+(2727, {'socks': 1, 'waiters': 1, 'tcp_tx': 585, 'tcp_rx': 720, 'retrans': 0, 'bad': 1}, {'socks': 1, 'waiters': 1, 'tcp_tx': 720, 'tcp_rx': 585, 'retrans': 0, 'bad': 1})
