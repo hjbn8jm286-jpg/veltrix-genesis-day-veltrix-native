@@ -29,7 +29,12 @@ import urllib.request
 from pathlib import Path
 
 VOS_ROOT = Path(__file__).resolve().parent.parent
-FED_ROOT = Path("/Users/dangzihao/Veltrix-Phase61/veltrix-federation-phase61")
+FED_ROOT = Path(os.environ.get(
+    "VF_FED_ROOT",
+    str(VOS_ROOT.parent / "veltrix-federation"
+        if (VOS_ROOT.parent / "veltrix-federation").is_dir()
+        else "/Users/dangzihao/Veltrix-Phase61/veltrix-federation-phase61"),
+))
 NATS_BIN = Path("/Users/dangzihao/.local/bin/nats-server")
 SIDECAR_BIN = FED_ROOT / "vault-sidecar/target/release/vault-sidecar"
 TLS_GW_BIN = VOS_ROOT / "target/aarch64-apple-darwin/release/examples/tls13_gateway"
