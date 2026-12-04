@@ -49,6 +49,15 @@ pub const SYS_NET_RESET: u64 = 59;
 pub const SYS_GETRANDOM: u64 = 60;
 pub const SYS_RNG_INFO: u64 = 61;
 
+// ---- Genesis Day 0.2.0: Display, VirtIO-Input, Hardware RTC, PSCI Power & GUI TTY ----
+pub const SYS_FB_INFO: u64 = 62;
+pub const SYS_FB_MAP: u64 = 63;
+pub const SYS_FB_FLUSH: u64 = 64;
+pub const SYS_INPUT_POLL: u64 = 65;
+pub const SYS_RTC_READ: u64 = 66;
+pub const SYS_POWER: u64 = 67;
+pub const SYS_TTY_CTL: u64 = 68;
+
 // ---- Standard negative errno values ----
 pub const E_OK: i64 = 0;
 pub const E_NOSYS: i64 = -1;
@@ -82,6 +91,8 @@ pub const RIGHT_PROC_SPAWN: u32 = 1 << 10;
 pub const RIGHT_PROC_MANAGE: u32 = 1 << 11;
 pub const RIGHT_NET_RX: u32 = 1 << 12;
 pub const RIGHT_NET_TX: u32 = 1 << 13;
+pub const RIGHT_DISPLAY: u32 = 1 << 14;
+pub const RIGHT_POWER: u32 = 1 << 15;
 
 pub const RIGHT_ALL: u32 = RIGHT_SEND
     | RIGHT_RECV
@@ -96,7 +107,9 @@ pub const RIGHT_ALL: u32 = RIGHT_SEND
     | RIGHT_PROC_SPAWN
     | RIGHT_PROC_MANAGE
     | RIGHT_NET_RX
-    | RIGHT_NET_TX;
+    | RIGHT_NET_TX
+    | RIGHT_DISPLAY
+    | RIGHT_POWER;
 
 pub const CAP_NONE: u32 = u32::MAX;
 
@@ -111,6 +124,8 @@ pub const SPAWN_GRANT_CONSOLE: u64 = 1 << 2;
 pub const SPAWN_GRANT_BLK0_RO: u64 = 1 << 3;
 pub const SPAWN_GRANT_BLK1_RW: u64 = 1 << 4;
 pub const SPAWN_GRANT_NET0: u64 = 1 << 5;
+pub const SPAWN_GRANT_DISPLAY: u64 = 1 << 6;
+pub const SPAWN_GRANT_POWER: u64 = 1 << 7;
 
 // ---- SYS_SYSINFO kinds ----
 pub const SYSINFO_MEM: u64 = 1;
@@ -881,6 +896,316 @@ pub fn vfs_path_is_fed_private(path: &[u8]) -> bool {
     };
     p == b"/data/fed" || (p.len() > 10 && &p[..10] == b"/data/fed/")
 }
+
+// ---- Genesis Day 0.2.0: Display, Input, Power, TTY & Native Window Manager ABI ----
+pub const FB_FMT_NONE: u32 = 0;
+pub const FB_FMT_RGBX8888: u32 = 1;
+pub const FB_FMT_BGRX8888: u32 = 2;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct FbInfo {
+    pub width: u32,
+    pub height: u32,
+    pub stride_pixels: u32,
+    pub pixel_format: u32,
+    pub size_bytes: u64,
+    pub mapped_va: u64,
+}
+
+impl FbInfo {
+    pub const fn empty() -> Self {
+        Self {
+            width: 0,
+            height: 0,
+            stride_pixels: 0,
+            pixel_format: FB_FMT_NONE,
+            size_bytes: 0,
+            mapped_va: 0,
+        }
+    }
+}
+
+pub const INPUT_DEV_UNKNOWN: u16 = 0;
+pub const INPUT_DEV_KEYBOARD: u16 = 1;
+pub const INPUT_DEV_TABLET: u16 = 2;
+pub const INPUT_DEV_MOUSE: u16 = 3;
+
+pub const EV_SYN: u16 = 0x00;
+pub const EV_KEY: u16 = 0x01;
+pub const EV_REL: u16 = 0x02;
+pub const EV_ABS: u16 = 0x03;
+
+pub const REL_X: u16 = 0x00;
+pub const REL_Y: u16 = 0x01;
+pub const ABS_X: u16 = 0x00;
+pub const ABS_Y: u16 = 0x01;
+pub const BTN_LEFT: u16 = 0x110;
+pub const BTN_RIGHT: u16 = 0x111;
+pub const BTN_MIDDLE: u16 = 0x112;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct InputEvent {
+    pub dev_kind: u16,
+    pub ev_type: u16,
+    pub code: u16,
+    pub _pad: u16,
+    pub value: i32,
+    pub timestamp_ms: u64,
+}
+
+impl InputEvent {
+    pub const fn empty() -> Self {
+        Self {
+            dev_kind: INPUT_DEV_UNKNOWN,
+            ev_type: 0,
+            code: 0,
+            _pad: 0,
+            value: 0,
+            timestamp_ms: 0,
+        }
+    }
+}
+
+pub const POWER_OP_SHUTDOWN: u64 = 1;
+pub const POWER_OP_REBOOT: u64 = 2;
+
+pub const TTY_OP_ATTACH: u64 = 1;
+pub const TTY_OP_READ_OUT: u64 = 2;
+pub const TTY_OP_WRITE_IN: u64 = 3;
+pub const TTY_OP_DETACH: u64 = 4;
+
+/// Native EL0 Window Manager / Compositor IPC service (`"veltrix.wm"`).
+pub const WM_SVC_NAME: &str = "veltrix.wm";
+pub const WM_OP_CREATE_WIN: u64 = 1; // data=[w:u32,h:u32,flags:u32,tlen:u32,title[..32]], cap=SHM(R) -> [win_id:u32]
+pub const WM_OP_PRESENT: u64 = 2;    // data=[win_id:u32,x:u32,y:u32,w:u32,h:u32] -> E_OK
+pub const WM_OP_POLL_EVENT: u64 = 3; // data=[win_id:u32] -> [kind:u32, a:i32, b:i32, c:u32, d:u32]
+pub const WM_OP_CLOSE_WIN: u64 = 4;  // data=[win_id:u32] -> E_OK
+pub const WM_OP_LAUNCH_APP: u64 = 5; // data=[path...] -> E_OK
+
+pub const WM_EVT_NONE: u32 = 0;
+pub const WM_EVT_KEY: u32 = 1;        // a=ascii_or_keycode, b=pressed(1)/released(0), c=evdev_code, d=mods
+pub const WM_EVT_MOUSE_DOWN: u32 = 2; // a=local_x, b=local_y, c=button
+pub const WM_EVT_MOUSE_UP: u32 = 3;   // a=local_x, b=local_y, c=button
+pub const WM_EVT_MOUSE_MOVE: u32 = 4; // a=local_x, b=local_y
+pub const WM_EVT_CLOSE_REQ: u32 = 5;  // user clicked window close button
+
+// ---- VTX Genesis 0.0.1 native EL0 service protocol (userspace service "veltrix.vtx") ----
+// Strictly isolated test quota exchange & double-entry integer ledger (live_market_enabled = 0).
+
+pub const VTX_SERVICE_NAME: &str = "veltrix.vtx";
+pub const VTX_VERSION_STR: &str = "0.0.1";
+pub const VTX_ENV_ISOLATED_TEST: &str = "VTX-TEST-ISOLATED";
+
+pub const VTX_OP_STATUS: u64 = 1;
+pub const VTX_OP_AUTH: u64 = 2;
+pub const VTX_OP_LOGOUT: u64 = 3;
+pub const VTX_OP_WHOAMI: u64 = 4;
+pub const VTX_OP_CREATE_ACCOUNT: u64 = 5;
+pub const VTX_OP_REGISTER_ASSET: u64 = 6;
+pub const VTX_OP_MINT: u64 = 7;
+pub const VTX_OP_BALANCE: u64 = 8;
+pub const VTX_OP_TRANSFER: u64 = 9;
+pub const VTX_OP_FREEZE: u64 = 10;
+pub const VTX_OP_UNFREEZE: u64 = 11;
+pub const VTX_OP_CONSUME: u64 = 12;
+pub const VTX_OP_BURN: u64 = 13;
+pub const VTX_OP_VERIFY: u64 = 14;
+pub const VTX_OP_AUDIT_GET: u64 = 15;
+pub const VTX_OP_ASSET_INFO: u64 = 16;
+
+/// VTX error codes (negative i64, distinct from generic kernel errnos via -100..-127).
+pub const VTX_ERR_UNAUTH: i64 = -101;
+pub const VTX_ERR_FORBIDDEN_ASSET: i64 = -102;
+pub const VTX_ERR_INSUFFICIENT: i64 = -103;
+pub const VTX_ERR_IDEM_CONFLICT: i64 = -104;
+pub const VTX_ERR_OVERFLOW: i64 = -105;
+pub const VTX_ERR_SUPPLY_CAP: i64 = -106;
+pub const VTX_ERR_CONSERVATION: i64 = -107;
+pub const VTX_ERR_AUDIT_BROKEN: i64 = -108;
+pub const VTX_ERR_NOT_FOUND: i64 = -109;
+pub const VTX_ERR_EXISTS: i64 = -110;
+pub const VTX_ERR_INVALID: i64 = -111;
+pub const VTX_ERR_CAPACITY: i64 = -112;
+pub const VTX_ERR_SUSPENDED: i64 = -113;
+pub const VTX_ERR_STORAGE: i64 = -114;
+
+pub const VTX_ROLE_ISSUER_ADMIN: u8 = 1;
+pub const VTX_ROLE_STANDARD: u8 = 2;
+pub const VTX_ROLE_AUDITOR: u8 = 3;
+pub const VTX_ROLE_SUSPENDED: u8 = 4;
+
+pub const VTX_ASSET_FLAG_ISOLATED_TEST: u32 = 1 << 0;
+pub const VTX_ASSET_FLAG_REAL_FUNDS: u32 = 1 << 1;
+pub const VTX_ASSET_FLAG_THIRD_PARTY_SUB: u32 = 1 << 2;
+
+pub const VTX_MAX_CODE_LEN: usize = 24;
+pub const VTX_MAX_SYMBOL_LEN: usize = 16;
+pub const VTX_MAX_UNIT_LEN: usize = 16;
+pub const VTX_MAX_TOKEN_LEN: usize = 48;
+pub const VTX_MAX_IDEM_LEN: usize = 32;
+
+/// True when `path` targets the VTX private ledger storage namespace (`/data/vtx` or `/data/vtx/...`).
+pub fn vfs_path_is_vtx_private(path: &[u8]) -> bool {
+    path == b"/data/vtx"
+        || path == b"/data/vtx/"
+        || (path.len() >= 10 && &path[0..10] == b"/data/vtx/")
+}
+
+/// Live status summary returned inline by `VTX_OP_STATUS` (48 bytes, fits in `IpcMsg.data`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct VtxServiceStatus {
+    pub account_count: u32,
+    pub asset_count: u32,
+    pub wallet_count: u32,
+    pub tx_count: u32,
+    pub audit_seq: u64,
+    pub snapshot_gen: u64,
+    pub owner_pid: u32,
+    pub storage_ok: u32,
+    pub isolated_test_only: u32,
+    pub live_market_enabled: u32,
+}
+
+impl VtxServiceStatus {
+    pub const SIZE: usize = core::mem::size_of::<Self>();
+
+    pub const fn empty() -> Self {
+        Self {
+            account_count: 0,
+            asset_count: 0,
+            wallet_count: 0,
+            tx_count: 0,
+            audit_seq: 0,
+            snapshot_gen: 0,
+            owner_pid: 0,
+            storage_ok: 0,
+            isolated_test_only: 1,
+            live_market_enabled: 0,
+        }
+    }
+}
+
+/// Unified fixed-size V-SHM request envelope for `"veltrix.vtx"` IPC operations (256 bytes).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VtxIpcReq {
+    pub op: u32,
+    pub flags: u32,
+    pub role: u8,
+    pub _pad0: [u8; 3],
+    pub code_len: u32,
+    pub code: [u8; VTX_MAX_CODE_LEN],
+    pub target_len: u32,
+    pub target: [u8; VTX_MAX_CODE_LEN],
+    pub symbol_len: u32,
+    pub symbol: [u8; VTX_MAX_SYMBOL_LEN],
+    pub unit_len: u32,
+    pub unit: [u8; VTX_MAX_UNIT_LEN],
+    pub token_len: u32,
+    pub token: [u8; VTX_MAX_TOKEN_LEN],
+    pub idem_len: u32,
+    pub idem: [u8; VTX_MAX_IDEM_LEN],
+    pub amount: u64,
+    pub aux_u64: u64,
+}
+
+impl VtxIpcReq {
+    pub const SIZE: usize = core::mem::size_of::<Self>();
+
+    pub const fn empty() -> Self {
+        Self {
+            op: 0,
+            flags: 0,
+            role: 0,
+            _pad0: [0; 3],
+            code_len: 0,
+            code: [0; VTX_MAX_CODE_LEN],
+            target_len: 0,
+            target: [0; VTX_MAX_CODE_LEN],
+            symbol_len: 0,
+            symbol: [0; VTX_MAX_SYMBOL_LEN],
+            unit_len: 0,
+            unit: [0; VTX_MAX_UNIT_LEN],
+            token_len: 0,
+            token: [0; VTX_MAX_TOKEN_LEN],
+            idem_len: 0,
+            idem: [0; VTX_MAX_IDEM_LEN],
+            amount: 0,
+            aux_u64: 0,
+        }
+    }
+}
+
+/// Unified fixed-size V-SHM response envelope from `"veltrix.vtx"` (192 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct VtxIpcResp {
+    pub status: i64,
+    pub tx_id: u64,
+    pub audit_seq: u64,
+    pub account_id: u64,
+    pub asset_id: u32,
+    pub replayed: u32,
+    pub available: u64,
+    pub frozen: u64,
+    pub total: u64,
+    pub minted: u64,
+    pub burned: u64,
+    pub consumed: u64,
+    pub circulating: u64,
+    pub max_supply: u64,
+    pub op_code: u32,
+    pub outcome: u32,
+    pub actor_id: u64,
+    pub from_id: u64,
+    pub to_id: u64,
+    pub amount: u64,
+    pub timestamp_ms: u64,
+    pub hash_prefix: [u8; 16],
+    pub code_len: u32,
+    pub role: u8,
+    pub _pad: [u8; 3],
+    pub code: [u8; VTX_MAX_CODE_LEN],
+}
+
+impl VtxIpcResp {
+    pub const SIZE: usize = core::mem::size_of::<Self>();
+
+    pub const fn empty() -> Self {
+        Self {
+            status: 0,
+            tx_id: 0,
+            audit_seq: 0,
+            account_id: 0,
+            asset_id: 0,
+            replayed: 0,
+            available: 0,
+            frozen: 0,
+            total: 0,
+            minted: 0,
+            burned: 0,
+            consumed: 0,
+            circulating: 0,
+            max_supply: 0,
+            op_code: 0,
+            outcome: 0,
+            actor_id: 0,
+            from_id: 0,
+            to_id: 0,
+            amount: 0,
+            timestamp_ms: 0,
+            hash_prefix: [0; 16],
+            code_len: 0,
+            role: 0,
+            _pad: [0; 3],
+            code: [0; VTX_MAX_CODE_LEN],
+        }
+    }
+}
+
 
 
 

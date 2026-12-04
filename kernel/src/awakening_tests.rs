@@ -14,8 +14,8 @@
 use crate::foundation_tests::{spawn_disk_elf, ELF_SVC_VFS, ELF_V_INIT};
 use veltrix_abi::*;
 use veltrix_nexus::{
-    grant_block_device, grant_console_authority, grant_net_device, grant_proc_authority,
-    grant_service_authority, shm_live_counts,
+    grant_block_device, grant_console_authority, grant_display_authority, grant_net_device,
+    grant_power_authority, grant_proc_authority, grant_service_authority, shm_live_counts,
 };
 use veltrix_pmm::PhysAllocator;
 use veltrix_sched::{kill_process, poll_process_exit, reap_dead, sleep_ms, spawn_user_elf};
@@ -111,10 +111,40 @@ pub fn run_awakening_suite() -> bool {
             None
         };
         sleep_ms(120);
+
+        #[cfg(feature = "genesis_day")]
+        {
+            if veltrix_display::framebuffer().is_some() {
+                if let Some(dpid) = spawn_disk_elf(
+                    "/bin/v_desktop",
+                    "v_desktop",
+                    RIGHT_SVC_REGISTER | RIGHT_SVC_LOOKUP,
+                    true,
+                ) {
+                    let _ = grant_display_authority(dpid);
+                    let _ = grant_power_authority(dpid);
+                    let mut waited = 0u64;
+                    while !veltrix_uart::tty_is_enabled() && waited < 2500 {
+                        sleep_ms(20);
+                        waited += 20;
+                    }
+                    veltrix_uart::print("[genesis] Veltrix Shell Native compositor online\r\n");
+                } else {
+                    veltrix_uart::print("[genesis] WARN: failed to spawn /bin/v_desktop\r\n");
+                }
+            } else {
+                veltrix_uart::print("[genesis] no GOP framebuffer; running serial recovery V-Shell\r\n");
+            }
+            veltrix_uart::print("[genesis] GENESIS_DAY_READY\r\n");
+        }
+
+        #[cfg(not(feature = "genesis_day"))]
         veltrix_uart::print("[awakening] Interactive Veltrix OS Alpha ready — launching V-Shell\r\n");
+
         let _ = (pmm_start, vfs_pid, init_pid, log_pid, net_pid, vmail_net_pid);
         loop {
             if let Some(spid) = spawn_disk_elf("/bin/v_shell", "v_shell", RIGHT_SVC_LOOKUP, true) {
+                let _ = grant_power_authority(spid);
                 let _ = wait_proc(spid, u64::MAX / 2);
                 reap_dead();
                 veltrix_uart::print("[awakening] V-Shell exited, respawning...\r\n");

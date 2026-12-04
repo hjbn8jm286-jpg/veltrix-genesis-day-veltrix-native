@@ -23,6 +23,8 @@ nexus = ["life"]
 foundation = ["nexus"]
 # Awakening 0.1.0 Alpha: full shell, pkg manager, persistent config, VirtIO-net TCP/IP, syslog & SDK.
 awakening = ["foundation"]
+# Genesis Day 0.2.0: Native graphical desktop compositor + GUI Terminal + native flagship apps + serial recovery.
+genesis_day = ["awakening", "interactive"]
 # Long-running 1-hour comprehensive stability stress loop (runs after FOUNDATION_READY).
 stability_1h = ["foundation"]
 # Interactive shell mode: skips auto-exit and leaves live V-Shell running on serial console.
@@ -47,3 +49,4 @@ veltrix-syscall = { path = "../crates/syscall" }
 veltrix-nexus = { path = "../crates/nexus" }
 veltrix-virtio = { path = "../crates/virtio" }
 veltrix-rng = { path = "../crates/rng" }
+veltrix-display = { path = "../crates/display" }

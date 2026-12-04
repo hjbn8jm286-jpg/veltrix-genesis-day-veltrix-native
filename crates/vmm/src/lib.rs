@@ -14,6 +14,7 @@ const PTE_TABLE: u64 = 1 << 1; // Table at L0-L2; Page at L3
 const PTE_BLOCK: u64 = 0; // Block at L1-L2 when VALID=1, bit1=0
 const PTE_ATTR_DEV: u64 = 0 << 2;
 const PTE_ATTR_MEM: u64 = 1 << 2;
+const PTE_ATTR_MEM_NC: u64 = 2 << 2;
 const PTE_AP_EL1_RW: u64 = 0b00 << 6; // EL1 RW, EL0 no access
 const PTE_AP_EL0_RW: u64 = 0b01 << 6; // EL1 RW, EL0 RW
 const PTE_AP_EL0_RO: u64 = 0b11 << 6; // EL1 RO, EL0 RO
@@ -30,6 +31,10 @@ pub const USER_VA_MIN: usize = 0x0000_0000_0001_0000;
 pub const USER_VA_LOW_MAX: usize = 0x0000_0000_07FF_0000;
 pub const USER_VA_HIGH_MIN: usize = 0x0000_0000_1000_0000;
 pub const USER_VA_HIGH_MAX: usize = 0x0000_0000_3FFF_0000;
+
+/// Dedicated capability-gated framebuffer VA window inside USER_VA_HIGH (disjoint from V-SHM).
+pub const USER_FB_BASE: usize = 0x0000_0000_1800_0000;
+pub const USER_FB_END: usize = 0x0000_0000_1C00_0000;
 
 /// Auto-allocation window for V-SHM mappings inside each user AddressSpace.
 pub const USER_SHM_BASE: usize = 0x0000_0000_2000_0000;
@@ -118,7 +123,8 @@ pub unsafe fn init_identity(ram_start: usize, ram_end: usize) -> Result<(), ()> 
     NOACCESS_VA = 0x0000_0001_0000_0000;
 
     veltrix_uart::print("[vmm] enabling MMU\r\n");
-    let mair: u64 = 0x00 | (0xff << 8); // Attr0 Device-nGnRnE, Attr1 Normal WB
+    // Attr0=Device-nGnRnE (0x00), Attr1=Normal-WB (0xff), Attr2=Normal-NC (0x44)
+    let mair: u64 = 0x00 | (0xff << 8) | (0x44 << 16);
     asm!("msr mair_el1, {0}", in(reg) mair);
     // T0SZ=16 -> 48-bit VA (4-level walk); TG0=4K; WB; InnerSH; IPS=40; EPD1=1.
     let tcr = 16u64
@@ -153,6 +159,21 @@ pub unsafe fn init_identity(ram_start: usize, ram_end: usize) -> Result<(), ()> 
 
 pub fn kernel_ttbr0() -> u64 {
     unsafe { ROOT_TABLE as u64 }
+}
+
+/// Ensure a physical RAM/framebuffer range >= 0x4000_0000 is identity-mapped (2 MiB blocks) in EL1.
+pub unsafe fn ensure_kernel_mapped_2m(pa_start: usize, size_bytes: usize, device: bool) -> Result<(), ()> {
+    if ROOT_TABLE == 0 || size_bytes == 0 || pa_start < 0x4000_0000 {
+        return Ok(());
+    }
+    let mut a = pa_start & !(BLOCK_2M - 1);
+    let end = (pa_start.saturating_add(size_bytes).saturating_add(BLOCK_2M - 1)) & !(BLOCK_2M - 1);
+    while a < end {
+        map_block_2m(ROOT_TABLE, a, a, device)?;
+        a += BLOCK_2M;
+    }
+    flush_tlb_all();
+    Ok(())
 }
 
 /// Full inner-shareable TLB flush (safe for both UP and SMP).
@@ -211,8 +232,24 @@ pub fn sync_icache_range(pa: usize, len: usize) {
     }
 }
 
-const MAX_PT_PAGES: usize = 48;
-const MAX_USER_PAGES: usize = 256; // Up to 1 MiB per process private image
+/// Clean D-cache to PoC across `[va .. va + len)` so non-coherent/display scanout sees latest pixels.
+pub fn clean_dcache_range(va: usize, len: usize) {
+    if len == 0 {
+        return;
+    }
+    let mut a = va & !63;
+    let end = va.saturating_add(len).saturating_add(63) & !63;
+    unsafe {
+        while a < end {
+            asm!("dc cvac, {0}", in(reg) a, options(nostack, preserves_flags));
+            a += 64;
+        }
+        asm!("dsb sy", options(nostack, preserves_flags));
+    }
+}
+
+const MAX_PT_PAGES: usize = 96;
+const MAX_USER_PAGES: usize = 512; // Up to 2 MiB per process private image/buffers
 
 /// Independent per-process virtual address space (own L0/L1/L2/L3 + ASID).
 pub struct AddressSpace {
@@ -422,6 +459,64 @@ impl AddressSpace {
         }
         if owned {
             self.track_user(pa)?;
+        }
+        Ok(())
+    }
+
+    /// Map a 4 KiB physical page of the linear framebuffer into EL0 (`USER_FB_BASE..USER_FB_END`),
+    /// never tracked in `user_pages` (unowned physical device/reserved buffer).
+    pub fn map_user_fb_page(&mut self, va: usize, pa: usize, cacheable: bool) -> Result<(), ()> {
+        if va % PAGE_SIZE != 0 || pa % PAGE_SIZE != 0 {
+            return Err(());
+        }
+        if va < USER_FB_BASE || va >= USER_FB_END {
+            return Err(());
+        }
+        let i0 = (va >> 39) & 0x1ff;
+        let i1 = (va >> 30) & 0x1ff;
+        let i2 = (va >> 21) & 0x1ff;
+        let i3 = (va >> 12) & 0x1ff;
+        if i0 != 0 || i1 != 0 {
+            return Err(());
+        }
+        unsafe {
+            let l1_ent = read_volatile((self.l0_pa as *const u64).add(0));
+            let l1 = (l1_ent & ADDR_MASK_4K) as usize;
+            let l2_ent = read_volatile((l1 as *const u64).add(0));
+            let l2 = (l2_ent & ADDR_MASK_4K) as usize;
+
+            let l3_ent = read_volatile((l2 as *const u64).add(i2));
+            let l3 = if (l3_ent & PTE_VALID) != 0 && (l3_ent & PTE_TABLE) != 0 {
+                (l3_ent & ADDR_MASK_4K) as usize
+            } else if (l3_ent & PTE_VALID) != 0 {
+                return Err(());
+            } else {
+                let page = PhysAllocator::alloc().ok_or(())?;
+                zero_page(page);
+                if self.track_pt(page).is_err() {
+                    let _ = PhysAllocator::free(page);
+                    return Err(());
+                }
+                write_volatile((l2 as *mut u64).add(i2), (page as u64) | PTE_VALID | PTE_TABLE);
+                page
+            };
+            let existing = read_volatile((l3 as *const u64).add(i3));
+            if (existing & PTE_VALID) != 0 {
+                return Err(());
+            }
+            let mem_attr = if cacheable { PTE_ATTR_MEM } else { PTE_ATTR_MEM_NC };
+            let attr = PTE_VALID
+                | PTE_TABLE
+                | PTE_AF
+                | PTE_SH_INNER
+                | PTE_NG
+                | mem_attr
+                | PTE_PXN
+                | PTE_UXN
+                | PTE_AP_EL0_RW
+                | ((pa as u64) & ADDR_MASK_4K);
+            write_volatile((l3 as *mut u64).add(i3), attr);
+            asm!("dsb ishst", options(nostack, preserves_flags));
         }
         Ok(())
     }

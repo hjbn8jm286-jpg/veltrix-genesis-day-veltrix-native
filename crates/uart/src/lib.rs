@@ -6,6 +6,7 @@
 use core::arch::asm;
 use core::fmt::{self, Write};
 use core::ptr::{addr_of, addr_of_mut};
+use core::sync::atomic::{AtomicBool, Ordering};
 
 /// QEMU virt PL011 base (documented QEMU machine address).
 pub const PL011_BASE: usize = 0x0900_0000;
@@ -66,6 +67,80 @@ impl RxRing {
 
 static mut RX_RING: RxRing = RxRing::new();
 static mut RX_WAKE_HOOK: Option<fn()> = None;
+
+const TTY_TEE_CAP: usize = 16384;
+struct TtyOutRing {
+    buf: [u8; TTY_TEE_CAP],
+    head: usize,
+    tail: usize,
+    count: usize,
+}
+impl TtyOutRing {
+    const fn new() -> Self {
+        Self {
+            buf: [0; TTY_TEE_CAP],
+            head: 0,
+            tail: 0,
+            count: 0,
+        }
+    }
+    fn push(&mut self, b: u8) {
+        if self.count >= TTY_TEE_CAP {
+            self.head = (self.head + 1) % TTY_TEE_CAP;
+            self.count -= 1;
+        }
+        self.buf[self.tail] = b;
+        self.tail = (self.tail + 1) % TTY_TEE_CAP;
+        self.count += 1;
+    }
+    fn pop(&mut self) -> Option<u8> {
+        if self.count == 0 {
+            return None;
+        }
+        let b = self.buf[self.head];
+        self.head = (self.head + 1) % TTY_TEE_CAP;
+        self.count -= 1;
+        Some(b)
+    }
+    fn clear(&mut self) {
+        self.head = 0;
+        self.tail = 0;
+        self.count = 0;
+    }
+}
+static TTY_TEE_ENABLED: AtomicBool = AtomicBool::new(false);
+static mut TTY_OUT_RING: TtyOutRing = TtyOutRing::new();
+
+pub fn tty_set_enabled(enable: bool) {
+    let daif = irq_save();
+    TTY_TEE_ENABLED.store(enable, Ordering::Release);
+    if !enable {
+        unsafe { (*addr_of_mut!(TTY_OUT_RING)).clear(); }
+    }
+    irq_restore(daif);
+}
+
+pub fn tty_is_enabled() -> bool {
+    TTY_TEE_ENABLED.load(Ordering::Acquire)
+}
+
+pub fn tty_drain_out(dst: &mut [u8]) -> usize {
+    let daif = irq_save();
+    let mut n = 0usize;
+    unsafe {
+        let ring = &mut *addr_of_mut!(TTY_OUT_RING);
+        while n < dst.len() {
+            if let Some(b) = ring.pop() {
+                dst[n] = b;
+                n += 1;
+            } else {
+                break;
+            }
+        }
+    }
+    irq_restore(daif);
+    n
+}
 
 #[inline(always)]
 fn irq_save() -> u64 {
@@ -256,6 +331,16 @@ pub fn write_bytes(bytes: &[u8]) {
             u.write_byte(b);
         }
     });
+    if TTY_TEE_ENABLED.load(Ordering::Relaxed) {
+        let daif = irq_save();
+        unsafe {
+            let ring = &mut *addr_of_mut!(TTY_OUT_RING);
+            for &b in bytes {
+                ring.push(b);
+            }
+        }
+        irq_restore(daif);
+    }
 }
 
 #[macro_export]

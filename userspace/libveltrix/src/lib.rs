@@ -8,6 +8,7 @@ pub use veltrix_abi::*;
 
 pub mod heap;
 pub mod net_io;
+pub mod gfx;
 
 #[inline(always)]
 pub fn syscall0(nr: u64) -> i64 {
@@ -1828,6 +1829,460 @@ pub fn fed_call_shm(fed_ep: u32, op: u64, req_bytes: &[u8], resp_out: &mut [u8])
     let _ = shm_unmap(va_u);
     let _ = cap_close(shm_cap);
     out_len
+}
+
+// ---- Genesis Day 0.2.0: Display, VirtIO-Input, RTC, PSCI Power & GUI TTY Syscalls ----
+
+pub fn fb_info(out: &mut FbInfo) -> i64 {
+    syscall1(SYS_FB_INFO, out as *mut FbInfo as u64)
+}
+
+pub fn fb_map() -> i64 {
+    syscall0(SYS_FB_MAP)
+}
+
+pub fn fb_flush(x: u32, y: u32, w: u32, h: u32) -> i64 {
+    syscall4(SYS_FB_FLUSH, x as u64, y as u64, w as u64, h as u64)
+}
+
+pub fn input_poll(out: &mut [InputEvent]) -> i64 {
+    syscall2(
+        SYS_INPUT_POLL,
+        out.as_mut_ptr() as u64,
+        out.len() as u64,
+    )
+}
+
+pub fn rtc_read() -> u64 {
+    let v = syscall0(SYS_RTC_READ);
+    if v < 0 { 0 } else { v as u64 }
+}
+
+pub fn power_shutdown() -> i64 {
+    syscall1(SYS_POWER, POWER_OP_SHUTDOWN)
+}
+
+pub fn power_reboot() -> i64 {
+    syscall1(SYS_POWER, POWER_OP_REBOOT)
+}
+
+pub fn tty_attach() -> i64 {
+    syscall3(SYS_TTY_CTL, TTY_OP_ATTACH, 0, 0)
+}
+
+pub fn tty_detach() -> i64 {
+    syscall3(SYS_TTY_CTL, TTY_OP_DETACH, 0, 0)
+}
+
+pub fn tty_read_out(buf: &mut [u8]) -> i64 {
+    syscall3(SYS_TTY_CTL, TTY_OP_READ_OUT, buf.as_mut_ptr() as u64, buf.len() as u64)
+}
+
+pub fn tty_write_in(buf: &[u8]) -> i64 {
+    syscall3(SYS_TTY_CTL, TTY_OP_WRITE_IN, buf.as_ptr() as u64, buf.len() as u64)
+}
+
+/// Convert Unix epoch seconds (e.g. from PL031 `rtc_read()`) into `(year, month, day, hour, min, sec)` UTC.
+pub fn unix_to_utc(unix_secs: u64) -> (i64, u32, u32, u32, u32, u32) {
+    let sec = (unix_secs % 60) as u32;
+    let total_min = unix_secs / 60;
+    let min = (total_min % 60) as u32;
+    let total_hr = total_min / 60;
+    let hour = (total_hr % 24) as u32;
+    let z = (total_hr / 24) as i64 + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = (z - era * 146097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + if m <= 2 { 1 } else { 0 };
+    (year, m as u32, d as u32, hour, min, sec)
+}
+
+// ---- Native Window Manager Client Helpers ("veltrix.wm") ----
+
+pub struct WmWindow {
+    pub wm_ep: u32,
+    pub win_id: u32,
+    pub width: u32,
+    pub height: u32,
+    pub shm_cap: u32,
+    pub buf_va: usize,
+    pub pixel_format: u32,
+}
+
+impl WmWindow {
+    pub fn create(title: &str, width: u32, height: u32) -> Result<Self, i64> {
+        let ep_rc = svc_lookup(WM_SVC_NAME);
+        if ep_rc <= 0 {
+            return Err(E_NOTFOUND);
+        }
+        let wm_ep = ep_rc as u32;
+        let bytes = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|p| p.checked_mul(4))
+            .ok_or(E_INVAL)?;
+        let shm_rc = shm_create(bytes);
+        if shm_rc <= 0 {
+            let _ = cap_close(wm_ep);
+            return Err(E_NOMEM);
+        }
+        let shm_cap = shm_rc as u32;
+        let va = shm_map(shm_cap, 0, SHM_MAP_READ | SHM_MAP_WRITE);
+        if va <= 0 {
+            let _ = cap_close(shm_cap);
+            let _ = cap_close(wm_ep);
+            return Err(E_FAULT);
+        }
+        let ro_rc = cap_derive(shm_cap, RIGHT_SHM_READ | RIGHT_GRANT);
+        if ro_rc <= 0 {
+            let _ = shm_unmap(va as usize);
+            let _ = cap_close(shm_cap);
+            let _ = cap_close(wm_ep);
+            return Err(E_PERM);
+        }
+        let ro_cap = ro_rc as u32;
+
+        let mut req = IpcMsg::empty();
+        req.tag = WM_OP_CREATE_WIN;
+        req.cap = ro_cap;
+        let tb = title.as_bytes();
+        let tlen = tb.len().min(32);
+        req.data[0..4].copy_from_slice(&width.to_le_bytes());
+        req.data[4..8].copy_from_slice(&height.to_le_bytes());
+        req.data[8..12].copy_from_slice(&0u32.to_le_bytes());
+        req.data[12..16].copy_from_slice(&(tlen as u32).to_le_bytes());
+        req.data[16..16 + tlen].copy_from_slice(&tb[..tlen]);
+        req.len = (16 + tlen) as u32;
+
+        let mut rep = IpcMsg::empty();
+        let rc = ipc_call(wm_ep, &req, &mut rep);
+        let _ = cap_close(ro_cap);
+        if rc != E_OK || rep.tag != 0 || rep.len < 8 {
+            let _ = shm_unmap(va as usize);
+            let _ = cap_close(shm_cap);
+            let _ = cap_close(wm_ep);
+            return Err(if rc != E_OK { rc } else { rep.tag as i64 });
+        }
+        let win_id = u32::from_le_bytes([rep.data[0], rep.data[1], rep.data[2], rep.data[3]]);
+        let fmt = u32::from_le_bytes([rep.data[4], rep.data[5], rep.data[6], rep.data[7]]);
+        Ok(Self {
+            wm_ep,
+            win_id,
+            width,
+            height,
+            shm_cap,
+            buf_va: va as usize,
+            pixel_format: fmt,
+        })
+    }
+
+    #[inline(always)]
+    pub fn pixels_mut(&mut self) -> &mut [u32] {
+        unsafe {
+            core::slice::from_raw_parts_mut(
+                self.buf_va as *mut u32,
+                (self.width as usize) * (self.height as usize),
+            )
+        }
+    }
+
+    pub fn present(&self) -> i64 {
+        let mut req = IpcMsg::empty();
+        req.tag = WM_OP_PRESENT;
+        req.data[0..4].copy_from_slice(&self.win_id.to_le_bytes());
+        req.data[4..8].copy_from_slice(&0u32.to_le_bytes());
+        req.data[8..12].copy_from_slice(&0u32.to_le_bytes());
+        req.data[12..16].copy_from_slice(&self.width.to_le_bytes());
+        req.data[16..20].copy_from_slice(&self.height.to_le_bytes());
+        req.len = 20;
+        let mut rep = IpcMsg::empty();
+        let rc = ipc_call(self.wm_ep, &req, &mut rep);
+        if rc != E_OK { rc } else { rep.tag as i64 }
+    }
+
+    pub fn poll_event(&self) -> Option<(u32, i32, i32, u32, u32)> {
+        let mut req = IpcMsg::empty();
+        req.tag = WM_OP_POLL_EVENT;
+        req.data[0..4].copy_from_slice(&self.win_id.to_le_bytes());
+        req.len = 4;
+        let mut rep = IpcMsg::empty();
+        if ipc_call(self.wm_ep, &req, &mut rep) != E_OK || rep.tag != 0 || rep.len < 20 {
+            return None;
+        }
+        let kind = u32::from_le_bytes([rep.data[0], rep.data[1], rep.data[2], rep.data[3]]);
+        if kind == WM_EVT_NONE {
+            return None;
+        }
+        let a = i32::from_le_bytes([rep.data[4], rep.data[5], rep.data[6], rep.data[7]]);
+        let b = i32::from_le_bytes([rep.data[8], rep.data[9], rep.data[10], rep.data[11]]);
+        let c = u32::from_le_bytes([rep.data[12], rep.data[13], rep.data[14], rep.data[15]]);
+        let d = u32::from_le_bytes([rep.data[16], rep.data[17], rep.data[18], rep.data[19]]);
+        Some((kind, a, b, c, d))
+    }
+
+    pub fn close(self) {
+        let mut req = IpcMsg::empty();
+        req.tag = WM_OP_CLOSE_WIN;
+        req.data[0..4].copy_from_slice(&self.win_id.to_le_bytes());
+        req.len = 4;
+        let mut rep = IpcMsg::empty();
+        let _ = ipc_call(self.wm_ep, &req, &mut rep);
+        let _ = shm_unmap(self.buf_va);
+        let _ = cap_close(self.shm_cap);
+        let _ = cap_close(self.wm_ep);
+    }
+}
+
+// ---- VTX Genesis 0.0.1 native EL0 client helpers ("veltrix.vtx") ----
+
+fn copy_field(dst: &mut [u8], src: &[u8]) -> u32 {
+    let n = src.len().min(dst.len());
+    dst[..n].copy_from_slice(&src[..n]);
+    n as u32
+}
+
+pub fn vtx_status(vtx_ep: u32) -> Result<VtxServiceStatus, i64> {
+    let mut req = IpcMsg::empty();
+    req.tag = VTX_OP_STATUS;
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(vtx_ep, &req, &mut rep);
+    if rc < 0 {
+        return Err(rc);
+    }
+    if rep.tag != 0 || (rep.len as usize) < VtxServiceStatus::SIZE {
+        return Err(if rep.tag != 0 { rep.tag as i64 } else { E_IO });
+    }
+    let mut st = VtxServiceStatus::empty();
+    unsafe {
+        core::ptr::copy_nonoverlapping(
+            rep.data.as_ptr(),
+            &mut st as *mut VtxServiceStatus as *mut u8,
+            VtxServiceStatus::SIZE,
+        );
+    }
+    Ok(st)
+}
+
+pub fn vtx_rpc(vtx_ep: u32, req_body: &VtxIpcReq) -> Result<VtxIpcResp, i64> {
+    let shm = shm_create(4096);
+    if shm <= 0 {
+        return Err(E_NOMEM);
+    }
+    let shm_cap = shm as u32;
+    let va = shm_map(shm_cap, 0, SHM_MAP_READ | SHM_MAP_WRITE);
+    if va <= 0 {
+        let _ = cap_close(shm_cap);
+        return Err(E_FAULT);
+    }
+    unsafe {
+        core::ptr::copy_nonoverlapping(
+            req_body as *const VtxIpcReq as *const u8,
+            va as usize as *mut u8,
+            VtxIpcReq::SIZE,
+        );
+    }
+    let mut ipc = IpcMsg::empty();
+    ipc.tag = req_body.op as u64;
+    ipc.cap = shm_cap;
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(vtx_ep, &ipc, &mut rep);
+
+    let mut out = VtxIpcResp::empty();
+    if rc == E_OK {
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                (va as usize + 512) as *const u8,
+                &mut out as *mut VtxIpcResp as *mut u8,
+                VtxIpcResp::SIZE,
+            );
+        }
+    }
+    let _ = shm_unmap(va as usize);
+    let _ = cap_close(shm_cap);
+    if rc < 0 {
+        return Err(rc);
+    }
+    if rep.tag != 0 {
+        return Err(rep.tag as i64);
+    }
+    if out.status != 0 {
+        return Err(out.status);
+    }
+    Ok(out)
+}
+
+pub fn vtx_auth(vtx_ep: u32, account: &[u8], token: &[u8]) -> Result<VtxIpcResp, i64> {
+    let mut r = VtxIpcReq::empty();
+    r.op = VTX_OP_AUTH as u32;
+    r.code_len = copy_field(&mut r.code, account);
+    r.token_len = copy_field(&mut r.token, token);
+    vtx_rpc(vtx_ep, &r)
+}
+
+pub fn vtx_logout(vtx_ep: u32) -> Result<VtxIpcResp, i64> {
+    let mut r = VtxIpcReq::empty();
+    r.op = VTX_OP_LOGOUT as u32;
+    vtx_rpc(vtx_ep, &r)
+}
+
+pub fn vtx_whoami(vtx_ep: u32) -> Result<VtxIpcResp, i64> {
+    let mut r = VtxIpcReq::empty();
+    r.op = VTX_OP_WHOAMI as u32;
+    vtx_rpc(vtx_ep, &r)
+}
+
+pub fn vtx_create_account(
+    vtx_ep: u32,
+    code: &[u8],
+    role: u8,
+    token: &[u8],
+) -> Result<VtxIpcResp, i64> {
+    let mut r = VtxIpcReq::empty();
+    r.op = VTX_OP_CREATE_ACCOUNT as u32;
+    r.role = role;
+    r.code_len = copy_field(&mut r.code, code);
+    r.token_len = copy_field(&mut r.token, token);
+    vtx_rpc(vtx_ep, &r)
+}
+
+pub fn vtx_register_asset(
+    vtx_ep: u32,
+    symbol: &[u8],
+    unit: &[u8],
+    max_supply: u64,
+    flags: u32,
+) -> Result<VtxIpcResp, i64> {
+    let mut r = VtxIpcReq::empty();
+    r.op = VTX_OP_REGISTER_ASSET as u32;
+    r.flags = flags;
+    r.amount = max_supply;
+    r.symbol_len = copy_field(&mut r.symbol, symbol);
+    r.unit_len = copy_field(&mut r.unit, unit);
+    vtx_rpc(vtx_ep, &r)
+}
+
+pub fn vtx_mint(
+    vtx_ep: u32,
+    to_account: &[u8],
+    symbol: &[u8],
+    amount: u64,
+    idem: &[u8],
+) -> Result<VtxIpcResp, i64> {
+    let mut r = VtxIpcReq::empty();
+    r.op = VTX_OP_MINT as u32;
+    r.target_len = copy_field(&mut r.target, to_account);
+    r.symbol_len = copy_field(&mut r.symbol, symbol);
+    r.amount = amount;
+    r.idem_len = copy_field(&mut r.idem, idem);
+    vtx_rpc(vtx_ep, &r)
+}
+
+pub fn vtx_balance(vtx_ep: u32, account: &[u8], symbol: &[u8]) -> Result<VtxIpcResp, i64> {
+    let mut r = VtxIpcReq::empty();
+    r.op = VTX_OP_BALANCE as u32;
+    r.code_len = copy_field(&mut r.code, account);
+    r.symbol_len = copy_field(&mut r.symbol, symbol);
+    vtx_rpc(vtx_ep, &r)
+}
+
+pub fn vtx_transfer(
+    vtx_ep: u32,
+    to_account: &[u8],
+    symbol: &[u8],
+    amount: u64,
+    idem: &[u8],
+) -> Result<VtxIpcResp, i64> {
+    let mut r = VtxIpcReq::empty();
+    r.op = VTX_OP_TRANSFER as u32;
+    r.target_len = copy_field(&mut r.target, to_account);
+    r.symbol_len = copy_field(&mut r.symbol, symbol);
+    r.amount = amount;
+    r.idem_len = copy_field(&mut r.idem, idem);
+    vtx_rpc(vtx_ep, &r)
+}
+
+pub fn vtx_freeze(
+    vtx_ep: u32,
+    target_account: &[u8],
+    symbol: &[u8],
+    amount: u64,
+    idem: &[u8],
+) -> Result<VtxIpcResp, i64> {
+    let mut r = VtxIpcReq::empty();
+    r.op = VTX_OP_FREEZE as u32;
+    r.target_len = copy_field(&mut r.target, target_account);
+    r.symbol_len = copy_field(&mut r.symbol, symbol);
+    r.amount = amount;
+    r.idem_len = copy_field(&mut r.idem, idem);
+    vtx_rpc(vtx_ep, &r)
+}
+
+pub fn vtx_unfreeze(
+    vtx_ep: u32,
+    target_account: &[u8],
+    symbol: &[u8],
+    amount: u64,
+    idem: &[u8],
+) -> Result<VtxIpcResp, i64> {
+    let mut r = VtxIpcReq::empty();
+    r.op = VTX_OP_UNFREEZE as u32;
+    r.target_len = copy_field(&mut r.target, target_account);
+    r.symbol_len = copy_field(&mut r.symbol, symbol);
+    r.amount = amount;
+    r.idem_len = copy_field(&mut r.idem, idem);
+    vtx_rpc(vtx_ep, &r)
+}
+
+pub fn vtx_consume(
+    vtx_ep: u32,
+    symbol: &[u8],
+    amount: u64,
+    idem: &[u8],
+) -> Result<VtxIpcResp, i64> {
+    let mut r = VtxIpcReq::empty();
+    r.op = VTX_OP_CONSUME as u32;
+    r.symbol_len = copy_field(&mut r.symbol, symbol);
+    r.amount = amount;
+    r.idem_len = copy_field(&mut r.idem, idem);
+    vtx_rpc(vtx_ep, &r)
+}
+
+pub fn vtx_burn(
+    vtx_ep: u32,
+    symbol: &[u8],
+    amount: u64,
+    idem: &[u8],
+) -> Result<VtxIpcResp, i64> {
+    let mut r = VtxIpcReq::empty();
+    r.op = VTX_OP_BURN as u32;
+    r.symbol_len = copy_field(&mut r.symbol, symbol);
+    r.amount = amount;
+    r.idem_len = copy_field(&mut r.idem, idem);
+    vtx_rpc(vtx_ep, &r)
+}
+
+pub fn vtx_verify(vtx_ep: u32) -> Result<VtxIpcResp, i64> {
+    let mut r = VtxIpcReq::empty();
+    r.op = VTX_OP_VERIFY as u32;
+    vtx_rpc(vtx_ep, &r)
+}
+
+pub fn vtx_audit_get(vtx_ep: u32, seq: u64) -> Result<VtxIpcResp, i64> {
+    let mut r = VtxIpcReq::empty();
+    r.op = VTX_OP_AUDIT_GET as u32;
+    r.aux_u64 = seq;
+    vtx_rpc(vtx_ep, &r)
+}
+
+pub fn vtx_asset_info(vtx_ep: u32, symbol: &[u8]) -> Result<VtxIpcResp, i64> {
+    let mut r = VtxIpcReq::empty();
+    r.op = VTX_OP_ASSET_INFO as u32;
+    r.symbol_len = copy_field(&mut r.symbol, symbol);
+    vtx_rpc(vtx_ep, &r)
 }
 
 #[panic_handler]

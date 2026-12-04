@@ -28,7 +28,7 @@ SECTOR = 512
 MAGIC = b"VFS0VELT"
 FLAG_FILE = 1 << 0
 FLAG_EXEC = 1 << 2
-DISK_SECTORS = 12288  # 6 MiB dedicated virtual boot disk
+DISK_SECTORS = 20480  # 10 MiB dedicated virtual boot disk
 
 
 def make_bad_elf(entry: int, vaddr: int, flags: int, machine: int = 183, bad_magic: bool = False) -> bytes:
@@ -57,18 +57,18 @@ def build_bootfs(root: Path, out_img: Path) -> None:
     entries.append((
         "/boot/motd.txt",
         FLAG_FILE,
-        b"Veltrix OS 0.1.0 (Awakening Alpha) - Self-developed Rust ARM64 Microkernel\n"
-        b"Boot volume: VFS0 (RO) | Data volume: VFSW (/data) | Net: VirtIO-Net TCP/IP\n",
+        b"Veltrix OS 0.2.0 (Genesis Day) - Self-developed Rust ARM64 Microkernel\n"
+        b"Native Compositor: v_desktop (PURITY) | VFS0 RO + VFSW RW | VirtIO Net/Input/RNG\n",
     ))
     entries.append((
         "/boot/version.txt",
         FLAG_FILE,
-        b"version=0.1.0\ncodename=Awakening\narch=aarch64\nkernel=veltrix-native\n",
+        b"version=0.2.0\ncodename=Genesis Day\narch=aarch64\nkernel=veltrix-native\n",
     ))
     entries.append((
         "/boot/config.txt",
         FLAG_FILE,
-        b"init=/bin/v_init\nshell=/bin/v_shell\nservices=svc_kv,svc_echo,svc_log,svc_net,svc_vmail\nmax_restarts=3\n",
+        b"init=/bin/v_init\ndesktop=/bin/v_desktop\nshell=/bin/v_shell\nservices=svc_kv,svc_echo,svc_log,svc_net,svc_vmail,svc_vtx,svc_vlens_entity,svc_federation\nmax_restarts=3\n",
     ))
 
     # Adversarial malformed ELFs for F03 V-Loader rejection tests
@@ -114,6 +114,12 @@ def build_bootfs(root: Path, out_img: Path) -> None:
         "u_vlens_entity_probe",
         "svc_federation",
         "u_fed_agent",
+        "svc_vtx",
+        "u_vtx_test",
+        "u_vtx_worker",
+        "v_desktop",
+        "u_vmail_gui",
+        "u_vtx_gui",
     ]
     for name in ext_bins:
         p = bin_dir / name

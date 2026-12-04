@@ -1321,6 +1321,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "veltrix-display"
+version = "0.0.5"
+dependencies = [
+ "veltrix-uart",
+]
+
+[[package]]
 name = "veltrix-elf"
 version = "0.0.5"
 
@@ -1380,6 +1387,7 @@ dependencies = [
  "uefi",
  "veltrix-abi",
  "veltrix-diag",
+ "veltrix-display",
  "veltrix-elf",
  "veltrix-exception",
  "veltrix-gic",
@@ -1401,6 +1409,7 @@ name = "veltrix-nexus"
 version = "0.0.5"
 dependencies = [
  "veltrix-abi",
+ "veltrix-display",
  "veltrix-exception",
  "veltrix-pmm",
  "veltrix-rng",
@@ -1489,6 +1498,8 @@ version = "0.0.5"
 name = "veltrix-virtio"
 version = "0.0.5"
 dependencies = [
+ "veltrix-abi",
+ "veltrix-exception",
  "veltrix-gic",
  "veltrix-pmm",
  "veltrix-timer",
@@ -1501,6 +1512,13 @@ version = "0.0.5"
 dependencies = [
  "veltrix-pmm",
  "veltrix-uart",
+]
+
+[[package]]
+name = "veltrix-vtx"
+version = "0.0.1"
+dependencies = [
+ "veltrix-abi",
 ]
 
 [[package]]

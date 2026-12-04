@@ -17,14 +17,22 @@ use core::fmt::Write;
 use core::sync::atomic::Ordering;
 use uefi::mem::memory_map::{MemoryMap, MemoryType};
 use uefi::prelude::*;
+use uefi::proto::console::gop::{GraphicsOutput, PixelFormat};
 use uefi::{boot, println};
+use veltrix_abi::{FB_FMT_BGRX8888, FB_FMT_RGBX8888};
+use veltrix_display::FbDescriptor;
 use veltrix_hal::{Platform, VirtAarch64};
 use veltrix_pmm::{PhysAllocator, Region, PAGE_SIZE};
 use veltrix_uart;
 
-#[cfg(feature = "awakening")]
+#[cfg(feature = "genesis_day")]
+const VERSION: &str = "0.2.0";
+#[cfg(feature = "genesis_day")]
+const CODENAME: &str = "Genesis Day";
+
+#[cfg(all(feature = "awakening", not(feature = "genesis_day")))]
 const VERSION: &str = "0.1.0";
-#[cfg(feature = "awakening")]
+#[cfg(all(feature = "awakening", not(feature = "genesis_day")))]
 const CODENAME: &str = "Awakening";
 
 #[cfg(all(feature = "foundation", not(feature = "awakening")))]
@@ -94,7 +102,8 @@ fn main() -> Status {
 
     #[cfg(feature = "pulse")]
     {
-        kernel_takeover();
+        let gop_info = probe_uefi_gop();
+        kernel_takeover(gop_info);
     }
 
     #[cfg(not(any(feature = "pulse", feature = "genesis")))]
@@ -107,7 +116,100 @@ fn main() -> Status {
 }
 
 #[cfg(feature = "pulse")]
-fn kernel_takeover() -> ! {
+fn probe_uefi_gop() -> Option<FbDescriptor> {
+    let Ok(handle) = boot::get_handle_for_protocol::<GraphicsOutput>() else {
+        veltrix_uart::print("[gop] no UEFI GraphicsOutput protocol (headless)\r\n");
+        return None;
+    };
+    let mut gop = match unsafe {
+        boot::open_protocol::<GraphicsOutput>(
+            boot::OpenProtocolParams {
+                handle,
+                agent: boot::image_handle(),
+                controller: None,
+            },
+            boot::OpenProtocolAttributes::GetProtocol,
+        )
+    } {
+        Ok(g) => g,
+        Err(_) => {
+            veltrix_uart::print("[gop] open_protocol(GetProtocol) failed\r\n");
+            return None;
+        }
+    };
+
+    // Prefer 1024x768, 1280x800, 1280x720, or 800x600 with direct linear RGB/BGR framebuffer.
+    let mut best_mode = None;
+    let mut best_score = 0u32;
+    for m in gop.modes() {
+        let mi = m.info();
+        let fmt = mi.pixel_format();
+        if fmt != PixelFormat::Rgb && fmt != PixelFormat::Bgr {
+            continue;
+        }
+        let (w, h) = mi.resolution();
+        let score = match (w, h) {
+            (1024, 768) => 100,
+            (1280, 720) => 95,
+            (1280, 800) => 92,
+            (800, 600) => 85,
+            (w, h) if w >= 800 && h >= 600 && w <= 1280 && h <= 800 => 70,
+            _ => 10,
+        };
+        if score > best_score {
+            best_score = score;
+            best_mode = Some(m);
+        }
+    }
+    if let Some(ref bm) = best_mode {
+        let cur = gop.current_mode_info().resolution();
+        if bm.info().resolution() != cur {
+            let _ = gop.set_mode(bm);
+        }
+    }
+
+    let mi = gop.current_mode_info();
+    let fmt = match mi.pixel_format() {
+        PixelFormat::Rgb => FB_FMT_RGBX8888,
+        PixelFormat::Bgr => FB_FMT_BGRX8888,
+        _ => {
+            veltrix_uart::print("[gop] unsupported pixel format (BltOnly/Bitmask)\r\n");
+            return None;
+        }
+    };
+    let (w, h) = mi.resolution();
+    let stride = mi.stride();
+    let mut fb = gop.frame_buffer();
+    let phys = fb.as_mut_ptr() as usize;
+    let size = fb.size();
+
+    veltrix_uart::print("[gop] res=");
+    print_u64(w as u64);
+    veltrix_uart::print("x");
+    print_u64(h as u64);
+    veltrix_uart::print(" stride=");
+    print_u64(stride as u64);
+    veltrix_uart::print(" fmt=");
+    print_u64(fmt as u64);
+    veltrix_uart::print(" pa=");
+    print_hex_u64(phys as u64);
+    veltrix_uart::print(" size=");
+    print_u64(size as u64);
+    veltrix_uart::print("\r\n");
+
+    Some(FbDescriptor {
+        phys_base: phys,
+        size_bytes: size,
+        width: w as u32,
+        height: h as u32,
+        stride_pixels: stride as u32,
+        pixel_format: fmt,
+        in_ram: phys >= 0x4000_0000,
+    })
+}
+
+#[cfg(feature = "pulse")]
+fn kernel_takeover(gop_info: Option<FbDescriptor>) -> ! {
     veltrix_uart::print("[pulse] collecting memory map + ExitBootServices\r\n");
     let mmap = unsafe { boot::exit_boot_services(MemoryType::LOADER_DATA) };
 
@@ -195,6 +297,18 @@ fn kernel_takeover() -> ! {
     }
     PhysAllocator::reserve(cur_sp.saturating_sub(256 * 1024), 320 * 1024);
 
+    if let Some(fb) = gop_info {
+        let align_start = fb.phys_base & !(PAGE_SIZE - 1);
+        let off = fb.phys_base & (PAGE_SIZE - 1);
+        let align_len = (off.saturating_add(fb.size_bytes).saturating_add(PAGE_SIZE - 1)) & !(PAGE_SIZE - 1);
+        if fb.phys_base >= 0x4000_0000 {
+            PhysAllocator::reserve(align_start, align_len);
+        }
+        unsafe {
+            veltrix_display::set_framebuffer(fb);
+        }
+    }
+
     if unsafe { veltrix_exception::init() }.is_err() {
         veltrix_uart::print("[pulse] FATAL: need EL1 for vectors\r\n");
         halt();
@@ -204,6 +318,12 @@ fn kernel_takeover() -> ! {
     if unsafe { veltrix_vmm::init_identity(ram_start, ram_end) }.is_err() {
         veltrix_uart::print("[pulse] FATAL: vmm init failed\r\n");
         halt();
+    }
+
+    if let Some(fb) = veltrix_display::framebuffer() {
+        if fb.phys_base >= 0x4000_0000 {
+            let _ = unsafe { veltrix_vmm::ensure_kernel_mapped_2m(fb.phys_base, fb.size_bytes, false) };
+        }
     }
 
     if unsafe { veltrix_heap::init(32) }.is_err() {
@@ -251,6 +371,13 @@ fn kernel_takeover() -> ! {
         let has_net = veltrix_virtio::net::init_net();
         veltrix_uart::print("[awakening] VirtIO network ready=");
         print_u64(has_net as u64);
+        veltrix_uart::print("\r\n");
+
+        let n_input = veltrix_virtio::input::init_input();
+        veltrix_uart::print("[display] VirtIO input devices=");
+        print_u64(n_input as u64);
+        veltrix_uart::print(" rtc_unix=");
+        print_u64(veltrix_display::rtc_unix_secs());
         veltrix_uart::print("\r\n");
 
         let has_vrng = veltrix_virtio::rng::init_rng();

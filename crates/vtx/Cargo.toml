@@ -1,0 +1,18 @@
+[package]
+name = "veltrix-vtx"
+version = "0.0.1"
+edition = "2021"
+license = "Apache-2.0"
+description = "VTX Genesis 0.0.1 — Veltrix Token Exchange native integer double-entry quota ledger & settlement engine"
+
+[features]
+default = []
+std = []
+
+[dependencies]
+veltrix-abi = { path = "../abi" }
+
+[[bin]]
+name = "vtx-cli"
+path = "src/bin/vtx_cli.rs"
+required-features = ["std"]

@@ -155,9 +155,11 @@ fn split_first(s: &[u8]) -> (&[u8], &[u8]) {
 }
 
 fn cmd_help() {
-    print("Veltrix V-Shell 0.1.0 (Awakening Alpha — live system state):\n");
+    print("Veltrix V-Shell 0.2.0 (Genesis Day — live kernel & system state):\n");
     print("  help                       show this help\n");
     print("  version | uname            kernel version & architecture\n");
+    print("  date                       live PL031 hardware RTC UTC clock\n");
+    print("  echo <text>                print text to console / TTY\n");
     print("  ls [dir]                   list directory (/, /boot, /bin, /data)\n");
     print("  cat <path>                 read & print file via V-FS + V-SHM\n");
     print("  write <path> <text>        create/write file on /data\n");
@@ -167,12 +169,15 @@ fn cmd_help() {
     print("  mkdir <path>               create directory on /data\n");
     print("  stat <path>                file metadata & CRC32\n");
     print("  sync                       flush persistent data volume\n");
+    print("  service status | services  live registered services & supervisor state\n");
+    print("  app list | app launch <n>  list & launch real EL0 applications\n");
     print("  pkg list|install|run|uninstall  native app package manager\n");
     print("  config show|get|set        persistent /data/etc/system.conf\n");
     print("  net info|ping|arp|udp|http live VirtIO-Net TCP/IP stack\n");
     print("  dmesg | log dump|stats|write|persist  syslog & diagnostics\n");
-    print("  vmail <subcmd>             local sealed mail, offline (try 'vmail help')\n");
-    print("  ps | mem | uptime | services | run <path> | clear | exit\n");
+    print("  vmail <subcmd>             native sealed & Treaty HPKE mail ('vmail help')\n");
+    print("  vtx <subcmd>               VTX Genesis 0.0.1 test quota ledger ('vtx help')\n");
+    print("  ps | mem | uptime | run <path> | clear | reboot | shutdown | exit\n");
 }
 
 fn cmd_version() {
@@ -258,7 +263,7 @@ fn cmd_ps() {
 fn cmd_services() {
     print("SERVICE              OWNER_PID\n");
     let mut any = false;
-    for slot in 0..16usize {
+    for slot in 0..24usize {
         let mut si = SvcInfo::empty();
         if sysinfo_service(slot, &mut si) == E_OK && si.used != 0 {
             any = true;
@@ -274,6 +279,159 @@ fn cmd_services() {
     if !any {
         print("(none)\n");
     }
+}
+
+fn print_2d(v: u32) {
+    let b = [b'0' + ((v / 10) % 10) as u8, b'0' + (v % 10) as u8];
+    print_bytes(&b);
+}
+
+fn cmd_date() {
+    let secs = rtc_read();
+    if secs == 0 {
+        print("date: hardware RTC unavailable\n");
+        return;
+    }
+    let (y, m, d, hh, mm, ss) = unix_to_utc(secs);
+    if y >= 0 {
+        print_u64(y as u64);
+    }
+    print("-");
+    print_2d(m);
+    print("-");
+    print_2d(d);
+    print(" ");
+    print_2d(hh);
+    print(":");
+    print_2d(mm);
+    print(":");
+    print_2d(ss);
+    print(" UTC (unix=");
+    print_u64(secs);
+    print(")\n");
+}
+
+fn cmd_service(init_ep: u32, arg: &[u8]) {
+    let (sub, _) = split_first(arg);
+    if sub != b"" && sub != b"status" {
+        print("usage: service status\n");
+        return;
+    }
+    cmd_services();
+    let mut req = IpcMsg::empty();
+    req.tag = INIT_OP_STATUS;
+    let mut rep = IpcMsg::empty();
+    if ipc_call(init_ep, &req, &mut rep) == E_OK && rep.tag == 0 && rep.len >= 16 {
+        let spawned = u32::from_le_bytes([rep.data[0], rep.data[1], rep.data[2], rep.data[3]]);
+        let restarts = u32::from_le_bytes([rep.data[4], rep.data[5], rep.data[6], rep.data[7]]);
+        let active = u32::from_le_bytes([rep.data[8], rep.data[9], rep.data[10], rep.data[11]]);
+        let capped = u32::from_le_bytes([rep.data[12], rep.data[13], rep.data[14], rep.data[15]]);
+        print("SUPERVISOR (v_init): spawned=");
+        print_u64(spawned as u64);
+        print(" active=");
+        print_u64(active as u64);
+        print(" restarts=");
+        print_u64(restarts as u64);
+        print(" capped=");
+        print_u64(capped as u64);
+        print("\n");
+    }
+}
+
+fn cmd_app(vfs_ep: u32, init_ep: u32, arg: &[u8]) {
+    let (sub, rest) = split_first(arg);
+    match sub {
+        b"" | b"list" => {
+            print("REGISTERED NATIVE APPS (/bin ELF64 EL0):\n");
+            print("  vmail       /bin/u_vmail_gui           [native-live] V-Mail GUI client\n");
+            print("  vtx         /bin/u_vtx_gui             [native-live] VTX Isolated Quota Ledger\n");
+            print("  hello       /bin/u_ext_hello           [native-live] External EL0 Hello\n");
+            print("  calc        /bin/u_ext_calc            [native-live] External EL0 Calculator\n");
+            print("  vlens       /bin/u_vlens_entity_probe  [native-partial] V-Lens Entity IPC probe\n");
+            print("  fed         /bin/u_fed_agent           [native-live] Federation capability probe\n");
+            print("  vtx-test    /bin/u_vtx_test            [native-live] VTX Ledger integrity suite\n");
+            let mut idx = 0u32;
+            let mut nbuf = [0u8; 40];
+            while let Ok((nlen, size, _)) = vfs_listdir(vfs_ep, "/data/apps", idx, &mut nbuf) {
+                if idx == 0 {
+                    print("USER PACKAGES (/data/apps):\n");
+                }
+                if let Ok(n) = core::str::from_utf8(&nbuf[..nlen]) {
+                    print("  ");
+                    print(n);
+                    print(" (");
+                    print_u64(size as u64);
+                    print(" bytes)\n");
+                }
+                idx += 1;
+            }
+        }
+        b"launch" => {
+            let (name_b, _) = split_first(rest);
+            if name_b.is_empty() {
+                print("usage: app launch <name|/bin/path>\n");
+                return;
+            }
+            let (path, async_spawn): (&str, bool) = match name_b {
+                b"vmail" | b"u_vmail_gui" => ("/bin/u_vmail_gui", true),
+                b"vtx" | b"u_vtx_gui" => ("/bin/u_vtx_gui", true),
+                b"hello" | b"u_ext_hello" => ("/bin/u_ext_hello", false),
+                b"calc" | b"u_ext_calc" => ("/bin/u_ext_calc", false),
+                b"vlens" | b"u_vlens_entity_probe" => ("/bin/u_vlens_entity_probe", false),
+                b"fed" | b"u_fed_agent" => ("/bin/u_fed_agent", false),
+                b"vtx-test" | b"u_vtx_test" => ("/bin/u_vtx_test", false),
+                _ => {
+                    let s = core::str::from_utf8(name_b).unwrap_or("");
+                    if !s.starts_with('/') {
+                        print("app launch: unknown app name (use 'app list' or full path '/bin/...')\n");
+                        return;
+                    }
+                    (s, s.ends_with("_gui") || s.ends_with("v_desktop"))
+                }
+            };
+            if async_spawn {
+                let mut req = IpcMsg::from_bytes(INIT_OP_SPAWN_ELF, path.as_bytes());
+                req.tag = INIT_OP_SPAWN_ELF;
+                let mut rep = IpcMsg::empty();
+                if ipc_call(init_ep, &req, &mut rep) == E_OK && rep.tag == 0 && rep.len >= 4 {
+                    let pid = u32::from_le_bytes([rep.data[0], rep.data[1], rep.data[2], rep.data[3]]);
+                    print("[app] launched ");
+                    print(path);
+                    print(" pid=");
+                    print_u64(pid as u64);
+                    print("\n");
+                } else {
+                    print("[app] launch failed err=");
+                    print_i64(rep.tag as i64);
+                    print("\n");
+                }
+            } else {
+                cmd_run(init_ep, path.as_bytes());
+            }
+        }
+        _ => print("usage: app list | app launch <name|/bin/path>\n"),
+    }
+}
+
+fn cmd_power(vfs_ep: u32, log_ep: Option<u32>, reboot: bool) {
+    if let Some(ep) = log_ep {
+        let msg = if reboot { "system reboot requested" } else { "system shutdown requested" };
+        let _ = syslog(ep, 1, msg);
+        let mut req = IpcMsg::empty();
+        req.tag = LOG_OP_PERSIST;
+        let mut rep = IpcMsg::empty();
+        let _ = ipc_call(ep, &req, &mut rep);
+    }
+    let _ = vfs_sync(vfs_ep);
+    print(if reboot {
+        "[power] VFS synced; executing PSCI system reboot...\n"
+    } else {
+        "[power] VFS synced; executing PSCI system shutdown...\n"
+    });
+    let rc = if reboot { power_reboot() } else { power_shutdown() };
+    print("[power] failed err=");
+    print_i64(rc);
+    print("\n");
 }
 
 fn cmd_ls(vfs_ep: u32, arg: &[u8]) {
@@ -3297,6 +3455,356 @@ fn cmd_vmail(vfs_ep: u32, init_ep: u32, arg: &[u8]) {
     let _ = cap_close(ep);
 }
 
+// ---- VTX Genesis 0.0.1 interactive V-Shell CLI ("veltrix.vtx") ----
+
+fn vtx_parse_u64(s: &[u8]) -> Option<u64> {
+    if s.is_empty() {
+        return None;
+    }
+    let mut acc: u64 = 0;
+    for &b in s {
+        if !b.is_ascii_digit() {
+            return None;
+        }
+        acc = acc.checked_mul(10)?.checked_add((b - b'0') as u64)?;
+    }
+    Some(acc)
+}
+
+fn vtx_print_err(op: &str, e: i64) {
+    print("vtx: ");
+    print(op);
+    print(" failed: ");
+    match e {
+        VTX_ERR_UNAUTH => print("unauthorized"),
+        VTX_ERR_FORBIDDEN_ASSET => print("forbidden asset (real funds / 3rd-party blocked)"),
+        VTX_ERR_INSUFFICIENT => print("insufficient available/frozen balance"),
+        VTX_ERR_IDEM_CONFLICT => print("idempotency key conflict"),
+        VTX_ERR_OVERFLOW => print("integer overflow"),
+        VTX_ERR_SUPPLY_CAP => print("supply cap exceeded"),
+        VTX_ERR_CONSERVATION => print("conservation violation"),
+        VTX_ERR_AUDIT_BROKEN => print("audit hash chain broken"),
+        VTX_ERR_NOT_FOUND => print("not found"),
+        VTX_ERR_EXISTS => print("already exists"),
+        VTX_ERR_INVALID => print("invalid input"),
+        VTX_ERR_CAPACITY => print("capacity exceeded"),
+        VTX_ERR_SUSPENDED => print("account suspended"),
+        VTX_ERR_STORAGE => print("storage error"),
+        _ => print_i64(e),
+    }
+    print("\n");
+}
+
+fn vtx_help() {
+    print("VTX Genesis 0.0.1 (VTX-TEST-ISOLATED, live_market=false, integer-only):\n");
+    print("  vtx status                                  live ledger & boundary status\n");
+    print("  vtx login <account> <token>                 authenticate session\n");
+    print("  vtx logout | whoami                         session control\n");
+    print("  vtx account create <code> <role> <token>    create account (admin)\n");
+    print("  vtx asset register <sym> <unit> <max>       register isolated test asset (admin)\n");
+    print("  vtx asset info <sym>                        inspect asset supply totals\n");
+    print("  vtx mint <to> <sym> <amt> <idem>            issue integer test quotas (admin)\n");
+    print("  vtx balance <account> <sym>                 query available/frozen/total\n");
+    print("  vtx transfer <to> <sym> <amt> <idem>        atomic double-entry transfer\n");
+    print("  vtx freeze <acct> <sym> <amt> <idem>        freeze available -> frozen\n");
+    print("  vtx unfreeze <acct> <sym> <amt> <idem>      unfreeze frozen -> available\n");
+    print("  vtx consume <sym> <amt> <idem>              consume available quotas\n");
+    print("  vtx burn <sym> <amt> <idem>                 permanently burn available quotas\n");
+    print("  vtx verify                                  check conservation + SHA-256 audit chain\n");
+    print("  vtx audit [count]                           print recent audit chain records\n");
+}
+
+fn vtx_print_hex_bytes(b: &[u8]) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = [0u8; 32];
+    let n = b.len().min(16);
+    for i in 0..n {
+        out[i * 2] = HEX[(b[i] >> 4) as usize];
+        out[i * 2 + 1] = HEX[(b[i] & 0x0F) as usize];
+    }
+    print_bytes(&out[..n * 2]);
+}
+
+fn cmd_vtx(arg: &[u8]) {
+    let (sub, rest) = split_first(arg);
+    if sub == b"help" {
+        vtx_help();
+        return;
+    }
+    let cap = svc_lookup(VTX_SERVICE_NAME);
+    if cap <= 0 {
+        print("vtx: service veltrix.vtx unavailable\n");
+        return;
+    }
+    let ep = cap as u32;
+    match sub {
+        b"" | b"status" => match vtx_status(ep) {
+            Ok(st) => {
+                print("vtx: version=");
+                print(VTX_VERSION_STR);
+                print(" env=");
+                print(VTX_ENV_ISOLATED_TEST);
+                print(" live_market=");
+                print_u64(st.live_market_enabled as u64);
+                print(" accounts=");
+                print_u64(st.account_count as u64);
+                print(" assets=");
+                print_u64(st.asset_count as u64);
+                print(" wallets=");
+                print_u64(st.wallet_count as u64);
+                print(" txs=");
+                print_u64(st.tx_count as u64);
+                print(" audit_seq=");
+                print_u64(st.audit_seq);
+                print(" snap_gen=");
+                print_u64(st.snapshot_gen);
+                print("\n");
+            }
+            Err(e) => vtx_print_err("status", e),
+        },
+        b"login" => {
+            let (acct, tok) = split_first(rest);
+            let (tok, _) = split_first(tok);
+            if acct.is_empty() || tok.is_empty() {
+                print("usage: vtx login <account> <token>\n");
+            } else {
+                match vtx_auth(ep, acct, tok) {
+                    Ok(r) => {
+                        print("vtx: logged in account=");
+                        print_bytes(acct);
+                        print(" id=");
+                        print_u64(r.account_id);
+                        print("\n");
+                    }
+                    Err(e) => vtx_print_err("login", e),
+                }
+            }
+        }
+        b"logout" => match vtx_logout(ep) {
+            Ok(_) => print("vtx: logged out\n"),
+            Err(e) => vtx_print_err("logout", e),
+        },
+        b"whoami" => match vtx_whoami(ep) {
+            Ok(r) => {
+                print("vtx: account_id=");
+                print_u64(r.account_id);
+                print(" role=");
+                print_u64(r.role as u64);
+                print("\n");
+            }
+            Err(e) => vtx_print_err("whoami", e),
+        },
+        b"account" => {
+            let (act, r1) = split_first(rest);
+            let (code, r2) = split_first(r1);
+            let (role_b, r3) = split_first(r2);
+            let (tok, _) = split_first(r3);
+            if act != b"create" || code.is_empty() || role_b.is_empty() || tok.is_empty() {
+                print("usage: vtx account create <code> <standard|auditor|issuer_admin> <token>\n");
+            } else {
+                let role = match role_b {
+                    b"standard" => VTX_ROLE_STANDARD,
+                    b"auditor" => VTX_ROLE_AUDITOR,
+                    b"issuer_admin" => VTX_ROLE_ISSUER_ADMIN,
+                    _ => 0,
+                };
+                match vtx_create_account(ep, code, role, tok) {
+                    Ok(r) => {
+                        print("vtx: account created code=");
+                        print_bytes(code);
+                        print(" id=");
+                        print_u64(r.account_id);
+                        print("\n");
+                    }
+                    Err(e) => vtx_print_err("account create", e),
+                }
+            }
+        }
+        b"asset" => {
+            let (act, r1) = split_first(rest);
+            if act == b"register" {
+                let (sym, r2) = split_first(r1);
+                let (unit, r3) = split_first(r2);
+                let (max_b, _) = split_first(r3);
+                if let Some(max_s) = vtx_parse_u64(max_b) {
+                    match vtx_register_asset(ep, sym, unit, max_s, VTX_ASSET_FLAG_ISOLATED_TEST) {
+                        Ok(r) => {
+                            print("vtx: asset registered id=");
+                            print_u64(r.asset_id as u64);
+                            print(" symbol=");
+                            print_bytes(sym);
+                            print(" max_supply=");
+                            print_u64(r.max_supply);
+                            print("\n");
+                        }
+                        Err(e) => vtx_print_err("asset register", e),
+                    }
+                } else {
+                    print("usage: vtx asset register <symbol> <unit> <max_supply>\n");
+                }
+            } else if act == b"info" {
+                let (sym, _) = split_first(r1);
+                match vtx_asset_info(ep, sym) {
+                    Ok(r) => {
+                        print("vtx: asset ");
+                        print_bytes(sym);
+                        print(" minted=");
+                        print_u64(r.minted);
+                        print(" circ=");
+                        print_u64(r.circulating);
+                        print(" consumed=");
+                        print_u64(r.consumed);
+                        print(" burned=");
+                        print_u64(r.burned);
+                        print(" cap=");
+                        print_u64(r.max_supply);
+                        print("\n");
+                    }
+                    Err(e) => vtx_print_err("asset info", e),
+                }
+            } else {
+                print("usage: vtx asset register <sym> <unit> <max> | vtx asset info <sym>\n");
+            }
+        }
+        b"balance" => {
+            let (acct, r1) = split_first(rest);
+            let (sym, _) = split_first(r1);
+            if acct.is_empty() || sym.is_empty() {
+                print("usage: vtx balance <account> <symbol>\n");
+            } else {
+                match vtx_balance(ep, acct, sym) {
+                    Ok(r) => {
+                        print("vtx: balance account=");
+                        print_bytes(acct);
+                        print(" asset=");
+                        print_bytes(sym);
+                        print(" available=");
+                        print_u64(r.available);
+                        print(" frozen=");
+                        print_u64(r.frozen);
+                        print(" total=");
+                        print_u64(r.total);
+                        print("\n");
+                    }
+                    Err(e) => vtx_print_err("balance", e),
+                }
+            }
+        }
+        b"mint" | b"transfer" | b"freeze" | b"unfreeze" => {
+            let (target, r1) = split_first(rest);
+            let (sym, r2) = split_first(r1);
+            let (amt_b, r3) = split_first(r2);
+            let (idem, _) = split_first(r3);
+            if target.is_empty() || sym.is_empty() || idem.is_empty() {
+                print("usage: vtx <mint|transfer|freeze|unfreeze> <target> <sym> <amt> <idem>\n");
+            } else if let Some(amt) = vtx_parse_u64(amt_b) {
+                let res = match sub {
+                    b"mint" => vtx_mint(ep, target, sym, amt, idem),
+                    b"transfer" => vtx_transfer(ep, target, sym, amt, idem),
+                    b"freeze" => vtx_freeze(ep, target, sym, amt, idem),
+                    _ => vtx_unfreeze(ep, target, sym, amt, idem),
+                };
+                match res {
+                    Ok(r) => {
+                        print("vtx: ");
+                        print_bytes(sub);
+                        print(" ok amt=");
+                        print_u64(amt);
+                        print(" tx=");
+                        print_u64(r.tx_id);
+                        print(" audit=");
+                        print_u64(r.audit_seq);
+                        print(" replayed=");
+                        print_u64(r.replayed as u64);
+                        print("\n");
+                    }
+                    Err(e) => vtx_print_err(core::str::from_utf8(sub).unwrap_or("op"), e),
+                }
+            } else {
+                print("vtx: amount must be an unsigned integer (no floats)\n");
+            }
+        }
+        b"consume" | b"burn" => {
+            let (sym, r1) = split_first(rest);
+            let (amt_b, r2) = split_first(r1);
+            let (idem, _) = split_first(r2);
+            if sym.is_empty() || idem.is_empty() {
+                print("usage: vtx <consume|burn> <sym> <amt> <idem>\n");
+            } else if let Some(amt) = vtx_parse_u64(amt_b) {
+                let res = if sub == b"consume" {
+                    vtx_consume(ep, sym, amt, idem)
+                } else {
+                    vtx_burn(ep, sym, amt, idem)
+                };
+                match res {
+                    Ok(r) => {
+                        print("vtx: ");
+                        print_bytes(sub);
+                        print(" ok amt=");
+                        print_u64(amt);
+                        print(" tx=");
+                        print_u64(r.tx_id);
+                        print(" audit=");
+                        print_u64(r.audit_seq);
+                        print(" replayed=");
+                        print_u64(r.replayed as u64);
+                        print("\n");
+                    }
+                    Err(e) => vtx_print_err(core::str::from_utf8(sub).unwrap_or("op"), e),
+                }
+            } else {
+                print("vtx: amount must be an unsigned integer (no floats)\n");
+            }
+        }
+        b"verify" => match vtx_verify(ep) {
+            Ok(r) => {
+                print("vtx: VERIFY OK txs=");
+                print_u64(r.tx_id);
+                print(" circ=");
+                print_u64(r.circulating);
+                print(" reconciled=");
+                print_u64(r.replayed as u64);
+                print(" audit_records=");
+                print_u64(r.audit_seq);
+                print(" tail=");
+                vtx_print_hex_bytes(&r.hash_prefix[..8]);
+                print("\n");
+            }
+            Err(e) => vtx_print_err("verify", e),
+        },
+        b"audit" => {
+            let (cnt_b, _) = split_first(rest);
+            let want = vtx_parse_u64(cnt_b).unwrap_or(8).min(32);
+            if let Ok(st) = vtx_status(ep) {
+                let start = st.audit_seq.saturating_sub(want).saturating_add(1).max(1);
+                let mut seq = start;
+                while seq <= st.audit_seq {
+                    if let Ok(r) = vtx_audit_get(ep, seq) {
+                        print("vtx: audit seq=");
+                        print_u64(r.audit_seq);
+                        print(" op=");
+                        print_u64(r.op_code as u64);
+                        print(" outcome=");
+                        print(if r.outcome == 1 { "COMMITTED" } else { "DENIED" });
+                        print(" actor=");
+                        print_u64(r.actor_id);
+                        print(" amt=");
+                        print_u64(r.amount);
+                        print(" tx=");
+                        print_u64(r.tx_id);
+                        print(" hash=");
+                        vtx_print_hex_bytes(&r.hash_prefix[..6]);
+                        print("\n");
+                    }
+                    seq += 1;
+                }
+            }
+        }
+        _ => vtx_help(),
+    }
+    let _ = cap_close(ep);
+}
+
 fn execute_line(
     vfs_ep: u32,
     init_ep: u32,
@@ -3311,11 +3819,19 @@ fn execute_line(
     match cmd {
         b"help" => cmd_help(),
         b"version" | b"uname" => cmd_version(),
+        b"date" => cmd_date(),
+        b"echo" => {
+            print_bytes(arg);
+            print("\n");
+        }
         b"uptime" => cmd_uptime(),
         b"mem" => cmd_mem(),
         b"ps" => cmd_ps(),
         b"services" => cmd_services(),
+        b"service" => cmd_service(init_ep, arg),
+        b"app" => cmd_app(vfs_ep, init_ep, arg),
         b"vmail" => cmd_vmail(vfs_ep, init_ep, arg),
+        b"vtx" => cmd_vtx(arg),
         b"ls" => cmd_ls(vfs_ep, arg),
         b"cat" => cmd_cat(vfs_ep, arg),
         b"write" => cmd_write(vfs_ep, arg),
@@ -3333,6 +3849,8 @@ fn execute_line(
         b"log" => cmd_log(log_ep, arg),
         b"run" => cmd_run(init_ep, arg),
         b"clear" => print("\x1b[2J\x1b[H"),
+        b"reboot" => cmd_power(vfs_ep, log_ep, true),
+        b"shutdown" => cmd_power(vfs_ep, log_ep, false),
         b"exit" => {
             print("[v_shell] exiting\n");
             return false;

@@ -23,17 +23,17 @@ use veltrix_sched::{
 };
 use veltrix_uart;
 use veltrix_virtio::{self, BlkError, SECTOR_SIZE};
-use veltrix_vmm::{is_user_range, PageFlags};
+use veltrix_vmm::{clean_dcache_range, is_user_range, PageFlags, USER_FB_BASE};
 
 pub const MAX_CSPACES: usize = 32;
 pub const MAX_CAPS_PER_PROC: usize = 64; // Handle 0 reserved; valid handles 1..63
 pub const MAX_ENDPOINTS: usize = 32;
 pub const EP_QUEUE_CAP: usize = 8;
 pub const MAX_PENDING_REPLIES: usize = 64;
-pub const MAX_SERVICES: usize = 16;
+pub const MAX_SERVICES: usize = 24;
 
 pub const MAX_SHM_OBJS: usize = 32;
-pub const MAX_SHM_PAGES: usize = 160; // Up to 640 KiB per SHM object
+pub const MAX_SHM_PAGES: usize = 1024; // Up to 4 MiB per SHM object (supports 1024x768x4 backbuffer)
 pub const MAX_SHM_MAPS: usize = 64;
 
 pub static IPC_SENDS: AtomicU64 = AtomicU64::new(0);
@@ -59,6 +59,8 @@ pub enum KernelObject {
     NetDev { id: usize, gen: u64 },
     ProcAuthority,
     ConsoleAuthority,
+    DisplayAuthority,
+    PowerAuthority,
 }
 
 #[derive(Clone, Copy)]
@@ -145,6 +147,30 @@ impl CSpace {
                 && (self.caps[h].rights & RIGHT_CONSOLE) == RIGHT_CONSOLE
             {
                 return true;
+            }
+        }
+        false
+    }
+
+    fn has_display_right(&self) -> bool {
+        for h in 1..MAX_CAPS_PER_PROC {
+            if self.caps[h].obj == KernelObject::DisplayAuthority
+                && (self.caps[h].rights & RIGHT_DISPLAY) == RIGHT_DISPLAY
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn has_power_right(&self) -> bool {
+        for h in 1..MAX_CAPS_PER_PROC {
+            match self.caps[h].obj {
+                KernelObject::PowerAuthority if (self.caps[h].rights & RIGHT_POWER) == RIGHT_POWER => return true,
+                KernelObject::DisplayAuthority if (self.caps[h].rights & RIGHT_DISPLAY) == RIGHT_DISPLAY => return true,
+                KernelObject::ConsoleAuthority if (self.caps[h].rights & RIGHT_CONSOLE) == RIGHT_CONSOLE => return true,
+                KernelObject::ProcAuthority if (self.caps[h].rights & RIGHT_PROC_MANAGE) == RIGHT_PROC_MANAGE => return true,
+                _ => {}
             }
         }
         false
@@ -476,7 +502,12 @@ pub fn init() {
             nx.services[i] = ServiceEntry::empty();
         }
         for i in 0..MAX_SHM_OBJS {
-            nx.shms[i] = ShmObj::empty();
+            nx.shms[i].used = false;
+            nx.shms[i].gen = 0;
+            nx.shms[i].size_bytes = 0;
+            nx.shms[i].num_pages = 0;
+            nx.shms[i].handle_refs = 0;
+            nx.shms[i].map_refs = 0;
         }
         for i in 0..MAX_SHM_MAPS {
             nx.shm_maps[i] = ShmMapping::empty();
@@ -557,6 +588,30 @@ pub fn grant_console_authority(pid: u32) -> Option<u32> {
         let nx = &mut *addr_of_mut!(NEXUS);
         nx.get_or_create_cspace(pid)
             .and_then(|cs| cs.alloc_cap(KernelObject::ConsoleAuthority, RIGHT_CONSOLE | RIGHT_GRANT))
+    };
+    irq_restore(daif);
+    res
+}
+
+/// Grant a process `DisplayAuthority` for framebuffer mapping, VirtIO input polling, and GUI TTY control.
+pub fn grant_display_authority(pid: u32) -> Option<u32> {
+    let daif = irq_save();
+    let res = unsafe {
+        let nx = &mut *addr_of_mut!(NEXUS);
+        nx.get_or_create_cspace(pid)
+            .and_then(|cs| cs.alloc_cap(KernelObject::DisplayAuthority, RIGHT_DISPLAY))
+    };
+    irq_restore(daif);
+    res
+}
+
+/// Grant a process `PowerAuthority` for PSCI shutdown/reboot.
+pub fn grant_power_authority(pid: u32) -> Option<u32> {
+    let daif = irq_save();
+    let res = unsafe {
+        let nx = &mut *addr_of_mut!(NEXUS);
+        nx.get_or_create_cspace(pid)
+            .and_then(|cs| cs.alloc_cap(KernelObject::PowerAuthority, RIGHT_POWER))
     };
     irq_restore(daif);
     res
@@ -701,6 +756,9 @@ pub fn on_process_terminate(dead_pid: u32, faulted: bool) {
 
         // 5. Release all capability refs in dead_pid's CSpace and destroy CSpace.
         if let Some(ci) = nx.find_cspace(dead_pid) {
+            if nx.cspaces[ci].has_display_right() {
+                veltrix_uart::tty_set_enabled(false);
+            }
             for h in 1..MAX_CAPS_PER_PROC {
                 let obj = nx.cspaces[ci].caps[h].obj;
                 if obj != KernelObject::Empty {
@@ -779,6 +837,18 @@ pub fn handle_syscall(nr: u64, frame: &mut TrapFrame) -> Option<i64> {
         SYS_NET_RESET => sys_net_reset(frame.x[0] as u32),
         SYS_GETRANDOM => sys_getrandom(frame.x[0] as usize, frame.x[1] as usize, frame.x[2]),
         SYS_RNG_INFO => sys_rng_info(frame.x[0] as usize),
+        SYS_FB_INFO => sys_fb_info(frame.x[0] as usize),
+        SYS_FB_MAP => sys_fb_map(),
+        SYS_FB_FLUSH => sys_fb_flush(
+            frame.x[0] as u32,
+            frame.x[1] as u32,
+            frame.x[2] as u32,
+            frame.x[3] as u32,
+        ),
+        SYS_INPUT_POLL => sys_input_poll(frame.x[0] as usize, frame.x[1] as usize),
+        SYS_RTC_READ => sys_rtc_read(),
+        SYS_POWER => sys_power(frame.x[0]),
+        SYS_TTY_CTL => sys_tty_ctl(frame.x[0], frame.x[1] as usize, frame.x[2] as usize),
         _ => return None,
     };
     Some(res)
@@ -1675,59 +1745,88 @@ fn sys_svc_lookup(name_ptr: usize, name_len: usize) -> i64 {
 
 // ---- Foundation F05: V-SHM Shared Memory ----
 
+fn shm_page_pa(shm_id: usize, shm_gen: u64, page_idx: usize) -> usize {
+    let daif = irq_save();
+    let pa = unsafe {
+        let nx = &*addr_of!(NEXUS);
+        if shm_id < MAX_SHM_OBJS
+            && nx.shms[shm_id].matches(shm_gen)
+            && page_idx < nx.shms[shm_id].num_pages
+        {
+            nx.shms[shm_id].pages[page_idx]
+        } else {
+            0
+        }
+    };
+    irq_restore(daif);
+    pa
+}
+
 fn sys_shm_create(size_bytes: usize) -> i64 {
     if size_bytes == 0 || size_bytes > MAX_SHM_PAGES * PAGE_SIZE {
         return E_INVAL;
     }
     let num_pages = (size_bytes + PAGE_SIZE - 1) / PAGE_SIZE;
-    let mut pages = [0usize; MAX_SHM_PAGES];
+    let pid = current_pid();
+
+    // Reserve SHM slot in-place first (zero 4KiB stack allocation!).
+    let (shm_id, gen) = {
+        let daif = irq_save();
+        let res = unsafe {
+            let nx = &mut *addr_of_mut!(NEXUS);
+            let mut slot = None;
+            for i in 0..MAX_SHM_OBJS {
+                if !nx.shms[i].used {
+                    slot = Some(i);
+                    break;
+                }
+            }
+            let Some(shm_id) = slot else {
+                irq_restore(daif);
+                return E_NOMEM;
+            };
+            let Some(gen) = nx.alloc_gen() else {
+                irq_restore(daif);
+                return E_NOMEM;
+            };
+            nx.shms[shm_id].used = true;
+            nx.shms[shm_id].gen = gen;
+            nx.shms[shm_id].size_bytes = size_bytes;
+            nx.shms[shm_id].num_pages = 0;
+            nx.shms[shm_id].handle_refs = 1;
+            nx.shms[shm_id].map_refs = 0;
+            (shm_id, gen)
+        };
+        irq_restore(daif);
+        res
+    };
+
     for i in 0..num_pages {
         let Some(pa) = PhysAllocator::alloc() else {
-            for k in 0..i {
-                let _ = PhysAllocator::free(pages[k]);
+            let daif = irq_save();
+            unsafe {
+                let nx = &mut *addr_of_mut!(NEXUS);
+                nx.shms[shm_id].handle_refs = 0;
+                nx.try_reclaim_shm(shm_id);
             }
+            irq_restore(daif);
             return E_NOMEM;
         };
         unsafe {
             core::ptr::write_bytes(pa as *mut u8, 0, PAGE_SIZE);
         }
-        pages[i] = pa;
+        let daif = irq_save();
+        unsafe {
+            let nx = &mut *addr_of_mut!(NEXUS);
+            nx.shms[shm_id].pages[i] = pa;
+            nx.shms[shm_id].num_pages = i + 1;
+        }
+        irq_restore(daif);
     }
 
-    let pid = current_pid();
     let daif = irq_save();
     let res = unsafe {
         let nx = &mut *addr_of_mut!(NEXUS);
-        let mut slot = None;
-        for i in 0..MAX_SHM_OBJS {
-            if !nx.shms[i].used {
-                slot = Some(i);
-                break;
-            }
-        }
-        let Some(shm_id) = slot else {
-            irq_restore(daif);
-            for k in 0..num_pages {
-                let _ = PhysAllocator::free(pages[k]);
-            }
-            return E_NOMEM;
-        };
-        let Some(gen) = nx.alloc_gen() else {
-            irq_restore(daif);
-            for k in 0..num_pages {
-                let _ = PhysAllocator::free(pages[k]);
-            }
-            return E_NOMEM;
-        };
-        nx.shms[shm_id] = ShmObj {
-            used: true,
-            gen,
-            size_bytes,
-            num_pages,
-            pages,
-            handle_refs: 1,
-            map_refs: 0,
-        };
         let Some(cs) = nx.get_or_create_cspace(pid) else {
             nx.shms[shm_id].handle_refs = 0;
             nx.try_reclaim_shm(shm_id);
@@ -1760,8 +1859,8 @@ fn sys_shm_map(shm_cap: u32, va_hint: usize, map_flags: u32) -> i64 {
     let want_write = (map_flags & SHM_MAP_WRITE) != 0;
     let pid = current_pid();
 
-    // 1. Validate capability & snapshot physical page list + pin map_refs tentatively
-    let (shm_id, shm_gen, num_pages, pages, map_slot) = {
+    // 1. Validate capability & pin map_refs tentatively
+    let (shm_id, shm_gen, num_pages, map_slot) = {
         let daif = irq_save();
         let res = unsafe {
             let nx = &mut *addr_of_mut!(NEXUS);
@@ -1812,7 +1911,7 @@ fn sys_shm_map(shm_cap: u32, va_hint: usize, map_flags: u32) -> i64 {
                 num_pages: nx.shms[id].num_pages,
                 _writable: want_write,
             };
-            (id, gen, nx.shms[id].num_pages, nx.shms[id].pages, mslot)
+            (id, gen, nx.shms[id].num_pages, mslot)
         };
         irq_restore(daif);
         res
@@ -1834,9 +1933,11 @@ fn sys_shm_map(shm_cap: u32, va_hint: usize, map_flags: u32) -> i64 {
             va_hint
         };
         for i in 0..num_pages {
-            if sp
-                .map_user_page(base_va + i * PAGE_SIZE, pages[i], page_flags, false)
-                .is_err()
+            let pa = shm_page_pa(shm_id, shm_gen, i);
+            if pa == 0
+                || sp
+                    .map_user_page(base_va + i * PAGE_SIZE, pa, page_flags, false)
+                    .is_err()
             {
                 for k in 0..i {
                     let _ = sp.unmap_user_page(base_va + k * PAGE_SIZE);
@@ -2128,8 +2229,8 @@ fn sys_proc_spawn_shm(
     };
     let name_str = core::str::from_utf8(&name_buf[..nlen]).unwrap_or("ext");
 
-    // Snapshot SHM pages under lock (pinning map_refs temporarily so pages cannot vanish while loading!)
-    let (shm_id, shm_gen, num_pages, pages) = {
+    // Pin map_refs so SHM pages cannot be reclaimed while loading ELF (zero 4KiB stack copy!).
+    let (shm_id, shm_gen, num_pages) = {
         let daif = irq_save();
         let res = unsafe {
             let nx = &mut *addr_of_mut!(NEXUS);
@@ -2159,7 +2260,7 @@ fn sys_proc_spawn_shm(
                 return E_INVAL;
             }
             nx.shms[id].map_refs = nx.shms[id].map_refs.saturating_add(1);
-            (id, gen, nx.shms[id].num_pages, nx.shms[id].pages)
+            (id, gen, nx.shms[id].num_pages)
         };
         irq_restore(daif);
         res
@@ -2176,10 +2277,11 @@ fn sys_proc_spawn_shm(
         if copied >= elf_len {
             break;
         }
+        let pa = shm_page_pa(shm_id, shm_gen, i);
         let chunk = (elf_len - copied).min(PAGE_SIZE);
         unsafe {
             core::ptr::copy_nonoverlapping(
-                pages[i] as *const u8,
+                pa as *const u8,
                 (tmp_pa + copied) as *mut u8,
                 chunk,
             );
@@ -2217,6 +2319,12 @@ fn sys_proc_spawn_shm(
             }
             if (grant_flags & SPAWN_GRANT_NET0) != 0 {
                 let _ = grant_net_device(child_pid, 0, RIGHT_NET_RX | RIGHT_NET_TX);
+            }
+            if (grant_flags & SPAWN_GRANT_DISPLAY) != 0 && current_has_display() {
+                let _ = grant_display_authority(child_pid);
+            }
+            if (grant_flags & SPAWN_GRANT_POWER) != 0 && current_has_power() {
+                let _ = grant_power_authority(child_pid);
             }
             EXT_PROCS_SPAWNED.fetch_add(1, Ordering::Relaxed);
             child_pid as i64
@@ -2496,5 +2604,235 @@ fn sys_rng_info(out_ptr: usize) -> i64 {
     match copy_struct_to_user(out_ptr, &info) {
         Ok(()) => E_OK,
         Err(e) => e,
+    }
+}
+
+// ---- Genesis Day 0.2.0: Display, VirtIO-Input, Hardware RTC, PSCI Power & GUI TTY ----
+
+fn current_has_display() -> bool {
+    let pid = current_pid();
+    let daif = irq_save();
+    let ok = unsafe {
+        let nx = &*addr_of!(NEXUS);
+        nx.find_cspace(pid)
+            .map(|ci| nx.cspaces[ci].has_display_right())
+            .unwrap_or(false)
+    };
+    irq_restore(daif);
+    ok
+}
+
+fn current_has_power() -> bool {
+    let pid = current_pid();
+    let daif = irq_save();
+    let ok = unsafe {
+        let nx = &*addr_of!(NEXUS);
+        nx.find_cspace(pid)
+            .map(|ci| nx.cspaces[ci].has_power_right())
+            .unwrap_or(false)
+    };
+    irq_restore(daif);
+    ok
+}
+
+fn sys_fb_info(out_ptr: usize) -> i64 {
+    let pid = current_pid();
+    let Some(desc) = veltrix_display::framebuffer() else {
+        return E_NOTFOUND;
+    };
+    let mapped = with_process_address_space_mut(pid, |sp| {
+        if sp.translate_user(USER_FB_BASE).is_some() {
+            (USER_FB_BASE + (desc.phys_base & (PAGE_SIZE - 1))) as u64
+        } else {
+            0u64
+        }
+    })
+    .unwrap_or(0);
+    let info = FbInfo {
+        width: desc.width,
+        height: desc.height,
+        stride_pixels: desc.stride_pixels,
+        pixel_format: desc.pixel_format,
+        size_bytes: desc.size_bytes as u64,
+        mapped_va: mapped,
+    };
+    match copy_struct_to_user(out_ptr, &info) {
+        Ok(()) => E_OK,
+        Err(e) => e,
+    }
+}
+
+fn sys_fb_map() -> i64 {
+    if !current_has_display() {
+        CAP_DENIES.fetch_add(1, Ordering::Relaxed);
+        return E_PERM;
+    }
+    let Some(desc) = veltrix_display::framebuffer() else {
+        return E_NOTFOUND;
+    };
+    let off = desc.phys_base & (PAGE_SIZE - 1);
+    let base_pa = desc.phys_base & !(PAGE_SIZE - 1);
+    let total = off.saturating_add(desc.size_bytes);
+    let npages = (total + PAGE_SIZE - 1) / PAGE_SIZE;
+    if npages == 0 || npages > (16 * 1024 * 1024 / PAGE_SIZE) {
+        return E_INVAL;
+    }
+    let res = with_current_address_space_mut(|sp| {
+        if sp.translate_user(USER_FB_BASE).is_some() {
+            return Ok(USER_FB_BASE + off);
+        }
+        for i in 0..npages {
+            let va = USER_FB_BASE + i * PAGE_SIZE;
+            let pa = base_pa + i * PAGE_SIZE;
+            if sp.map_user_fb_page(va, pa, desc.in_ram).is_err() {
+                for j in 0..i {
+                    let _ = sp.unmap_user_page(USER_FB_BASE + j * PAGE_SIZE);
+                }
+                return Err(E_NOMEM);
+            }
+        }
+        Ok(USER_FB_BASE + off)
+    });
+    match res {
+        Some(Ok(va)) => {
+            if desc.in_ram {
+                clean_dcache_range(desc.phys_base, desc.size_bytes);
+            }
+            va as i64
+        }
+        Some(Err(e)) => e,
+        None => E_FAULT,
+    }
+}
+
+fn sys_fb_flush(x: u32, y: u32, w: u32, h: u32) -> i64 {
+    if !current_has_display() {
+        CAP_DENIES.fetch_add(1, Ordering::Relaxed);
+        return E_PERM;
+    }
+    let Some(desc) = veltrix_display::framebuffer() else {
+        return E_NOTFOUND;
+    };
+    if !desc.in_ram {
+        unsafe { core::arch::asm!("dsb sy", options(nostack, preserves_flags)); }
+        return E_OK;
+    }
+    let _ = x;
+    let y0 = (y as usize).min(desc.height as usize);
+    let rows = if w == 0 || h == 0 {
+        desc.height as usize
+    } else {
+        (h as usize).min((desc.height as usize).saturating_sub(y0))
+    };
+    let stride_bytes = (desc.stride_pixels as usize).saturating_mul(4);
+    let off = y0.saturating_mul(stride_bytes);
+    let len = rows.saturating_mul(stride_bytes).min(desc.size_bytes.saturating_sub(off));
+    if len > 0 {
+        clean_dcache_range(desc.phys_base + off, len);
+    }
+    E_OK
+}
+
+fn sys_input_poll(out_ptr: usize, max_events: usize) -> i64 {
+    if !current_has_display() {
+        CAP_DENIES.fetch_add(1, Ordering::Relaxed);
+        return E_PERM;
+    }
+    if max_events == 0 {
+        return 0;
+    }
+    let cap = max_events.min(64);
+    let byte_len = cap * size_of::<InputEvent>();
+    if with_current_address_space(|sp| sp.is_user_range_writable(out_ptr, byte_len)) != Some(true) {
+        return E_FAULT;
+    }
+    let mut kbuf = [InputEvent::empty(); 64];
+    let got = veltrix_virtio::input::poll_events(&mut kbuf[..cap]);
+    if got > 0 {
+        let raw = unsafe {
+            core::slice::from_raw_parts(kbuf.as_ptr() as *const u8, got * size_of::<InputEvent>())
+        };
+        if with_current_address_space(|sp| sp.copy_to_user(out_ptr, raw)) != Some(Ok(())) {
+            return E_FAULT;
+        }
+    }
+    got as i64
+}
+
+fn sys_rtc_read() -> i64 {
+    veltrix_display::rtc_unix_secs() as i64
+}
+
+fn sys_power(op: u64) -> i64 {
+    if !current_has_power() {
+        CAP_DENIES.fetch_add(1, Ordering::Relaxed);
+        return E_PERM;
+    }
+    match op {
+        POWER_OP_SHUTDOWN => veltrix_display::psci_shutdown(),
+        POWER_OP_REBOOT => veltrix_display::psci_reboot(),
+        _ => E_INVAL,
+    }
+}
+
+fn sys_tty_ctl(op: u64, ptr: usize, len: usize) -> i64 {
+    if !current_has_display() {
+        CAP_DENIES.fetch_add(1, Ordering::Relaxed);
+        return E_PERM;
+    }
+    match op {
+        TTY_OP_ATTACH => {
+            veltrix_uart::tty_set_enabled(true);
+            E_OK
+        }
+        TTY_OP_DETACH => {
+            veltrix_uart::tty_set_enabled(false);
+            E_OK
+        }
+        TTY_OP_READ_OUT => {
+            if len == 0 {
+                return 0;
+            }
+            let cap = len.min(4096);
+            if with_current_address_space(|sp| sp.is_user_range_writable(ptr, cap)) != Some(true) {
+                return E_FAULT;
+            }
+            let mut kbuf = [0u8; 512];
+            let mut total = 0usize;
+            while total < cap {
+                let want = (cap - total).min(kbuf.len());
+                let got = veltrix_uart::tty_drain_out(&mut kbuf[..want]);
+                if got == 0 {
+                    break;
+                }
+                if with_current_address_space(|sp| sp.copy_to_user(ptr + total, &kbuf[..got]))
+                    != Some(Ok(()))
+                {
+                    return E_FAULT;
+                }
+                total += got;
+            }
+            total as i64
+        }
+        TTY_OP_WRITE_IN => {
+            if len == 0 {
+                return 0;
+            }
+            if len > 256 {
+                return E_INVAL;
+            }
+            if with_current_address_space(|sp| sp.is_user_range_readable(ptr, len)) != Some(true) {
+                return E_FAULT;
+            }
+            let mut kbuf = [0u8; 256];
+            if with_current_address_space(|sp| sp.copy_from_user(ptr, &mut kbuf[..len]))
+                != Some(Ok(()))
+            {
+                return E_FAULT;
+            }
+            veltrix_uart::inject_rx(&kbuf[..len]);
+            len as i64
+        }
+        _ => E_INVAL,
     }
 }

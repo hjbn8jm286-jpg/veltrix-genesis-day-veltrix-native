@@ -1,0 +1,9 @@
+[package]
+name = "veltrix-display"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Veltrix OS — Framebuffer registry, PL031 hardware RTC, and ARM64 PSCI power control"
+
+[dependencies]
+veltrix-uart = { path = "../uart" }

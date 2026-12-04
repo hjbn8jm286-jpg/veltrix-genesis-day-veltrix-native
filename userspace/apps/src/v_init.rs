@@ -10,7 +10,7 @@
 
 use libveltrix::*;
 
-const MAX_MANAGED: usize = 8;
+const MAX_MANAGED: usize = 12;
 const MAX_RESTARTS: u32 = 3;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -285,6 +285,14 @@ pub extern "C" fn _start() -> ! {
     );
     st.start_service(5);
     let _ = wait_for_service("veltrix.federation", 2000).map(|c| cap_close(c));
+
+    st.svcs[6].set(
+        "svc_vtx",
+        "/bin/svc_vtx",
+        SPAWN_GRANT_SVC_REGISTER | SPAWN_GRANT_SVC_LOOKUP,
+    );
+    st.start_service(6);
+    let _ = wait_for_service("veltrix.vtx", 2000).map(|c| cap_close(c));
 
     print("[v_init] online (external services booted, restart policy active)\n");
 

@@ -1301,7 +1301,15 @@ version = "0.0.5"
 dependencies = [
  "libveltrix",
  "veltrix-federation-sdk",
+ "veltrix-vtx",
  "vlens-vos-entity-protocol",
+]
+
+[[package]]
+name = "veltrix-vtx"
+version = "0.0.1"
+dependencies = [
+ "veltrix-abi",
 ]
 
 [[package]]

@@ -14,6 +14,7 @@ use veltrix_pmm::{PhysAllocator, PAGE_SIZE};
 use veltrix_timer;
 use veltrix_uart;
 
+pub mod input;
 pub mod net;
 pub mod rng;
 
@@ -655,6 +656,9 @@ pub fn on_irq(irq: u32) -> bool {
         return true;
     }
     if rng::on_rng_irq(irq) {
+        return true;
+    }
+    if input::on_input_irq(irq) {
         return true;
     }
     unsafe {

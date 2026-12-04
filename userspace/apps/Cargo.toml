@@ -8,6 +8,7 @@ description = "Veltrix Native Life 0.0.3, Nexus 0.0.4 & Foundation 0.0.5 real EL
 [dependencies]
 libveltrix = { path = "../libveltrix" }
 vlens-vos-entity-protocol = { path = "../vlens-entity-protocol" }
+veltrix-vtx = { path = "../../crates/vtx" }
 # Used only by `v_shell` for V-Mail Treaty HPKE (other bins do not reference it).
 veltrix-federation-sdk = { path = "../../crates/federation-sdk", default-features = false, features = ["native-hpke"] }
 
@@ -189,3 +190,29 @@ path = "src/u_vlens_entity_probe.rs"
 [[bin]]
 name = "u_fed_agent"
 path = "src/u_fed_agent.rs"
+
+# ---- VTX Genesis 0.0.1 native EL0 token exchange & double-entry ledger service ----
+[[bin]]
+name = "svc_vtx"
+path = "src/svc_vtx.rs"
+
+[[bin]]
+name = "u_vtx_test"
+path = "src/u_vtx_test.rs"
+
+[[bin]]
+name = "u_vtx_worker"
+path = "src/u_vtx_worker.rs"
+
+# ---- Genesis Day 0.2.0 native graphical desktop, shell GUI apps & flagship clients ----
+[[bin]]
+name = "v_desktop"
+path = "src/v_desktop.rs"
+
+[[bin]]
+name = "u_vmail_gui"
+path = "src/u_vmail_gui.rs"
+
+[[bin]]
+name = "u_vtx_gui"
+path = "src/u_vtx_gui.rs"

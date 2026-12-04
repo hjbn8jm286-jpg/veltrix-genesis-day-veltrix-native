@@ -18,6 +18,8 @@ members = [
   "crates/nexus",
   "crates/virtio",
   "crates/rng",
+  "crates/display",
+  "crates/vtx",
   "crates/tls",
   "crates/federation-sdk",
 ]
