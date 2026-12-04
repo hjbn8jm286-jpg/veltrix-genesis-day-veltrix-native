@@ -821,7 +821,10 @@ impl FedDaemon {
             })
             .ok_or(E_NOTFOUND)?;
         for k in keys {
-            let active = json_str(k, "status").unwrap_or("active") == "active";
+            let active = json_str(k, "key_status")
+                .or_else(|| json_str(k, "status"))
+                .unwrap_or("active")
+                == "active";
             let alg = json_str(k, "algorithm").unwrap_or("");
             if active && alg == "X25519" {
                 if let Some(pk_b64) = json_str(k, "public_key") {

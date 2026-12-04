@@ -67,7 +67,7 @@ REQUIRED_MARKERS=(
   "net_online=0"
   "[foundation] PASS f06_vshell_live_commands"
   "[foundation] PASS vmail_shell_interactive leaked=0"
-  "V-Mail (LOCAL_SEALED passphrase + TREATY_HPKE 1:1; MLS/SMTP not native):"
+  "V-Mail (LOCAL + TLS + HPKE E2EE + Federation; MLS E2EE=E_NOSYS):"
   "vmail: list failed: permission denied / not logged in"
   "vmail: login first ('vmail login <mailbox>')"
   "usage: vmail register <mailbox>"

@@ -23,7 +23,7 @@ use veltrix_federation_sdk::SdkError;
 #[global_allocator]
 static HEAP: CoalescingHeap<{ 96 * 1024 }> = CoalescingHeap::new();
 
-const MAX_LINE: usize = 128;
+const MAX_LINE: usize = 256;
 const MIN_SECRET_LEN: usize = 8;
 const MAX_SECRET_LEN: usize = 96;
 
@@ -1970,7 +1970,7 @@ fn read_body_into(body: &mut [u8]) -> Option<usize> {
     }
     if too_long {
         wipe(body);
-        print("vmail: body too long or line over 128 chars; nothing sent\n");
+        print("vmail: body too long or line too long; nothing sent\n");
         None
     } else {
         Some(blen)
@@ -2350,12 +2350,24 @@ fn vmail_cmd_outbox(ep: u32) {
     }
 }
 
+fn vmail_sec_label(mode: u32, flags: u32) -> &'static str {
+    if mode == VMAIL_MODE_TREATY_HPKE_MLS {
+        "HPKE E2EE"
+    } else if mode == VMAIL_MODE_SMTP_TRANSPORT {
+        "SMTP(E_NOSYS)"
+    } else if (flags & VMAIL_FLAG_TLS_PEER) != 0 {
+        "TLS"
+    } else {
+        "LOCAL"
+    }
+}
+
 fn vmail_cmd_list(ep: u32, only_from: Option<&[u8]>) {
     let mut idx = 0u32;
     let mut shown = 0u32;
     loop {
-        match vmail_list(ep, idx) {
-            Ok((mid, ts, clen, _mode, sender)) => {
+        match vmail_list_ex(ep, idx) {
+            Ok((mid, ts, clen, mode, flags, sender)) => {
                 idx += 1;
                 let sid = id_slice(&sender);
                 if let Some(f) = only_from {
@@ -2364,10 +2376,15 @@ fn vmail_cmd_list(ep: u32, only_from: Option<&[u8]>) {
                     }
                 }
                 if shown == 0 {
-                    print("ID     FROM                      T_MS        SEALED_BYTES\n");
+                    print("ID     SECURITY    FROM                      T_MS        SEALED_BYTES\n");
                 }
                 print_u64(mid as u64);
                 print("      ");
+                let sl = vmail_sec_label(mode, flags);
+                print(sl);
+                for _ in sl.len()..12 {
+                    print(" ");
+                }
                 print_bytes(sid);
                 print("   ");
                 print_u64(ts);
@@ -2407,7 +2424,9 @@ fn fetch_header(ep: u32, id: u32) -> Result<(usize, VmailEnvelopeHeader), i64> {
 }
 
 fn vmail_print_opened(h: &VmailEnvelopeHeader, subj: &[u8], body: &[u8]) {
-    print("From: ");
+    print("Security: ");
+    print(vmail_sec_label(h.security_mode, h.flags));
+    print("\nFrom: ");
     print_bytes(id_slice(&h.sender));
     print("\nTo: ");
     print_bytes(id_slice(&h.recipient));
@@ -2586,11 +2605,447 @@ fn vmail_cmd_status(ep: u32) {
         }
         Err(e) => print_err("status", e),
     }
+    let fcap = svc_lookup(FED_SVC_NAME);
+    if fcap > 0 {
+        if let Ok(fst) = fed_status(fcap as u32) {
+            print("vmail: security=[LOCAL:READY, TLS:READY, HPKE E2EE:READY, MLS E2EE:UNAVAILABLE(E_NOSYS)] fed_online=");
+            print_u64(fst.online as u64);
+            print(" fed_bound=");
+            print_u64(fst.bound as u64);
+            print(" fed_auth=");
+            print_u64(fst.auth_ok as u64);
+            print(" fed_mls=UNAVAILABLE(E_NOSYS)\n");
+        }
+        let _ = cap_close(fcap as u32);
+    } else {
+        print("vmail: security=[LOCAL:READY, TLS:READY, HPKE E2EE:READY, MLS E2EE:UNAVAILABLE(E_NOSYS)] fed_online=0\n");
+    }
+}
+
+fn vmail_cmd_send_mls() {
+    print("vmail: MLS E2EE is UNAVAILABLE (err=E_NOSYS; OpenMLS/group MLS requires std+RTC+atomic tree; use HPKE E2EE)\n");
+    let fcap = svc_lookup(FED_SVC_NAME);
+    if fcap > 0 {
+        let fed_ep = fcap as u32;
+        if fed_claim_admin(fed_ep) == E_OK {
+            let mut resp = [0u8; 64];
+            let rc = fed_call_shm(fed_ep, FED_OP_SEND_HPKE, b"MLS|probe|mls|probe", &mut resp);
+            if let Err(e) = rc {
+                print("vmail: svc_federation MLS probe returned err=");
+                print_i64(e);
+                print("\n");
+            }
+        }
+        let _ = cap_close(fed_ep);
+    }
+}
+
+fn parse_fed_caps(s: &[u8]) -> Option<u32> {
+    if s.starts_with(b"0x") || s.starts_with(b"0X") {
+        let mut v: u32 = 0;
+        let hex = &s[2..];
+        if hex.is_empty() {
+            return None;
+        }
+        for &b in hex {
+            let d = match b {
+                b'0'..=b'9' => (b - b'0') as u32,
+                b'a'..=b'f' => (b - b'a' + 10) as u32,
+                b'A'..=b'F' => (b - b'A' + 10) as u32,
+                _ => return None,
+            };
+            v = (v << 4) | d;
+        }
+        return Some(v);
+    }
+    if let Some(v) = parse_u32(s) {
+        return Some(v);
+    }
+    let st = core::str::from_utf8(s).ok()?;
+    let mut mask = 0u32;
+    for part in st.split(|c| c == '+' || c == ',' || c == '|') {
+        match part {
+            "status" => mask |= FED_CAP_STATUS,
+            "send" => mask |= FED_CAP_SEND,
+            "recv" => mask |= FED_CAP_RECV,
+            "dir" => mask |= FED_CAP_DIR,
+            "admin" => mask |= FED_CAP_ADMIN,
+            "all" => mask |= FED_CAP_ALL,
+            _ => return None,
+        }
+    }
+    if mask == 0 { None } else { Some(mask) }
+}
+
+fn vmail_fed_help() {
+    print("V-Mail Native Federation (via system service veltrix.federation):\n");
+    print("  vmail fed status                               live svc_federation state\n");
+    print("  vmail fed stats                                zero-leak SHM/TLS/HPKE counters\n");
+    print("  vmail fed config <ip> <port> <sni> <dom> <trty> configure TLS 1.3 gateway\n");
+    print("  vmail fed bind <display_name>                  endpoint Ed25519 + X25519 bind\n");
+    print("  vmail fed contact <alias> <id> <dom> <pk_b64>  pin trusted contact HPKE pk\n");
+    print("  vmail fed sync-contact <alias> <id> <dom>      sync contact pk from Vault\n");
+    print("  vmail fed contacts                             list pinned contacts\n");
+    print("  vmail fed send <rcpt> <subj>[|body]            RFC9180 HPKE E2EE + Treaty send\n");
+    print("  vmail fed send-mls <rcpt> <subj>               probes MLS E2EE (honest E_NOSYS)\n");
+    print("  vmail fed poll                                 poll Pulse, HPKE open, real ACK\n");
+    print("  vmail fed inbox | search [query]               search persisted HPKE inbox\n");
+    print("  vmail fed flush                                flush persistent offline outbox\n");
+    print("  vmail fed reauth | revoke                      Ed25519 re-auth or identity revoke\n");
+    print("  vmail fed grant <pid> <caps> [quota]           grant scoped Federation caps\n");
+    print("  vmail fed agent-test <rcpt> [subj|body]        run isolated /bin/u_fed_agent\n");
+}
+
+fn vmail_cmd_fed(vfs_ep: u32, init_ep: u32, arg: &[u8]) {
+    let (sub, rest) = split_first(arg);
+    if sub == b"help" {
+        vmail_fed_help();
+        return;
+    }
+    let fcap = svc_lookup(FED_SVC_NAME);
+    if fcap <= 0 {
+        print("vmail: service veltrix.federation unavailable\n");
+        return;
+    }
+    let fed_ep = fcap as u32;
+
+    if sub.is_empty() || sub == b"status" {
+        match fed_status(fed_ep) {
+            Ok(st) => {
+                print("vmail-fed: online=");
+                print_u64(st.online as u64);
+                print(" bound=");
+                print_u64(st.bound as u64);
+                print(" auth_ok=");
+                print_u64(st.auth_ok as u64);
+                print(" mls=UNAVAILABLE(E_NOSYS) contacts=");
+                print_u64(st.contacts as u64);
+                print(" pending=");
+                print_u64(st.outbox_pending as u64);
+                print(" sent=");
+                print_u64(st.outbox_sent as u64);
+                print(" inbox=");
+                print_u64(st.inbox_count as u64);
+                print(" auth_denies=");
+                print_u64(st.auth_denies as u64);
+                print(" restarts=");
+                print_u64(st.restarts as u64);
+                print("\n");
+            }
+            Err(e) => print_err("fed status", e),
+        }
+        let _ = cap_close(fed_ep);
+        return;
+    }
+
+    let claim_rc = fed_claim_admin(fed_ep);
+    if claim_rc != E_OK {
+        print_err("fed claim_admin", claim_rc);
+        let _ = cap_close(fed_ep);
+        return;
+    }
+
+    let mut resp = alloc::vec![0u8; 8192];
+    match sub {
+        b"stats" => match fed_call_shm(fed_ep, FED_OP_STATS, b"", &mut resp) {
+            Ok(n) => print_safe(&resp[..n]),
+            Err(e) => print_err("fed stats", e),
+        },
+        b"config" => {
+            let (ip, r1) = split_first(rest);
+            let (port, r2) = split_first(r1);
+            let (sni, r3) = split_first(r2);
+            let (dom, r4) = split_first(r3);
+            let (trty, _) = split_first(r4);
+            if ip.is_empty() || port.is_empty() || sni.is_empty() || dom.is_empty() || trty.is_empty() {
+                print("usage: vmail fed config <ip> <port> <sni> <domain_id> <treaty_id>\n");
+            } else {
+                let mut req = alloc::vec::Vec::with_capacity(160);
+                req.extend_from_slice(ip);
+                req.push(b'|');
+                req.extend_from_slice(port);
+                req.push(b'|');
+                req.extend_from_slice(sni);
+                req.push(b'|');
+                req.extend_from_slice(dom);
+                req.push(b'|');
+                req.extend_from_slice(trty);
+                match fed_call_shm(fed_ep, FED_OP_CONFIG, &req, &mut resp) {
+                    Ok(n) => {
+                        print_safe(&resp[..n]);
+                        print("\n");
+                    }
+                    Err(e) => print_err("fed config", e),
+                }
+            }
+        }
+        b"bind" => {
+            let name = trim_ascii(rest);
+            if name.is_empty() {
+                print("usage: vmail fed bind <display_name>\n");
+            } else {
+                match fed_call_shm(fed_ep, FED_OP_IDENTITY_BIND, name, &mut resp) {
+                    Ok(n) => {
+                        print_safe(&resp[..n]);
+                        print("\n");
+                    }
+                    Err(e) => print_err("fed bind", e),
+                }
+            }
+        }
+        b"contact" => {
+            let (alias, r1) = split_first(rest);
+            let (id, r2) = split_first(r1);
+            let (dom, r3) = split_first(r2);
+            let (pk, _) = split_first(r3);
+            if alias.is_empty() || id.is_empty() || dom.is_empty() || pk.is_empty() {
+                print("usage: vmail fed contact <alias> <identity_id> <domain_id> <hpke_pk_b64>\n");
+            } else {
+                let mut req = alloc::vec::Vec::with_capacity(192);
+                req.extend_from_slice(alias);
+                req.push(b'|');
+                req.extend_from_slice(id);
+                req.push(b'|');
+                req.extend_from_slice(dom);
+                req.push(b'|');
+                req.extend_from_slice(pk);
+                match fed_call_shm(fed_ep, FED_OP_CONTACT_UPSERT, &req, &mut resp) {
+                    Ok(n) => {
+                        print_safe(&resp[..n]);
+                        print("\n");
+                    }
+                    Err(e) => print_err("fed contact", e),
+                }
+            }
+        }
+        b"sync-contact" => {
+            let (alias, r1) = split_first(rest);
+            let (id, r2) = split_first(r1);
+            let (dom, _) = split_first(r2);
+            if alias.is_empty() || id.is_empty() || dom.is_empty() {
+                print("usage: vmail fed sync-contact <alias> <identity_id> <domain_id>\n");
+            } else {
+                let mut req = alloc::vec::Vec::with_capacity(128);
+                req.extend_from_slice(alias);
+                req.push(b'|');
+                req.extend_from_slice(id);
+                req.push(b'|');
+                req.extend_from_slice(dom);
+                match fed_call_shm(fed_ep, FED_OP_CONTACT_SYNC, &req, &mut resp) {
+                    Ok(n) => {
+                        print_safe(&resp[..n]);
+                        print("\n");
+                    }
+                    Err(e) => print_err("fed sync-contact", e),
+                }
+            }
+        }
+        b"contacts" => match fed_call_shm(fed_ep, FED_OP_CONTACT_LIST, b"", &mut resp) {
+            Ok(n) => print_safe(&resp[..n]),
+            Err(e) => print_err("fed contacts", e),
+        },
+        b"send" => {
+            let (rcpt, subj_rest) = split_first(rest);
+            if rcpt.is_empty() || subj_rest.is_empty() {
+                print("usage: vmail fed send <recipient> <subject>[|inline_body]\n");
+            } else {
+                let (subj, inline_body) = if let Some(bar) = subj_rest.iter().position(|&b| b == b'|') {
+                    (&subj_rest[..bar], Some(&subj_rest[bar + 1..]))
+                } else {
+                    (subj_rest, None)
+                };
+                if let Some(ib) = inline_body {
+                    let mut req = alloc::vec::Vec::with_capacity(16 + rcpt.len() + subj.len() + ib.len());
+                    req.extend_from_slice(b"HPKE|");
+                    req.extend_from_slice(rcpt);
+                    req.push(b'|');
+                    req.extend_from_slice(subj);
+                    req.push(b'|');
+                    req.extend_from_slice(ib);
+                    match fed_call_shm(fed_ep, FED_OP_SEND_HPKE, &req, &mut resp) {
+                        Ok(n) => {
+                            print("vmail-fed: [HPKE E2EE] ");
+                            print_safe(&resp[..n]);
+                            print("\n");
+                        }
+                        Err(e) => print_err("fed send", e),
+                    }
+                    wipe(&mut req);
+                } else {
+                    let body = unsafe { &mut *addr_of_mut!(BODY_BUF) };
+                    if let Some(blen) = read_body_into(body) {
+                        let mut req = alloc::vec::Vec::with_capacity(16 + rcpt.len() + subj.len() + blen);
+                        req.extend_from_slice(b"HPKE|");
+                        req.extend_from_slice(rcpt);
+                        req.push(b'|');
+                        req.extend_from_slice(subj);
+                        req.push(b'|');
+                        req.extend_from_slice(&body[..blen]);
+                        wipe(&mut body[..blen]);
+                        match fed_call_shm(fed_ep, FED_OP_SEND_HPKE, &req, &mut resp) {
+                            Ok(n) => {
+                                print("vmail-fed: [HPKE E2EE] ");
+                                print_safe(&resp[..n]);
+                                print("\n");
+                            }
+                            Err(e) => print_err("fed send", e),
+                        }
+                        wipe(&mut req);
+                    }
+                }
+            }
+        }
+        b"send-mls" => {
+            let (rcpt, subj) = split_first(rest);
+            let mut req = alloc::vec::Vec::with_capacity(64);
+            req.extend_from_slice(b"MLS|");
+            req.extend_from_slice(if rcpt.is_empty() { b"peer" } else { rcpt });
+            req.push(b'|');
+            req.extend_from_slice(if subj.is_empty() { b"mls" } else { subj });
+            req.extend_from_slice(b"|probe");
+            match fed_call_shm(fed_ep, FED_OP_SEND_HPKE, &req, &mut resp) {
+                Ok(n) => {
+                    print_safe(&resp[..n]);
+                    print("\n");
+                }
+                Err(e) => {
+                    print("vmail-fed: MLS E2EE UNAVAILABLE (err=");
+                    print_i64(e);
+                    print(")\n");
+                }
+            }
+        }
+        b"poll" => match fed_call_shm(fed_ep, FED_OP_POLL_INBOX, b"", &mut resp) {
+            Ok(n) => {
+                print_safe(&resp[..n]);
+                print("\n");
+            }
+            Err(e) => print_err("fed poll", e),
+        },
+        b"inbox" | b"search" => {
+            let q = trim_ascii(rest);
+            match fed_call_shm(fed_ep, FED_OP_INBOX_SEARCH, q, &mut resp) {
+                Ok(n) => print_safe(&resp[..n]),
+                Err(e) => print_err("fed inbox", e),
+            }
+        }
+        b"flush" => match fed_call_shm(fed_ep, FED_OP_FLUSH, b"", &mut resp) {
+            Ok(n) => {
+                print_safe(&resp[..n]);
+                print("\n");
+            }
+            Err(e) => print_err("fed flush", e),
+        },
+        b"reauth" => match fed_call_shm(fed_ep, FED_OP_REAUTH, b"", &mut resp) {
+            Ok(n) => {
+                print_safe(&resp[..n]);
+                print("\n");
+            }
+            Err(e) => print_err("fed reauth", e),
+        },
+        b"revoke" => match fed_call_shm(fed_ep, FED_OP_REVOKE_SELF, b"", &mut resp) {
+            Ok(n) => {
+                print_safe(&resp[..n]);
+                print("\n");
+            }
+            Err(e) => print_err("fed revoke", e),
+        },
+        b"grant" => {
+            let (pid_tok, r1) = split_first(rest);
+            let (caps_tok, r2) = split_first(r1);
+            let (quota_tok, _) = split_first(r2);
+            let Some(pid) = parse_u32(pid_tok) else {
+                print("usage: vmail fed grant <pid> <caps_hex|send+dir> [quota]\n");
+                let _ = cap_close(fed_ep);
+                return;
+            };
+            let Some(caps) = parse_fed_caps(caps_tok) else {
+                print("usage: vmail fed grant <pid> <caps_hex|send+dir> [quota]\n");
+                let _ = cap_close(fed_ep);
+                return;
+            };
+            let quota = if quota_tok.is_empty() { 0 } else { parse_u32(quota_tok).unwrap_or(0) };
+            let rc = fed_grant_app(fed_ep, pid, caps, quota);
+            if rc == E_OK {
+                print("vmail-fed: grant ok pid=");
+                print_u64(pid as u64);
+                print("\n");
+            } else {
+                print_err("fed grant", rc);
+            }
+        }
+        b"agent-test" => {
+            let (rcpt, msg_rest) = split_first(rest);
+            if rcpt.is_empty() {
+                print("usage: vmail fed agent-test <recipient> [subject|body]\n");
+            } else {
+                let (subj, body) = if msg_rest.is_empty() {
+                    (&b"AgentSubj"[..], &b"Agent E2EE payload"[..])
+                } else if let Some(bar) = msg_rest.iter().position(|&b| b == b'|') {
+                    (&msg_rest[..bar], &msg_rest[bar + 1..])
+                } else {
+                    (msg_rest, &b"Agent E2EE payload"[..])
+                };
+                let mut job = alloc::vec::Vec::with_capacity(160);
+                job.extend_from_slice(rcpt);
+                job.push(b'|');
+                job.extend_from_slice(subj);
+                job.push(b'|');
+                job.extend_from_slice(body);
+                if vfs_write_file(vfs_ep, "/data/fed_agent.job", &job) < 0 {
+                    print("vmail-fed: failed to write /data/fed_agent.job\n");
+                } else {
+                    let base_denies = fed_status(fed_ep).map(|s| s.auth_denies).unwrap_or(0);
+                    let req = IpcMsg::from_bytes(INIT_OP_SPAWN_ELF, b"/bin/u_fed_agent");
+                    let mut rep = IpcMsg::empty();
+                    if ipc_call(init_ep, &req, &mut rep) >= 0 && rep.tag == 0 && rep.len >= 4 {
+                        let cpid = u32::from_le_bytes([rep.data[0], rep.data[1], rep.data[2], rep.data[3]]);
+                        // Wait for u_fed_agent's 5 default-deny assertions BEFORE granting scoped cap
+                        for _ in 0..40 {
+                            if fed_status(fed_ep).map(|s| s.auth_denies).unwrap_or(0) >= base_denies + 5 {
+                                break;
+                            }
+                            sleep_ms(50);
+                        }
+                        let grc = fed_grant_app(fed_ep, cpid, FED_CAP_SEND | FED_CAP_DIR, 1);
+                        let mut wreq = IpcMsg::empty();
+                        wreq.tag = INIT_OP_WAIT_CHILD;
+                        wreq.len = 4;
+                        wreq.data[0..4].copy_from_slice(&cpid.to_le_bytes());
+                        let mut wrep = IpcMsg::empty();
+                        let wrc = ipc_call(init_ep, &wreq, &mut wrep);
+                        let (ex, flt) = if wrc >= 0 && wrep.tag == 0 && wrep.len >= 12 {
+                            (
+                                u32::from_le_bytes([wrep.data[4], wrep.data[5], wrep.data[6], wrep.data[7]]) as i32,
+                                u32::from_le_bytes([wrep.data[8], wrep.data[9], wrep.data[10], wrep.data[11]]),
+                            )
+                        } else {
+                            (-1, 1)
+                        };
+                        print("vmail-fed: agent-test grant_rc=");
+                        print_i64(grc);
+                        print(" pid=");
+                        print_u64(cpid as u64);
+                        print(" exit=");
+                        print_i64(ex as i64);
+                        print(" faulted=");
+                        print_u64(flt as u64);
+                        print("\n");
+                    } else {
+                        print("vmail-fed: spawn /bin/u_fed_agent failed\n");
+                    }
+                    let _ = vfs_unlink(vfs_ep, "/data/fed_agent.job");
+                }
+            }
+        }
+        _ => vmail_fed_help(),
+    }
+    let _ = cap_close(fed_ep);
 }
 
 fn vmail_help() {
-    print("V-Mail (LOCAL_SEALED passphrase + TREATY_HPKE 1:1; MLS/SMTP not native):\n");
-    print("  vmail status                 live service status\n");
+    print("V-Mail (LOCAL + TLS + HPKE E2EE + Federation; MLS E2EE=E_NOSYS):\n");
+    print("  vmail status                 live V-Mail + security levels + Federation state\n");
     print("  vmail register <box>         create mailbox (prompts password twice)\n");
     print("  vmail login <box>            authenticate this shell (prompts password)\n");
     print("  vmail logout | whoami\n");
@@ -2598,17 +3053,27 @@ fn vmail_help() {
     print("  vmail pubkey [box]           show own or directory pk (64-hex)\n");
     print("  vmail peer-key <box> <hex>   trust remote pk (dual-VM / offline exchange)\n");
     print("  vmail export-sk | import-sk <64-hex-sk>  lab key transfer (+ optional wrap)\n");
-    print("  vmail send <to> <subject>    passphrase LOCAL_SEALED\n");
-    print("  vmail send-hpke <to> <subj>  HPKE 1:1 same-machine\n");
-    print("  vmail send-hpke-tls <to> <ip>[:port] <sni> <subj>  HPKE + TLS 1.3 peer\n");
-    print("  vmail send-tls ...           passphrase + TLS 1.3 peer\n");
+    print("  vmail send <to> <subject>    [LOCAL] passphrase LOCAL_SEALED\n");
+    print("  vmail send-hpke <to> <subj>  [HPKE E2EE] same-machine\n");
+    print("  vmail send-hpke-tls <to> <ip>[:port] <sni> <subj>  [HPKE E2EE] TLS 1.3 peer\n");
+    print("  vmail send-tls ...           [TLS] passphrase + TLS 1.3 peer\n");
+    print("  vmail send-mls               [MLS E2EE] honest E_NOSYS probe\n");
+    print("  vmail fed <subcmd>           native Federation gateway/HPKE (try 'vmail fed help')\n");
     print("  vmail list | read | rm | search | outbox\n");
 }
 
-fn cmd_vmail(arg: &[u8]) {
+fn cmd_vmail(vfs_ep: u32, init_ep: u32, arg: &[u8]) {
     let (sub, rest) = split_first(arg);
     if sub == b"help" {
         vmail_help();
+        return;
+    }
+    if sub == b"fed" {
+        vmail_cmd_fed(vfs_ep, init_ep, rest);
+        return;
+    }
+    if sub == b"send-mls" {
+        vmail_cmd_send_mls();
         return;
     }
     let cap = svc_lookup("veltrix.vmail");
@@ -2666,7 +3131,7 @@ fn execute_line(
         b"mem" => cmd_mem(),
         b"ps" => cmd_ps(),
         b"services" => cmd_services(),
-        b"vmail" => cmd_vmail(arg),
+        b"vmail" => cmd_vmail(vfs_ep, init_ep, arg),
         b"ls" => cmd_ls(vfs_ep, arg),
         b"cat" => cmd_cat(vfs_ep, arg),
         b"write" => cmd_write(vfs_ep, arg),

@@ -405,6 +405,37 @@ impl VirtioBlkDev {
         lba: u64,
         buf: &mut [u8],
     ) -> Result<usize, BlkError> {
+        let used = self.used_ptr();
+        // If a previous request timed out while still in flight on QEMU, drain its
+        // completion before reusing descriptor chain 0..2 or status/bounce DMA pages.
+        if self.last_used_idx != self.avail_idx {
+            let drain_start = veltrix_timer::ticks();
+            let mut drain_spins = 0u64;
+            loop {
+                dsb_sy();
+                let cur_used = read_volatile(&(*used).idx);
+                if cur_used == self.avail_idx {
+                    self.last_used_idx = cur_used;
+                    let isr = self.r32(REG_INTERRUPT_STATUS);
+                    if isr != 0 {
+                        self.w32(REG_INTERRUPT_ACK, isr);
+                    }
+                    break;
+                }
+                drain_spins += 1;
+                let timed_out = if drain_start > 0 {
+                    veltrix_timer::ticks().saturating_sub(drain_start) > 500
+                } else {
+                    drain_spins > 500_000_000
+                };
+                if timed_out {
+                    BLK_ERRORS.fetch_add(1, Ordering::Relaxed);
+                    return Err(BlkError::Timeout);
+                }
+                core::hint::spin_loop();
+            }
+        }
+
         // Populate request header + bounce buffer
         let hdr = VirtioBlkReqHdr {
             req_type: if write {
@@ -464,21 +495,23 @@ impl VirtioBlkDev {
         self.w32(REG_QUEUE_NOTIFY, 0);
         dsb_sy();
 
-        // Wait for completion (used.idx advances) with bounded timeout (~2 seconds)
-        let used = self.used_ptr();
+        // Wait for exact completion (used.idx catches up to avail_idx) with bounded timeout (5s)
         let start_tick = veltrix_timer::ticks();
         let mut spins = 0u64;
         loop {
             dsb_sy();
             let cur_used = read_volatile(&(*used).idx);
-            if cur_used != self.last_used_idx {
+            if cur_used == self.avail_idx {
                 self.last_used_idx = cur_used;
                 break;
             }
             spins += 1;
-            if spins > 20_000_000
-                || (start_tick > 0 && veltrix_timer::ticks().saturating_sub(start_tick) > 200)
-            {
+            let timed_out = if start_tick > 0 {
+                veltrix_timer::ticks().saturating_sub(start_tick) > 500
+            } else {
+                spins > 500_000_000
+            };
+            if timed_out {
                 BLK_ERRORS.fetch_add(1, Ordering::Relaxed);
                 return Err(BlkError::Timeout);
             }

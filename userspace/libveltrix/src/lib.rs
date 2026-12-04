@@ -1306,6 +1306,14 @@ pub fn vmail_list(
     vmail_ep: u32,
     idx: u32,
 ) -> Result<(u32, u64, u32, u32, [u8; VMAIL_MAX_ID_LEN]), i64> {
+    let (msg_id, ts_ms, cipher_len, mode, _flags, sender) = vmail_list_ex(vmail_ep, idx)?;
+    Ok((msg_id, ts_ms, cipher_len, mode, sender))
+}
+
+pub fn vmail_list_ex(
+    vmail_ep: u32,
+    idx: u32,
+) -> Result<(u32, u64, u32, u32, u32, [u8; VMAIL_MAX_ID_LEN]), i64> {
     let mut req = IpcMsg::empty();
     req.tag = VMAIL_OP_LIST;
     req.len = 4;
@@ -1336,7 +1344,12 @@ pub fn vmail_list(
     let mode = u32::from_le_bytes([rep.data[16], rep.data[17], rep.data[18], rep.data[19]]);
     let mut sender = [0u8; VMAIL_MAX_ID_LEN];
     sender.copy_from_slice(&rep.data[20..44]);
-    Ok((msg_id, ts_ms, cipher_len, mode, sender))
+    let flags = if rep.len >= 48 {
+        u32::from_le_bytes([rep.data[44], rep.data[45], rep.data[46], rep.data[47]])
+    } else {
+        0
+    };
+    Ok((msg_id, ts_ms, cipher_len, mode, flags, sender))
 }
 
 pub fn vmail_read_envelope(vmail_ep: u32, msg_id: u32, out_buf: &mut [u8]) -> Result<usize, i64> {

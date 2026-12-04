@@ -130,6 +130,7 @@ struct MsgIndex {
     timestamp_ms: u64,
     cipher_len: u32,
     security_mode: u32,
+    flags: u32,
     sender: [u8; VMAIL_MAX_ID_LEN],
     recipient: [u8; VMAIL_MAX_ID_LEN],
     nonce: [u8; 16],
@@ -144,6 +145,7 @@ impl MsgIndex {
             timestamp_ms: 0,
             cipher_len: 0,
             security_mode: 0,
+            flags: 0,
             sender: [0; VMAIL_MAX_ID_LEN],
             recipient: [0; VMAIL_MAX_ID_LEN],
             nonce: [0; 16],
@@ -790,6 +792,7 @@ impl VmailState {
                 timestamp_ms: hdr.timestamp_ms,
                 cipher_len: hdr.cipher_len,
                 security_mode: hdr.security_mode,
+                flags: hdr.flags,
                 sender: hdr.sender,
                 recipient: hdr.recipient,
                 nonce: hdr.nonce,
@@ -1387,6 +1390,7 @@ impl VmailState {
             timestamp_ms: ts,
             cipher_len: hdr.cipher_len,
             security_mode: hdr.security_mode,
+            flags: hdr.flags,
             sender: hdr.sender,
             recipient: hdr.recipient,
             nonce: hdr.nonce,
@@ -1411,7 +1415,8 @@ impl VmailState {
                     wr_u32(&mut out.data, 12, self.messages[i].cipher_len);
                     wr_u32(&mut out.data, 16, self.messages[i].security_mode);
                     out.data[20..44].copy_from_slice(&self.messages[i].sender);
-                    out.len = 44;
+                    wr_u32(&mut out.data, 44, self.messages[i].flags);
+                    out.len = 48;
                     return E_OK;
                 }
                 seen += 1;
@@ -2153,6 +2158,7 @@ impl VmailState {
             timestamp_ms: ts,
             cipher_len: hdr.cipher_len,
             security_mode: hdr.security_mode,
+            flags: hdr.flags,
             sender: hdr.sender,
             recipient: hdr.recipient,
             nonce: hdr.nonce,

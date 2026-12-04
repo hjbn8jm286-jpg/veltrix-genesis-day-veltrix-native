@@ -1,0 +1,126 @@
+{"ts": "2026-12-04T06:56:58.442008+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "federation core listening", "event": "listen", "path": "https://127.0.0.1:63918"}
+{"ts": "2026-12-04T06:56:58.667492+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "federation core listening", "event": "listen", "path": "https://127.0.0.1:63920"}
+{"ts": "2026-12-04T06:56:58.940928+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/identity/register HTTP/1.1\" 200 -", "event": "http", "path": "/v1/identity/register"}
+PASS Node B registers Bob (id=id-13813c92-91a4-4819-b78c-b4be5486583c)
+{"ts": "2026-12-04T06:56:59.001342+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/identity/challenge HTTP/1.1\" 200 -", "event": "http", "path": "/v1/identity/challenge"}
+{"ts": "2026-12-04T06:56:59.094048+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/identity/verify HTTP/1.1\" 200 -", "event": "http", "path": "/v1/identity/verify"}
+{"ts": "2026-12-04T06:56:59.174556+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/vault/keys/register HTTP/1.1\" 200 -", "event": "http", "path": "/v1/vault/keys/register"}
+PASS Node B Vault stores Bob X25519 pubkey
+{"ts": "2026-12-04T06:56:59.185781+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/treaty/bootstrap HTTP/1.1\" 200 -", "event": "http", "path": "/v1/treaty/bootstrap"}
+PASS Node A treaty bootstrap
+{"ts": "2026-12-04T06:56:59.198529+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/treaty/bootstrap HTTP/1.1\" 200 -", "event": "http", "path": "/v1/treaty/bootstrap"}
+PASS Node B treaty bootstrap
+{"ts": "2026-12-04T06:56:59.242613+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/sovereign/capabilities/grant HTTP/1.1\" 200 -", "event": "http", "path": "/v1/sovereign/capabilities/grant"}
+PASS Sovereign grants Bob pulse.publish on Node B
+{"ts": "2026-12-04T06:56:59.267279+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/treaty/peers/import HTTP/1.1\" 200 -", "event": "http", "path": "/v1/treaty/peers/import"}
+{"ts": "2026-12-04T06:56:59.285288+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/treaty/peers/import HTTP/1.1\" 200 -", "event": "http", "path": "/v1/treaty/peers/import"}
+{"ts": "2026-12-04T06:56:59.301414+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/treaty/peers/verify HTTP/1.1\" 200 -", "event": "http", "path": "/v1/treaty/peers/verify"}
+PASS Bilateral Treaty peer verify over HTTPS
+{"ts": "2026-12-04T06:56:59.328326+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /federation/v1/proposals HTTP/1.1\" 200 -", "event": "http", "path": "/federation/v1/proposals"}
+{"ts": "2026-12-04T06:56:59.328546+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/treaty/proposals HTTP/1.1\" 200 -", "event": "http", "path": "/v1/treaty/proposals"}
+{"ts": "2026-12-04T06:56:59.342477+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/treaty/proposals/tprop-1b9f0772-7a8a-428a-bf4b-4e19ee9f9d3b/accept HTTP/1.1\" 200 -", "event": "http", "path": "/v1/treaty/proposals/tprop-1b9f0772-7a8a-428a-bf4b-4e19ee9f9d3b/accept"}
+{"ts": "2026-12-04T06:56:59.365726+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /federation/v1/signatures HTTP/1.1\" 200 -", "event": "http", "path": "/federation/v1/signatures"}
+{"ts": "2026-12-04T06:56:59.366318+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/treaty/proposals/tprop-1b9f0772-7a8a-428a-bf4b-4e19ee9f9d3b/sign HTTP/1.1\" 200 -", "event": "http", "path": "/v1/treaty/proposals/tprop-1b9f0772-7a8a-428a-bf4b-4e19ee9f9d3b/sign"}
+{"ts": "2026-12-04T06:56:59.395995+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /federation/v1/signatures HTTP/1.1\" 200 -", "event": "http", "path": "/federation/v1/signatures"}
+{"ts": "2026-12-04T06:56:59.399229+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/treaty/proposals/tprop-1b9f0772-7a8a-428a-bf4b-4e19ee9f9d3b/sign HTTP/1.1\" 200 -", "event": "http", "path": "/v1/treaty/proposals/tprop-1b9f0772-7a8a-428a-bf4b-4e19ee9f9d3b/sign"}
+{"ts": "2026-12-04T06:56:59.402923+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"GET /v1/treaty/agreements HTTP/1.1\" 200 -", "event": "http", "path": "/v1/treaty/agreements"}
+PASS Bilateral Treaty active (trty-dc3d0479-7b26-449c-9c6d-2494caa401c9)
+PASS VM1 reaches v_shell + svc_federation online
+PASS VM1 net cfg applied
+PASS vmail status shows honest security levels
+PASS vmail send-mls returns honest E_NOSYS
+PASS vmail list displays LOCAL security level
+PASS vmail read displays Security: LOCAL
+{"ts": "2026-12-04T06:57:09.866386+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"GET /health HTTP/1.1\" 200 -", "event": "http", "path": "/health"}
+PASS vmail fed config verifies live TLS 1.3 gateway
+PASS vmail fed send-mls returns honest E_NOSYS
+{"ts": "2026-12-04T06:57:10.484977+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/identity/register HTTP/1.1\" 200 -", "event": "http", "path": "/v1/identity/register"}
+{"ts": "2026-12-04T06:57:10.666375+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/identity/challenge HTTP/1.1\" 200 -", "event": "http", "path": "/v1/identity/challenge"}
+{"ts": "2026-12-04T06:57:10.822816+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/identity/verify HTTP/1.1\" 200 -", "event": "http", "path": "/v1/identity/verify"}
+{"ts": "2026-12-04T06:57:10.958575+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/vault/keys/register HTTP/1.1\" 200 -", "event": "http", "path": "/v1/vault/keys/register"}
+PASS vmail fed bind succeeds with endpoint-owned keys (vmail fed bind VOS-Alice-EL0
+BOUND|id=id-85e90d23-7094-4ebf-afcf-760b6b1f79d4|key=key-9abc8f24-79a8-404b-811f-4707aee34fb2|hpke_pk=PA9n0O22rGvPkZeDzGOfiFTx66sSIvGKulM462bW1j4=
+veltrix>)
+PASS Node A stores zero private keys for VOS identity (endpoint-owned) (files=[], audit={'endpoint_owned_key': True, 'identity_type': 'HUMAN', 'key_id': 'key-9abc8f24-79a8-404b-811f-4707aee34fb2', 'key_path': 'endpoint:local', 'metadata_keys': []}, vault=[{'key_id': 'vkey-de732100-3dca-4aab-9d88-61d5bba478f2', 'owner_identity_id': 'id-85e90d23-7094-4ebf-afcf-760b6b1f79d4', 'domain_id': 'dom-vos-a', 'group_id': None, 'key_type': 'identity_encryption', 'algorithm': 'X25519', 'key_purpose': 'e2e', 'public_key': 'PA9n0O22rGvPkZeDzGOfiFTx66sSIvGKulM462bW1j4=', 'secure_storage_reference': 'vos://el0/svc_federation', 'key_version': 1, 'key_status': 'active', 'created_at': '2026-12-04T06:57:10Z', 'expires_at': None, 'rotated_at': None, 'revoked_at': None, 'previous_key_id': None, 'trust_binding': {'confirmed': True, 'fingerprint': 'c6e9ddd9d4bff892ce10b61a1cce27301a1b21ed95e4ce4f2bcb827e24f1ee2b', 'source': 'vos.native'}}])
+PASS vmail fed contact pins Bob HPKE pk
+{"ts": "2026-12-04T06:57:12.457914+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"GET /v1/vault/identities/id-85e90d23-7094-4ebf-afcf-760b6b1f79d4/public-keys HTTP/1.1\" 200 -", "event": "http", "path": "/v1/vault/identities/id-85e90d23-7094-4ebf-afcf-760b6b1f79d4/public-keys"}
+PASS vmail fed sync-contact fetches Vault X25519 pk over TLS 1.3
+PASS Malicious pubkey substitution rejected (E_PERM)
+{"ts": "2026-12-04T06:57:13.818300+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/treaty/messages HTTP/1.1\" 403 -", "event": "http", "path": "/v1/treaty/messages"}
+PASS Sovereign denies VOS send BEFORE pulse.publish grant (E_PERM)
+{"ts": "2026-12-04T06:57:13.939668+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/sovereign/capabilities/grant HTTP/1.1\" 200 -", "event": "http", "path": "/v1/sovereign/capabilities/grant"}
+PASS Sovereign grants Alice pulse.publish on Node A
+{"ts": "2026-12-04T06:57:14.602787+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /federation/v1/messages HTTP/1.1\" 200 -", "event": "http", "path": "/federation/v1/messages"}
+{"ts": "2026-12-04T06:57:14.624540+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/treaty/messages HTTP/1.1\" 200 -", "event": "http", "path": "/v1/treaty/messages"}
+PASS VOS sends real HPKE E2EE message across Treaty (vmail fed send bob Phase61Live|VOS_REAL_E2EE_PAYLOAD_7719_NO_MOCK
+vmail-fed: [HPKE E2EE] SENT|HPKE E2EE|seq=2|id=fmsg-26042bef-59e7-4ab8-b6e6-eaf3ffcf3b16
+veltrix>)
+{"ts": "2026-12-04T06:57:14.801152+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"GET /v1/pulse/inbox?limit=10 HTTP/1.1\" 200 -", "event": "http", "path": "/v1/pulse/inbox?limit=10"}
+PASS Node B Pulse inbox holds VOS message
+PASS Bob vault-sidecar decrypts VOS HPKE ciphertext
+PASS Decrypted plaintext matches VOS message exactly
+{"ts": "2026-12-04T06:57:14.816800+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/pulse/messages/fmsg-26042bef-59e7-4ab8-b6e6-eaf3ffcf3b16/ack HTTP/1.1\" 200 -", "event": "http", "path": "/v1/pulse/messages/fmsg-26042bef-59e7-4ab8-b6e6-eaf3ffcf3b16/ack"}
+PASS Bob ACKs message on Node B Pulse
+PASS Zero plaintext stored in Node A / Node B SQLite DBs (leaks=[])
+{"ts": "2026-12-04T06:57:14.832009+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"GET /v1/vault/identities/id-85e90d23-7094-4ebf-afcf-760b6b1f79d4/public-keys HTTP/1.1\" 200 -", "event": "http", "path": "/v1/vault/identities/id-85e90d23-7094-4ebf-afcf-760b6b1f79d4/public-keys"}
+PASS Bob resolves VOS Alice Vault X25519 pubkey
+PASS Vault X25519 pubkey matches VOS bound key
+PASS Bob vault-sidecar seals HPKE reply for VOS Alice
+{"ts": "2026-12-04T06:57:14.878642+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /federation/v1/messages HTTP/1.1\" 200 -", "event": "http", "path": "/federation/v1/messages"}
+{"ts": "2026-12-04T06:57:14.895720+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/treaty/messages HTTP/1.1\" 200 -", "event": "http", "path": "/v1/treaty/messages"}
+PASS Node B sends HPKE reply over HTTPS Treaty to Node A
+{"ts": "2026-12-04T06:57:15.089386+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"GET /v1/pulse/inbox?limit=16 HTTP/1.1\" 200 -", "event": "http", "path": "/v1/pulse/inbox?limit=16"}
+{"ts": "2026-12-04T06:57:15.186773+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/pulse/messages/fmsg-0843f239-2cd1-4596-956c-3706739f8f58/ack HTTP/1.1\" 200 -", "event": "http", "path": "/v1/pulse/messages/fmsg-0843f239-2cd1-4596-956c-3706739f8f58/ack"}
+PASS VOS polls Pulse, opens HPKE reply, ACKs over TLS 1.3 (vmail fed poll
+POLL|new=1|total=1|open_fail=0|dedup=0
+veltrix>)
+{"ts": "2026-12-04T06:57:15.540179+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"GET /v1/pulse/inbox?limit=16 HTTP/1.1\" 200 -", "event": "http", "path": "/v1/pulse/inbox?limit=16"}
+PASS Second poll deduplicates cleanly (new=0 total=1)
+PASS VOS inbox search displays [HPKE E2EE] ack=YES + decrypted body
+{"ts": "2026-12-04T06:57:16.495727+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /federation/v1/messages HTTP/1.1\" 200 -", "event": "http", "path": "/federation/v1/messages"}
+{"ts": "2026-12-04T06:57:16.505600+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/treaty/messages HTTP/1.1\" 200 -", "event": "http", "path": "/v1/treaty/messages"}
+PASS u_fed_agent default-deny + VFS ACL + scoped quota=1 PASSED (vmail fed agent-test bob AgentSubj|AGENT_SCOPED_E2EE_MSG_3301
+[u_fed_agent] PASS default_deny_isolation_and_vfs_acl pid=16
+[u_fed_agent] send_1=SENT|HPKE E2EE|seq=3|id=fmsg-f4ec3cec-d12d-40c9-8ce7-447f29b69ac5
+[u_fed_agent] PASS multi_app_scoped_grant_and_quota
+vmail-fed: agent-test grant_rc=0 pid=16 exit=0 faulted=0
+veltrix>)
+{"ts": "2026-12-04T06:57:16.758854+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"GET /v1/pulse/inbox?limit=10 HTTP/1.1\" 200 -", "event": "http", "path": "/v1/pulse/inbox?limit=10"}
+PASS Bob receives & decrypts u_fed_agent HPKE message
+{"ts": "2026-12-04T06:57:16.771136+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/pulse/messages/fmsg-f4ec3cec-d12d-40c9-8ce7-447f29b69ac5/ack HTTP/1.1\" 200 -", "event": "http", "path": "/v1/pulse/messages/fmsg-f4ec3cec-d12d-40c9-8ce7-447f29b69ac5/ack"}
+PASS Disconnect queues HPKE envelope offline cleanly (vmail fed send bob OfflineSubj|OFFLINE_RECOVERY_MSG_8855
+vmail-fed: [HPKE E2EE] QUEUED_OFFLINE|HPKE E2EE|seq=4
+veltrix>)
+{"ts": "2026-12-04T06:57:17.623133+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /federation/v1/messages HTTP/1.1\" 200 -", "event": "http", "path": "/federation/v1/messages"}
+{"ts": "2026-12-04T06:57:17.640604+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/treaty/messages HTTP/1.1\" 200 -", "event": "http", "path": "/v1/treaty/messages"}
+PASS Reconnect flush delivers queued HPKE message (vmail fed flush
+FLUSH|sent=1|pending=0|rejected=0
+veltrix>)
+{"ts": "2026-12-04T06:57:17.914858+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"GET /v1/pulse/inbox?limit=10 HTTP/1.1\" 200 -", "event": "http", "path": "/v1/pulse/inbox?limit=10"}
+PASS Bob decrypts flushed offline message
+{"ts": "2026-12-04T06:57:17.926842+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/pulse/messages/fmsg-cdf311d1-0fb8-4726-85c5-22731139824e/ack HTTP/1.1\" 200 -", "event": "http", "path": "/v1/pulse/messages/fmsg-cdf311d1-0fb8-4726-85c5-22731139824e/ack"}
+PASS VM1 svc_federation zero SHM unmap deficit (vmail fed stats
+online=1 bound=1 auth_ok=1 id=id-85e90d23-7094-4ebf-afcf-760b6b1f79d4 domain=dom-vos-a treaty=trty-dc3d0479-7b26-449c-9c6d-2494caa401c9 tls_ok=13 tls_fail=1 hpke_seal=4 hpke_open=1 hpke_fail=0 shm_maps=18 shm_unmaps=17 outbox_pending=0 outbox_sent=3 offline_flushed=1 inbox=1 dedup=0 auth_denies=11 grants=1 restarts=0 sec=[LOCAL:OK,TLS:OK,HPKE_E2EE:OK,MLS_E2EE:E_NOSYS]
+veltrix>)
+PASS VM1 zero SHM leak after stats
+PASS VM2 svc_federation recovered state from VFS
+PASS VM2 preserved bound=1 auth_ok=1 inbox=1 restarts>=1 (vmail fed status
+vmail-fed: online=0 bound=1 auth_ok=1 mls=UNAVAILABLE(E_NOSYS) contacts=2 pending=0 sent=3 inbox=1 auth_denies=0 restarts=1
+veltrix>)
+PASS VM2 persisted decrypted HPKE inbox survived reboot
+{"ts": "2026-12-04T06:57:25.588770+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/identity/challenge HTTP/1.1\" 200 -", "event": "http", "path": "/v1/identity/challenge"}
+{"ts": "2026-12-04T06:57:25.756874+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/identity/verify HTTP/1.1\" 200 -", "event": "http", "path": "/v1/identity/verify"}
+PASS VM2 Ed25519 reauth succeeds after cold reboot
+{"ts": "2026-12-04T06:57:25.952244+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/treaty/agreements/trty-dc3d0479-7b26-449c-9c6d-2494caa401c9/terminate HTTP/1.1\" 200 -", "event": "http", "path": "/v1/treaty/agreements/trty-dc3d0479-7b26-449c-9c6d-2494caa401c9/terminate"}
+PASS Treaty terminated on Node A
+{"ts": "2026-12-04T06:57:26.559530+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/treaty/messages HTTP/1.1\" 403 -", "event": "http", "path": "/v1/treaty/messages"}
+PASS Terminated Treaty rejects VOS send (E_PERM)
+{"ts": "2026-12-04T06:57:26.942922+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/identity/id-85e90d23-7094-4ebf-afcf-760b6b1f79d4/revoke HTTP/1.1\" 200 -", "event": "http", "path": "/v1/identity/id-85e90d23-7094-4ebf-afcf-760b6b1f79d4/revoke"}
+PASS vmail fed revoke succeeds
+{"ts": "2026-12-04T06:57:27.268017+00:00", "level": "INFO", "logger": "veltrix.federation", "msg": "\"POST /v1/identity/challenge HTTP/1.1\" 403 -", "event": "http", "path": "/v1/identity/challenge"}
+PASS Revoked identity rejected on reauth (E_PERM)
+PASS Revoked identity rejected on send (E_PERM)
+PASS VM2 zero SHM leak
+PASS dmesg contains [svc:fed] audit logs without plaintext
+
+ALL PHASE 6.1 E2E CHECKS PASSED (53/53)
