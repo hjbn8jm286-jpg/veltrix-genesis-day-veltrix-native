@@ -10,7 +10,7 @@
 
 use libveltrix::*;
 
-const MAX_MANAGED: usize = 6;
+const MAX_MANAGED: usize = 8;
 const MAX_RESTARTS: u32 = 3;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -278,6 +278,14 @@ pub extern "C" fn _start() -> ! {
     st.start_service(4);
     let _ = wait_for_service("veltrix.vlens.entity", 2000).map(|c| cap_close(c));
 
+    st.svcs[5].set(
+        "svc_federation",
+        "/bin/svc_federation",
+        SPAWN_GRANT_SVC_REGISTER | SPAWN_GRANT_SVC_LOOKUP,
+    );
+    st.start_service(5);
+    let _ = wait_for_service("veltrix.federation", 2000).map(|c| cap_close(c));
+
     print("[v_init] online (external services booted, restart policy active)\n");
 
     loop {
@@ -328,6 +336,40 @@ pub extern "C" fn _start() -> ! {
                     }
                     Err(e) => {
                         rep.tag = e as u64;
+                    }
+                }
+            }
+            INIT_OP_SPAWN_ELF => {
+                let path = core::str::from_utf8(req.as_bytes()).unwrap_or("");
+                let name = path.rsplit('/').next().unwrap_or("ext");
+                let grants = SPAWN_GRANT_SVC_LOOKUP | SPAWN_GRANT_CONSOLE;
+                match st.load_and_spawn(name, path, grants) {
+                    Ok(child_pid) => {
+                        rep.tag = 0;
+                        wr_u32(&mut rep.data, 0, child_pid);
+                        rep.len = 4;
+                    }
+                    Err(e) => {
+                        rep.tag = e as u64;
+                    }
+                }
+            }
+            INIT_OP_WAIT_CHILD => {
+                if req.len < 4 {
+                    rep.tag = E_INVAL as u64;
+                } else {
+                    let child_pid = u32::from_le_bytes([req.data[0], req.data[1], req.data[2], req.data[3]]);
+                    let w = proc_wait(st.proc_auth, child_pid, false);
+                    if w >= 0 {
+                        let exit_code = (w as u32) as i32;
+                        let faulted = ((w as u64) >> 32) as u32;
+                        rep.tag = 0;
+                        wr_u32(&mut rep.data, 0, child_pid);
+                        wr_u32(&mut rep.data, 4, exit_code as u32);
+                        wr_u32(&mut rep.data, 8, faulted);
+                        rep.len = 12;
+                    } else {
+                        rep.tag = w as u64;
                     }
                 }
             }

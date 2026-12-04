@@ -124,6 +124,21 @@ impl contracts::FederationTransport for VeltrixFedTlsTransport {
         }
         let net_ep = wait_for_service("veltrix.net", 200)
             .ok_or(SdkError::TransportError(E_NOTFOUND))?;
+        let res = self.request_json_with_net(net_ep, method, path, bearer_token, body_json);
+        let _ = cap_close(net_ep);
+        res
+    }
+}
+
+impl VeltrixFedTlsTransport {
+    fn request_json_with_net(
+        &mut self,
+        net_ep: u32,
+        method: &str,
+        path: &str,
+        bearer_token: Option<&str>,
+        body_json: Option<&str>,
+    ) -> Result<(u16, String), SdkError> {
         let tcp = libveltrix::net_io::VeltrixTcpStream::connect(net_ep, self.ip, self.port, 5000)
             .map_err(SdkError::TransportError)?;
         let params = TlsClientParams {
@@ -156,23 +171,48 @@ impl contracts::FederationTransport for VeltrixFedTlsTransport {
         req.push_str("\r\n");
         req.push_str(body);
 
-        tls.write_all(req.as_bytes())
-            .map_err(|_| SdkError::TransportError(E_IO))?;
+        if tls.write_all(req.as_bytes()).is_err() {
+            let _ = tls.close();
+            return Err(SdkError::TransportError(E_IO));
+        }
 
         let mut resp = Vec::new();
         let mut buf = [0u8; 1024];
+        let mut expected_total: Option<usize> = None;
         loop {
             match tls.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => {
                     if resp.len() + n > 64 * 1024 {
+                        let _ = tls.close();
                         return Err(SdkError::PayloadTooLarge);
                     }
                     resp.extend_from_slice(&buf[..n]);
+                    if expected_total.is_none() {
+                        if let Some(pos) = resp.windows(4).position(|w| w == b"\r\n\r\n") {
+                            if let Ok(head_str) = core::str::from_utf8(&resp[..pos]) {
+                                for line in head_str.lines() {
+                                    if let Some((k, v)) = line.split_once(':') {
+                                        if k.eq_ignore_ascii_case("content-length") {
+                                            if let Ok(cl) = v.trim().parse::<usize>() {
+                                                expected_total = Some(pos + 4 + cl);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if let Some(tot) = expected_total {
+                        if resp.len() >= tot {
+                            break;
+                        }
+                    }
                 }
                 Err(_) => break,
             }
         }
+        let _ = tls.close();
         let text =
             core::str::from_utf8(&resp).map_err(|_| SdkError::InvalidField("http_utf8"))?;
         let (head, resp_body) = text

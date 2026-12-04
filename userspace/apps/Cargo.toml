@@ -185,3 +185,7 @@ path = "src/svc_vlens_entity.rs"
 [[bin]]
 name = "u_vlens_entity_probe"
 path = "src/u_vlens_entity_probe.rs"
+
+[[bin]]
+name = "u_fed_agent"
+path = "src/u_fed_agent.rs"

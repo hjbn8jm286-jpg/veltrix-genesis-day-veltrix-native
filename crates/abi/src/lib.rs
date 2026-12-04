@@ -331,6 +331,8 @@ pub const INIT_OP_STATUS: u64 = 1;
 pub const INIT_OP_RUN_ELF: u64 = 2;
 pub const INIT_OP_SVC_STATE: u64 = 3;
 pub const INIT_OP_PING: u64 = 4;
+pub const INIT_OP_SPAWN_ELF: u64 = 5;
+pub const INIT_OP_WAIT_CHILD: u64 = 6;
 
 // ---- Awakening 0.1.0 VirtIO Network metadata & IPC opcodes ("veltrix.net") ----
 #[repr(C)]
@@ -791,5 +793,86 @@ impl VmailNetDaemonStatus {
         }
     }
 }
+
+// ---- Phase 6.1 System-Level Federation Service ("veltrix.federation") ----
+pub const FED_SVC_NAME: &str = "veltrix.federation";
+
+pub const FED_OP_STATUS: u64 = 1;           // [] -> FedStatus (40B)
+pub const FED_OP_CONFIG: u64 = 2;           // SHM(R: text) -> E_OK (ADMIN)
+pub const FED_OP_IDENTITY_BIND: u64 = 3;    // SHM(RW: display_name -> JSON/text summary) (ADMIN)
+pub const FED_OP_CONTACT_UPSERT: u64 = 4;   // SHM(R: "alias|id|domain|pk_b64") -> E_OK (DIR|ADMIN)
+pub const FED_OP_CONTACT_SYNC: u64 = 5;     // SHM(RW: "alias|id|domain") -> pk_b64 (DIR|ADMIN)
+pub const FED_OP_SEND_HPKE: u64 = 6;        // SHM(RW: "sec_level|recipient|subject|body" -> status line) (SEND)
+pub const FED_OP_POLL_INBOX: u64 = 7;       // SHM(RW: "" -> summary) (RECV)
+pub const FED_OP_INBOX_SEARCH: u64 = 8;     // SHM(RW: query -> matching lines with [HPKE E2EE]) (RECV)
+pub const FED_OP_FLUSH: u64 = 9;            // SHM(RW: "" -> "sent=... pending=...") (SEND|ADMIN)
+pub const FED_OP_GRANT_APP: u64 = 10;       // data[0..4]=pid, data[4..8]=caps, data[8..12]=quota (ADMIN)
+pub const FED_OP_REAUTH: u64 = 11;          // SHM(RW) -> re-auth via Ed25519 challenge/verify (ADMIN)
+pub const FED_OP_STATS: u64 = 12;           // SHM(RW) -> detailed zero-leak & perf stats text (public/status)
+pub const FED_OP_CONTACT_LIST: u64 = 13;    // SHM(RW) -> contact list text (DIR|RECV|SEND|ADMIN)
+pub const FED_OP_REVOKE_SELF: u64 = 14;     // SHM(RW) -> revoke bound identity on Federation (ADMIN)
+pub const FED_OP_CLAIM_ADMIN: u64 = 15;     // one-time admin bootstrap claim (first caller or v_shell)
+
+/// Per-application Federation capability bitmask (default-deny).
+pub const FED_CAP_STATUS: u32 = 1 << 0;
+pub const FED_CAP_SEND: u32 = 1 << 1;
+pub const FED_CAP_RECV: u32 = 1 << 2;
+pub const FED_CAP_DIR: u32 = 1 << 3;
+pub const FED_CAP_ADMIN: u32 = 1 << 4;
+pub const FED_CAP_ALL: u32 =
+    FED_CAP_STATUS | FED_CAP_SEND | FED_CAP_RECV | FED_CAP_DIR | FED_CAP_ADMIN;
+
+/// Explicit message security levels (never mislabel or claim unavailable modes).
+pub const FED_SEC_LOCAL: u8 = 1;      // LOCAL (local sealed mailbox)
+pub const FED_SEC_TLS: u8 = 2;        // TLS (TLS 1.3 transport only)
+pub const FED_SEC_HPKE_E2EE: u8 = 3;  // HPKE E2EE (RFC 9180 X25519/HKDF-SHA256/ChaCha20Poly1305)
+pub const FED_SEC_MLS_E2EE: u8 = 4;   // MLS E2EE (UNAVAILABLE / E_NOSYS on VOS EL0)
+
+pub const FED_SHM_MAX: usize = 16384;
+
+/// Inline 40-byte status returned by `FED_OP_STATUS` (fits in 48B `IpcMsg.data`).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct FedStatus {
+    pub online: u32,
+    pub bound: u32,
+    pub auth_ok: u32,
+    pub mls_available: u32, // Always 0 on VOS EL0 (honest E_NOSYS boundary)
+    pub contacts: u32,
+    pub outbox_pending: u32,
+    pub outbox_sent: u32,
+    pub inbox_count: u32,
+    pub auth_denies: u32,
+    pub restarts: u32,
+}
+
+impl FedStatus {
+    pub const SIZE: usize = core::mem::size_of::<Self>();
+    pub const fn empty() -> Self {
+        Self {
+            online: 0,
+            bound: 0,
+            auth_ok: 0,
+            mls_available: 0,
+            contacts: 0,
+            outbox_pending: 0,
+            outbox_sent: 0,
+            inbox_count: 0,
+            auth_denies: 0,
+            restarts: 0,
+        }
+    }
+}
+
+/// True when a VFS path targets the private `/data/fed` namespace (owned exclusively by `"veltrix.federation"`).
+pub fn vfs_path_is_fed_private(path: &[u8]) -> bool {
+    let p = if path.len() > 1 && path[path.len() - 1] == b'/' {
+        &path[..path.len() - 1]
+    } else {
+        path
+    };
+    p == b"/data/fed" || (p.len() > 10 && &p[..10] == b"/data/fed/")
+}
+
 
 

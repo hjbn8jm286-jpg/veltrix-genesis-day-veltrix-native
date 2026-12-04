@@ -36,5 +36,23 @@ opt-level = "z"
 [profile.release.package.p256]
 opt-level = "z"
 
+[profile.release.package.veltrix-federation-sdk]
+opt-level = "z"
+
+[profile.release.package.libveltrix-fed]
+opt-level = "z"
+
+[profile.release.package.hpke-rs]
+opt-level = "z"
+
+[profile.release.package.curve25519-dalek]
+opt-level = "z"
+
+[profile.release.package.ed25519-dalek]
+opt-level = "z"
+
+[profile.release.package.x25519-dalek]
+opt-level = "z"
+
 [profile.dev]
 panic = "abort"

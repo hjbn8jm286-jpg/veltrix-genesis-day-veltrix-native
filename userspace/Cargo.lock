@@ -1285,8 +1285,13 @@ dependencies = [
 name = "veltrix-tls-apps"
 version = "0.0.5"
 dependencies = [
+ "base64ct",
+ "ed25519-dalek",
  "libveltrix",
+ "libveltrix-fed",
  "libveltrix-tls",
+ "signature",
+ "veltrix-federation-sdk",
  "veltrix-tls",
 ]
 

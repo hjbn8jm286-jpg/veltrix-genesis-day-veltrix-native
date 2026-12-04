@@ -524,23 +524,35 @@ impl VfsState {
         libveltrix::vmail_crypto::vfs_path_is_vmail_private(path)
     }
 
-    /// Query kernel-verified live owner PID of `"veltrix.vmail"` via `SYS_SYSINFO`.
-    /// Because only `v_init`-spawned trusted services hold `RIGHT_SVC_REGISTER`,
-    /// unprivileged apps can never impersonate `"veltrix.vmail"` or access `/data/vmail/*`.
-    fn check_namespace_acl(sender_pid: u32, path: &[u8]) -> bool {
-        if !Self::is_vmail_private_path(path) {
-            return true;
-        }
+    /// True when `path` targets the Federation private storage namespace (`/data/fed` or `/data/fed/...`).
+    fn is_fed_private_path(path: &[u8]) -> bool {
+        vfs_path_is_fed_private(path)
+    }
+
+    fn svc_owner_pid(name: &[u8]) -> Option<u32> {
         for slot in 0..16usize {
             let mut si = SvcInfo::empty();
             if sysinfo_service(slot, &mut si) == E_OK && si.used != 0 {
                 let nlen = (si.name_len as usize).min(si.name.len());
-                if &si.name[..nlen] == b"veltrix.vmail" {
-                    return si.owner_pid == sender_pid;
+                if &si.name[..nlen] == name {
+                    return Some(si.owner_pid);
                 }
             }
         }
-        false
+        None
+    }
+
+    /// Query kernel-verified live owner PID of `"veltrix.vmail"` / `"veltrix.federation"` via `SYS_SYSINFO`.
+    /// Because only `v_init`-spawned trusted services hold `RIGHT_SVC_REGISTER`,
+    /// unprivileged apps can never impersonate them or access `/data/vmail/*` or `/data/fed/*`.
+    fn check_namespace_acl(sender_pid: u32, path: &[u8]) -> bool {
+        if Self::is_vmail_private_path(path) {
+            return Self::svc_owner_pid(b"veltrix.vmail") == Some(sender_pid);
+        }
+        if Self::is_fed_private_path(path) {
+            return Self::svc_owner_pid(b"veltrix.federation") == Some(sender_pid);
+        }
+        true
     }
 
     fn find_boot_entry(&self, path: &[u8]) -> Option<usize> {
@@ -926,13 +938,19 @@ impl VfsState {
                 return E_IO;
             }
             let is_vmail_owner = Self::check_namespace_acl(pid, b"/data/vmail");
+            let is_fed_owner = Self::check_namespace_acl(pid, b"/data/fed");
             let mut seen = 0u32;
             for i in 0..MAX_DATA_INODES {
                 if self.data_inodes[i].used {
                     let n = self.data_inodes[i].name_bytes();
-                    // Hide private `/data/vmail/*` files from non-vmail callers.
+                    // Hide private `/data/vmail/*` and `/data/fed/*` files from non-owner callers.
                     if !is_vmail_owner
                         && (n == b"vmail" || (n.len() >= 6 && &n[0..6] == b"vmail/"))
+                    {
+                        continue;
+                    }
+                    if !is_fed_owner
+                        && (n == b"fed" || (n.len() >= 4 && &n[0..4] == b"fed/"))
                     {
                         continue;
                     }
@@ -961,6 +979,31 @@ impl VfsState {
                     if n.len() > 6 && &n[0..6] == b"vmail/" {
                         if seen == req_idx {
                             let short = &n[6..];
+                            let nlen = short.len().min(36);
+                            wr_u32(&mut out_msg.data, 0, self.data_inodes[i].size_bytes);
+                            wr_u32(&mut out_msg.data, 4, self.data_inodes[i].flags);
+                            out_msg.data[8..8 + nlen].copy_from_slice(&short[..nlen]);
+                            out_msg.len = (8 + nlen) as u32;
+                            return E_OK;
+                        }
+                        seen += 1;
+                    }
+                }
+            }
+            return E_NOTFOUND;
+        }
+
+        if dir == b"/data/fed" || dir == b"/data/fed/" {
+            if self.data_corrupt {
+                return E_IO;
+            }
+            let mut seen = 0u32;
+            for i in 0..MAX_DATA_INODES {
+                if self.data_inodes[i].used {
+                    let n = self.data_inodes[i].name_bytes();
+                    if n.len() > 4 && &n[0..4] == b"fed/" {
+                        if seen == req_idx {
+                            let short = &n[4..];
                             let nlen = short.len().min(36);
                             wr_u32(&mut out_msg.data, 0, self.data_inodes[i].size_bytes);
                             wr_u32(&mut out_msg.data, 4, self.data_inodes[i].flags);

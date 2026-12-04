@@ -28,7 +28,7 @@ SECTOR = 512
 MAGIC = b"VFS0VELT"
 FLAG_FILE = 1 << 0
 FLAG_EXEC = 1 << 2
-DISK_SECTORS = 8192  # 4 MiB dedicated virtual boot disk
+DISK_SECTORS = 12288  # 6 MiB dedicated virtual boot disk
 
 
 def make_bad_elf(entry: int, vaddr: int, flags: int, machine: int = 183, bad_magic: bool = False) -> bytes:
@@ -112,6 +112,8 @@ def build_bootfs(root: Path, out_img: Path) -> None:
         "svc_vmail_net",
         "svc_vlens_entity",
         "u_vlens_entity_probe",
+        "svc_federation",
+        "u_fed_agent",
     ]
     for name in ext_bins:
         p = bin_dir / name

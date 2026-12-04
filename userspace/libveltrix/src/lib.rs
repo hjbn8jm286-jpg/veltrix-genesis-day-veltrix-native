@@ -1714,6 +1714,109 @@ pub fn vmail_net_daemon_flush(vmail_net_ep: u32) -> i64 {
     if rc < 0 { rc } else { rep.tag as i64 }
 }
 
+// ---- System-Level Federation Client Helpers ("veltrix.federation") ----
+
+pub fn fed_status(fed_ep: u32) -> Result<FedStatus, i64> {
+    let mut req = IpcMsg::empty();
+    req.tag = FED_OP_STATUS;
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(fed_ep, &req, &mut rep);
+    if rc < 0 {
+        return Err(rc);
+    }
+    if rep.tag != 0 {
+        return Err(rep.tag as i64);
+    }
+    if (rep.len as usize) < FedStatus::SIZE {
+        return Err(E_IO);
+    }
+    let mut st = FedStatus::empty();
+    unsafe {
+        core::ptr::copy_nonoverlapping(
+            rep.data.as_ptr(),
+            (&mut st as *mut FedStatus) as *mut u8,
+            FedStatus::SIZE,
+        );
+    }
+    Ok(st)
+}
+
+pub fn fed_claim_admin(fed_ep: u32) -> i64 {
+    let mut req = IpcMsg::empty();
+    req.tag = FED_OP_CLAIM_ADMIN;
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(fed_ep, &req, &mut rep);
+    if rc < 0 { rc } else { rep.tag as i64 }
+}
+
+pub fn fed_grant_app(fed_ep: u32, target_pid: u32, caps_mask: u32, quota_limit: u32) -> i64 {
+    let mut req = IpcMsg::empty();
+    req.tag = FED_OP_GRANT_APP;
+    req.len = 12;
+    req.data[0..4].copy_from_slice(&target_pid.to_le_bytes());
+    req.data[4..8].copy_from_slice(&caps_mask.to_le_bytes());
+    req.data[8..12].copy_from_slice(&quota_limit.to_le_bytes());
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(fed_ep, &req, &mut rep);
+    if rc < 0 { rc } else { rep.tag as i64 }
+}
+
+/// Perform a SHM request/response RPC to `"veltrix.federation"` with guaranteed SHM unmap & close.
+pub fn fed_call_shm(fed_ep: u32, op: u64, req_bytes: &[u8], resp_out: &mut [u8]) -> Result<usize, i64> {
+    if req_bytes.len() > FED_SHM_MAX {
+        return Err(E_INVAL);
+    }
+    let shm_rc = shm_create(FED_SHM_MAX);
+    if shm_rc < 0 {
+        return Err(shm_rc);
+    }
+    let shm_cap = shm_rc as u32;
+    let va = shm_map(shm_cap, 0, SHM_MAP_READ | SHM_MAP_WRITE);
+    if va < 0 {
+        let _ = cap_close(shm_cap);
+        return Err(va);
+    }
+    let va_u = va as usize;
+    if !req_bytes.is_empty() {
+        unsafe {
+            core::ptr::copy_nonoverlapping(req_bytes.as_ptr(), va_u as *mut u8, req_bytes.len());
+        }
+    }
+    let rw_cap = cap_derive(shm_cap, RIGHT_SHM_READ | RIGHT_SHM_WRITE | RIGHT_GRANT);
+    if rw_cap < 0 {
+        let _ = shm_unmap(va_u);
+        let _ = cap_close(shm_cap);
+        return Err(rw_cap);
+    }
+    let tx_cap = rw_cap as u32;
+    let mut req = IpcMsg::empty();
+    req.tag = op;
+    req.cap = tx_cap;
+    req.len = 8;
+    req.data[0..4].copy_from_slice(&(req_bytes.len() as u32).to_le_bytes());
+    req.data[4..8].copy_from_slice(&(resp_out.len().min(FED_SHM_MAX) as u32).to_le_bytes());
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(fed_ep, &req, &mut rep);
+    let _ = cap_close(tx_cap);
+    let out_len = if rc >= 0 && rep.tag == 0 && rep.len >= 4 {
+        let n = u32::from_le_bytes([rep.data[0], rep.data[1], rep.data[2], rep.data[3]]) as usize;
+        let take = n.min(resp_out.len()).min(FED_SHM_MAX);
+        if take > 0 {
+            unsafe {
+                core::ptr::copy_nonoverlapping(va_u as *const u8, resp_out.as_mut_ptr(), take);
+            }
+        }
+        Ok(take)
+    } else if rc < 0 {
+        Err(rc)
+    } else {
+        Err(rep.tag as i64)
+    };
+    let _ = shm_unmap(va_u);
+    let _ = cap_close(shm_cap);
+    out_len
+}
+
 #[panic_handler]
 fn panic(_info: &PanicInfo) -> ! {
     print("[user] PANIC\n");
