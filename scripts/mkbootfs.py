@@ -128,6 +128,8 @@ def build_bootfs(root: Path, out_img: Path) -> None:
         "u_vlens_entity_probe",
         "svc_federation",
         "u_fed_agent",
+        "u_domain_child",
+        "u_domain_outsider",
         "svc_vtx",
         "u_vtx_test",
         "u_vtx_worker",

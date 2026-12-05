@@ -1,0 +1,6 @@
+QEMU single-VM domain proof
+public_root=6b00f17a6d07cbbb0fc6424d40a4b49b
+private_child=26311cd976206a38c29c675e604881e8
+parent_read=permission denied
+outsider=OUTSIDER_HIDDEN
+reboot=public root visible, private read still denied

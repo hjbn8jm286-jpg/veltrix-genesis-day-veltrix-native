@@ -191,6 +191,14 @@ path = "src/u_vlens_entity_probe.rs"
 name = "u_fed_agent"
 path = "src/u_fed_agent.rs"
 
+[[bin]]
+name = "u_domain_child"
+path = "src/u_domain_child.rs"
+
+[[bin]]
+name = "u_domain_outsider"
+path = "src/u_domain_outsider.rs"
+
 # ---- VTX Genesis 0.0.1 native EL0 token exchange & double-entry ledger service ----
 [[bin]]
 name = "svc_vtx"

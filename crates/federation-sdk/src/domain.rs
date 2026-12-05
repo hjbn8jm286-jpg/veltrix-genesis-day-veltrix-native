@@ -255,6 +255,24 @@ impl DomainRegistry {
         Ok(())
     }
 
+    pub fn list_children(&self, caller: &str, parent: &str) -> Result<Vec<String>, DomainError> {
+        let parent_dom = self.domains.get(parent).ok_or(DomainError::NotFound)?;
+        if parent_dom.owner != caller && !self.is_member(parent, caller) {
+            return Err(if parent_dom.visibility == Visibility::Public {
+                DomainError::Denied
+            } else {
+                DomainError::NotFound
+            });
+        }
+        let mut ids = Vec::new();
+        for domain in self.domains.values() {
+            if domain.status == DomainStatus::Active && domain.parent.as_deref() == Some(parent) {
+                ids.push(domain.id.clone());
+            }
+        }
+        Ok(ids)
+    }
+
     pub fn spend(&mut self, caller: &str, id: &str, amount: u64) -> Result<(), DomainError> {
         if !self.is_member(id, caller) {
             return Err(DomainError::Denied);

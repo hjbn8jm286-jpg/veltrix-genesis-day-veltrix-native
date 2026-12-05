@@ -15,4 +15,14 @@ Status of this branch: `sovereignty-0.4.0`, forked from HORIZON `12237cc`. GENES
 | V-Lens CONGRESSUS | `~/Veltrix-Congressus/ScreenLens` | `ecbfae2` | `v0.0.6-congressus` |
 | Foundation anchor | `~/Documents/ChatGPT/Veltrix-Native` | `835b6bd` | `v0.0.5-foundation`; iCloud Documents, not the integration base |
 
-This branch adds a host-tested RSFA domain registry and EL0 `svc_federation` ops 48..52. `FED_CAP_ALL` does not include `FED_CAP_DOMAIN_CREATE`. QEMU acceptance of those ops is not done yet, so the native service is `native-component`, not `native-live`. MLS on EL0 remains `E_NOSYS`. `production_clearance=false`.
+This branch adds an RSFA domain registry and EL0 `svc_federation` ops 48..54. `FED_CAP_ALL` does not include `FED_CAP_DOMAIN_CREATE`.
+
+QEMU proof, one VM, two extra EL0 processes, same data disk across a PSCI reboot (`reports/sovereignty-domain-qemu.txt`):
+
+- public root `6b00f17a6d07cbbb0fc6424d40a4b49b`
+- private child `26311cd976206a38c29c675e604881e8`, created by `u_domain_child`
+- parent shell `domain read` returned permission denied
+- `u_domain_outsider`, holding only status capability, printed `OUTSIDER_HIDDEN`
+- after reboot the public root was still discoverable and the private read was still denied
+
+That is an EL0 policy and persistence proof. It is not the chapter 65 two-node acceptance, so this slice stays `native-component`, not `native-live`. MLS on EL0 remains `E_NOSYS`. `production_clearance=false`.

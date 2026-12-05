@@ -2615,7 +2615,8 @@ impl FedDaemon {
                 self.check_cap(pid, FED_CAP_RECV, false)
             }
             FED_OP_DOMAIN_CREATE => self.check_cap(pid, FED_CAP_DOMAIN_CREATE, false),
-            FED_OP_DOMAIN_DISCOVER | FED_OP_DOMAIN_READ | FED_OP_DOMAIN_SPEND | FED_OP_DOMAIN_DISSOLVE => {
+            FED_OP_DOMAIN_DISCOVER | FED_OP_DOMAIN_READ | FED_OP_DOMAIN_SPEND | FED_OP_DOMAIN_DISSOLVE
+            | FED_OP_DOMAIN_MEMBER | FED_OP_DOMAIN_CHILDREN => {
                 self.has_any_cap(pid, FED_CAP_ALL | FED_CAP_DOMAIN_CREATE)
             }
             _ => false,
@@ -2675,6 +2676,8 @@ impl FedDaemon {
             FED_OP_DOMAIN_READ => self.op_domain_read(&caller_proc, req_str),
             FED_OP_DOMAIN_SPEND => self.op_domain_spend(&caller_proc, req_str),
             FED_OP_DOMAIN_DISSOLVE => self.op_domain_dissolve(&caller_proc, req_str),
+            FED_OP_DOMAIN_MEMBER => self.op_domain_member(&caller_proc, req_str),
+            FED_OP_DOMAIN_CHILDREN => self.op_domain_children(&caller_proc, req_str),
             _ => Err(E_NOSYS),
         };
 
@@ -2788,6 +2791,26 @@ impl FedDaemon {
                 self.save_domains();
                 Ok(String::from("SPENT"))
             }
+            Err(err) => Err(map_domain_err(err)),
+        }
+    }
+
+    fn op_domain_member(&mut self, caller: &str, req: &str) -> Result<String, i64> {
+        let Some((id, principal)) = req.split_once('|') else {
+            return Err(E_INVAL);
+        };
+        match self.domains.grant_membership(caller, id, principal) {
+            Ok(()) => {
+                self.save_domains();
+                Ok(String::from("MEMBER"))
+            }
+            Err(err) => Err(map_domain_err(err)),
+        }
+    }
+
+    fn op_domain_children(&self, caller: &str, req: &str) -> Result<String, i64> {
+        match self.domains.list_children(caller, req) {
+            Ok(ids) => Ok(ids.join("\n")),
             Err(err) => Err(map_domain_err(err)),
         }
     }

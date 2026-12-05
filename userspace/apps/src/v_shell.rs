@@ -3124,6 +3124,7 @@ fn parse_fed_caps(s: &[u8]) -> Option<u32> {
             "recv" => mask |= FED_CAP_RECV,
             "dir" => mask |= FED_CAP_DIR,
             "admin" => mask |= FED_CAP_ADMIN,
+            "domaincreate" => mask |= FED_CAP_DOMAIN_CREATE,
             "all" => mask |= FED_CAP_ALL,
             _ => return None,
         }
@@ -4597,6 +4598,124 @@ fn cmd_media(arg: &[u8]) {
     let _ = cap_close(ep);
 }
 
+fn domain_call(fed_ep: u32, op: u64, req: &[u8]) {
+    let mut resp = alloc::vec![0u8; 1024];
+    match fed_call_shm(fed_ep, op, req, &mut resp) {
+        Ok(n) => {
+            print_safe(&resp[..n]);
+            print("\n");
+        }
+        Err(e) => print_err("domain", e),
+    }
+}
+
+fn domain_ensure_create(fed_ep: u32) -> bool {
+    if fed_claim_admin(fed_ep) != E_OK {
+        print_err("domain claim", E_PERM);
+        return false;
+    }
+    fed_grant_app(fed_ep, getpid(), FED_CAP_ALL | FED_CAP_DOMAIN_CREATE, 0) == E_OK
+}
+
+fn domain_spawn(fed_ep: u32, init_ep: u32, path: &[u8], caps: u32) {
+    let req = IpcMsg::from_bytes(INIT_OP_SPAWN_ELF, path);
+    let mut rep = IpcMsg::empty();
+    if ipc_call(init_ep, &req, &mut rep) < 0 || rep.tag != 0 || rep.len < 4 {
+        print("domain: spawn failed\n");
+        return;
+    }
+    let cpid = u32::from_le_bytes([rep.data[0], rep.data[1], rep.data[2], rep.data[3]]);
+    sleep_ms(30);
+    let grc = fed_grant_app(fed_ep, cpid, caps, 0);
+    let mut wreq = IpcMsg::empty();
+    wreq.tag = INIT_OP_WAIT_CHILD;
+    wreq.len = 4;
+    wreq.data[0..4].copy_from_slice(&cpid.to_le_bytes());
+    let mut wrep = IpcMsg::empty();
+    let wrc = ipc_call(init_ep, &wreq, &mut wrep);
+    let exit_code = if wrc >= 0 && wrep.tag == 0 && wrep.len >= 8 {
+        u32::from_le_bytes([wrep.data[4], wrep.data[5], wrep.data[6], wrep.data[7]]) as i32
+    } else {
+        -1
+    };
+    print("domain: spawn grant_rc=");
+    print_i64(grc);
+    print(" exit=");
+    print_i64(exit_code as i64);
+    print("\n");
+}
+
+fn cmd_domain(vfs_ep: u32, init_ep: u32, arg: &[u8]) {
+    let Some(fed_ep) = wait_for_service(FED_SVC_NAME, 2000) else {
+        print("domain: svc_federation missing\n");
+        return;
+    };
+    if !domain_ensure_create(fed_ep) {
+        let _ = cap_close(fed_ep);
+        return;
+    }
+    let (sub, rest) = split_first(arg);
+    match sub {
+        b"create" => {
+            let (name, r1) = split_first(rest);
+            let (vis, r2) = split_first(r1);
+            let (life, r3) = split_first(r2);
+            let (budget, r4) = split_first(r3);
+            let (parent, secret) = split_first(r4);
+            if name.is_empty() || vis.is_empty() || life.is_empty() || budget.is_empty() || parent.is_empty() {
+                print("usage: domain create <name> <public|restricted|private> <persistent|temporary|task|session|contract> <budget> <parent|-> <secret>\n");
+            } else {
+                let mut req = alloc::vec::Vec::new();
+                for part in [name, vis, life, budget, parent, secret] {
+                    if !req.is_empty() {
+                        req.push(b'|');
+                    }
+                    req.extend_from_slice(part);
+                }
+                domain_call(fed_ep, FED_OP_DOMAIN_CREATE, &req);
+            }
+        }
+        b"discover" => domain_call(fed_ep, FED_OP_DOMAIN_DISCOVER, trim_ascii(rest)),
+        b"list" => domain_call(fed_ep, FED_OP_DOMAIN_DISCOVER, b""),
+        b"read" => domain_call(fed_ep, FED_OP_DOMAIN_READ, trim_ascii(rest)),
+        b"children" => domain_call(fed_ep, FED_OP_DOMAIN_CHILDREN, trim_ascii(rest)),
+        b"member" => {
+            let (id, principal) = split_first(rest);
+            if id.is_empty() || principal.is_empty() {
+                print("usage: domain member <domain_id> <principal>\n");
+            } else {
+                let mut req = alloc::vec::Vec::new();
+                req.extend_from_slice(id);
+                req.push(b'|');
+                req.extend_from_slice(principal);
+                domain_call(fed_ep, FED_OP_DOMAIN_MEMBER, &req);
+            }
+        }
+        b"child" => {
+            let parent = trim_ascii(rest);
+            if parent.is_empty() {
+                print("usage: domain child <parent_id>\n");
+            } else if vfs_write_file(vfs_ep, "/data/domain_job", parent) < 0 {
+                print("domain: failed to write /data/domain_job\n");
+            } else {
+                domain_spawn(fed_ep, init_ep, b"/bin/u_domain_child", FED_CAP_DOMAIN_CREATE);
+            }
+        }
+        b"outsider" => {
+            let id = trim_ascii(rest);
+            if id.is_empty() {
+                print("usage: domain outsider <domain_id>\n");
+            } else if vfs_write_file(vfs_ep, "/data/domain_outsider.job", id) < 0 {
+                print("domain: failed to write outsider job\n");
+            } else {
+                domain_spawn(fed_ep, init_ep, b"/bin/u_domain_outsider", FED_CAP_STATUS);
+            }
+        }
+        _ => print("usage: domain create|discover|list|read|children|member|child|outsider\n"),
+    }
+    let _ = cap_close(fed_ep);
+}
+
 fn execute_line(
     last_udp: &mut Option<u8>,
     vfs_ep: u32,
@@ -4624,6 +4743,7 @@ fn execute_line(
         b"service" => cmd_service(init_ep, arg),
         b"app" => cmd_app(vfs_ep, init_ep, arg),
         b"vmail" => cmd_vmail(vfs_ep, init_ep, arg),
+        b"domain" => cmd_domain(vfs_ep, init_ep, arg),
         b"aurum" => cmd_aurum(arg),
         b"media" => cmd_media(arg),
         b"vtx" => cmd_vtx(arg),

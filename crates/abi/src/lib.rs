@@ -938,6 +938,8 @@ pub const FED_OP_DOMAIN_DISCOVER: u64 = 49; // SHM: domain_id, or empty for the 
 pub const FED_OP_DOMAIN_READ: u64 = 50;     // SHM: domain_id -> member-only secret
 pub const FED_OP_DOMAIN_SPEND: u64 = 51;    // SHM: domain_id|amount
 pub const FED_OP_DOMAIN_DISSOLVE: u64 = 52; // SHM: domain_id
+pub const FED_OP_DOMAIN_MEMBER: u64 = 53;   // SHM: domain_id|principal (owner only)
+pub const FED_OP_DOMAIN_CHILDREN: u64 = 54; // SHM: parent_id -> child ids, no secrets
 
 /// Per-application Federation capability bitmask (default-deny).
 pub const FED_CAP_STATUS: u32 = 1 << 0;
