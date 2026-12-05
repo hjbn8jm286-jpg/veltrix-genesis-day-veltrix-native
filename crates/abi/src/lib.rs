@@ -932,12 +932,21 @@ pub const FED_OP_FORWARD_SEALED: u64 = 23;  // SHM(RW: "domain_scope|target_node
 pub const FED_OP_REMOTE_CALL: u64 = 24;     // SHM(RW: "target_node|svc|payload") (SEND|RECV)
 pub const FED_OP_NODE_LIST: u64 = 25;       // SHM(RW: "") -> trusted & discovered nodes list (DIR|RECV|SEND|ADMIN)
 
+/// RSFA domain ops. 40..47 stay reserved for the CIVITAS AURUM private-federation ABI.
+pub const FED_OP_DOMAIN_CREATE: u64 = 48;   // SHM: name|vis|life|budget|parent_or_dash|secret
+pub const FED_OP_DOMAIN_DISCOVER: u64 = 49; // SHM: domain_id, or empty for the public list
+pub const FED_OP_DOMAIN_READ: u64 = 50;     // SHM: domain_id -> member-only secret
+pub const FED_OP_DOMAIN_SPEND: u64 = 51;    // SHM: domain_id|amount
+pub const FED_OP_DOMAIN_DISSOLVE: u64 = 52; // SHM: domain_id
+
 /// Per-application Federation capability bitmask (default-deny).
 pub const FED_CAP_STATUS: u32 = 1 << 0;
 pub const FED_CAP_SEND: u32 = 1 << 1;
 pub const FED_CAP_RECV: u32 = 1 << 2;
 pub const FED_CAP_DIR: u32 = 1 << 3;
 pub const FED_CAP_ADMIN: u32 = 1 << 4;
+/// Explicit domain-create capability. Authentication and `FED_CAP_ALL` do not include it.
+pub const FED_CAP_DOMAIN_CREATE: u32 = 1 << 5;
 pub const FED_CAP_ALL: u32 =
     FED_CAP_STATUS | FED_CAP_SEND | FED_CAP_RECV | FED_CAP_DIR | FED_CAP_ADMIN;
 

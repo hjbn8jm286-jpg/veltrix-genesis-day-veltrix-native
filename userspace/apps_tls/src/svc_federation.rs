@@ -29,6 +29,7 @@ use libveltrix_fed::contracts::{FederationTransport, IdentityChallenge};
 use libveltrix_fed::hpke::{HpkePublicKey32, HpkeSealedBox, HpkeSecretKey, NativeHpkeEndpoint};
 use libveltrix_fed::json::JsonValue;
 use libveltrix_fed::{vos_fed_rng, EntropySource, VeltrixEntropy, VeltrixFedTlsTransport};
+use veltrix_federation_sdk::domain::{DomainError, DomainRegistry, Lifecycle, Visibility};
 
 #[global_allocator]
 static HEAP: CoalescingHeap<{ 384 * 1024 }> = CoalescingHeap::new();
@@ -169,6 +170,7 @@ struct FedDaemon {
     dedup_drops: u32,
     offline_flushed: u32,
     outbox_sent_total: u32,
+    domains: DomainRegistry,
 }
 
 impl FedDaemon {
@@ -218,6 +220,7 @@ impl FedDaemon {
             dedup_drops: 0,
             offline_flushed: 0,
             outbox_sent_total: 0,
+            domains: DomainRegistry::new(),
         }
     }
 
@@ -2611,6 +2614,10 @@ impl FedDaemon {
             FED_OP_INBOX_SEARCH | FED_OP_MAIL_ROUTE | FED_OP_MAIL_INBOX | FED_OP_MAIL_READ => {
                 self.check_cap(pid, FED_CAP_RECV, false)
             }
+            FED_OP_DOMAIN_CREATE => self.check_cap(pid, FED_CAP_DOMAIN_CREATE, false),
+            FED_OP_DOMAIN_DISCOVER | FED_OP_DOMAIN_READ | FED_OP_DOMAIN_SPEND | FED_OP_DOMAIN_DISSOLVE => {
+                self.has_any_cap(pid, FED_CAP_ALL | FED_CAP_DOMAIN_CREATE)
+            }
             _ => false,
         };
         if !allowed {
@@ -2663,6 +2670,11 @@ impl FedDaemon {
             FED_OP_FORWARD_SEALED => self.op_forward_sealed(req_str, &caller_proc),
             FED_OP_REMOTE_CALL => self.op_remote_call(req_str),
             FED_OP_NODE_LIST => Ok(self.op_node_list()),
+            FED_OP_DOMAIN_CREATE => self.op_domain_create(&caller_proc, req_str),
+            FED_OP_DOMAIN_DISCOVER => self.op_domain_discover(&caller_proc, req_str),
+            FED_OP_DOMAIN_READ => self.op_domain_read(&caller_proc, req_str),
+            FED_OP_DOMAIN_SPEND => self.op_domain_spend(&caller_proc, req_str),
+            FED_OP_DOMAIN_DISSOLVE => self.op_domain_dissolve(&caller_proc, req_str),
             _ => Err(E_NOSYS),
         };
 
@@ -2688,6 +2700,117 @@ impl FedDaemon {
         self.shm_unmaps = self.shm_unmaps.saturating_add(1);
         let _ = cap_close(cap);
         rep
+    }
+
+    fn load_domains(&mut self) {
+        let Some(raw) = self.vfs_read_file("/data/fed/domains.v1") else {
+            return;
+        };
+        let Ok(text) = core::str::from_utf8(&raw) else {
+            self.audit(LOG_LEVEL_WARN, "[svc:fed] domain_store_rejected");
+            return;
+        };
+        if self.domains.import_store(text).is_err() {
+            self.domains = DomainRegistry::new();
+            self.audit(LOG_LEVEL_WARN, "[svc:fed] domain_store_rejected");
+        }
+    }
+
+    fn save_domains(&self) {
+        let text = self.domains.export_store();
+        self.vfs_write_file("/data/fed/domains.v1", text.as_bytes());
+    }
+
+    fn op_domain_create(&mut self, caller: &str, req: &str) -> Result<String, i64> {
+        let parts: alloc::vec::Vec<&str> = req.splitn(6, '|').collect();
+        if parts.len() != 6 {
+            return Err(E_INVAL);
+        }
+        let visibility = match parts[1] {
+            "public" => Visibility::Public,
+            "restricted" => Visibility::Restricted,
+            "private" => Visibility::Private,
+            _ => return Err(E_INVAL),
+        };
+        let lifecycle = match parts[2] {
+            "temporary" => Lifecycle::Temporary,
+            "persistent" => Lifecycle::Persistent,
+            "task" => Lifecycle::TaskBound,
+            "session" => Lifecycle::SessionBound,
+            "contract" => Lifecycle::ContractBound,
+            _ => return Err(E_INVAL),
+        };
+        let budget: u64 = parts[3].parse().map_err(|_| E_INVAL)?;
+        let parent = if parts[4] == "-" { None } else { Some(parts[4]) };
+        match self.domains.create(caller, true, parent, parts[0], visibility, lifecycle, budget, parts[5], false) {
+            Ok(id) => {
+                self.save_domains();
+                Ok(alloc::format!("OK|{id}"))
+            }
+            Err(err) => Err(map_domain_err(err)),
+        }
+    }
+
+    fn op_domain_discover(&self, caller: &str, req: &str) -> Result<String, i64> {
+        if req.is_empty() {
+            let views = self.domains.list_public();
+            let mut out = String::new();
+            for view in views {
+                if !out.is_empty() {
+                    out.push('\n');
+                }
+                out.push_str(&view.id);
+                out.push('|');
+                out.push_str(&view.name);
+            }
+            return Ok(out);
+        }
+        match self.domains.discover(caller, req) {
+            Ok(view) => Ok(alloc::format!(
+                "{}|{}|{:?}|{:?}",
+                view.id, view.name, view.visibility, view.lifecycle
+            )),
+            Err(err) => Err(map_domain_err(err)),
+        }
+    }
+
+    fn op_domain_read(&self, caller: &str, req: &str) -> Result<String, i64> {
+        self.domains.read_secret(caller, req).map_err(map_domain_err)
+    }
+
+    fn op_domain_spend(&mut self, caller: &str, req: &str) -> Result<String, i64> {
+        let Some((id, amount)) = req.split_once('|') else {
+            return Err(E_INVAL);
+        };
+        let amount: u64 = amount.parse().map_err(|_| E_INVAL)?;
+        match self.domains.spend(caller, id, amount) {
+            Ok(()) => {
+                self.save_domains();
+                Ok(String::from("SPENT"))
+            }
+            Err(err) => Err(map_domain_err(err)),
+        }
+    }
+
+    fn op_domain_dissolve(&mut self, caller: &str, req: &str) -> Result<String, i64> {
+        match self.domains.dissolve(caller, req) {
+            Ok(()) => {
+                self.save_domains();
+                Ok(String::from("DISSOLVED"))
+            }
+            Err(err) => Err(map_domain_err(err)),
+        }
+    }
+}
+
+fn map_domain_err(err: DomainError) -> i64 {
+    match err {
+        DomainError::NotFound => E_NOTFOUND,
+        DomainError::Denied | DomainError::ParentBoundary => E_PERM,
+        DomainError::Budget | DomainError::Quota => E_NOSPC,
+        DomainError::Depth => E_OVERFLOW,
+        DomainError::Conflict => E_EXISTS,
+        DomainError::Cycle | DomainError::Inconsistent | DomainError::BadRecord => E_INVAL,
     }
 }
 
@@ -2765,6 +2888,7 @@ pub extern "C" fn _start() -> ! {
 
     let mut daemon = FedDaemon::new(vfs_ep, log_ep);
     daemon.load_all();
+    daemon.load_domains();
     daemon.ensure_local_node_keys();
     daemon.audit(LOG_LEVEL_INFO, "[svc:fed] started_horizon");
     print("[svc:fed] online (TLS1.3 + RFC9180 HPKE E2EE + UDP Node Discovery/RPC; MLS=E_NOSYS)\n");

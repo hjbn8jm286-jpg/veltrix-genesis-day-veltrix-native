@@ -10,6 +10,7 @@ extern crate alloc;
 
 pub mod boundary;
 pub mod contracts;
+pub mod domain;
 #[cfg(feature = "native-hpke")]
 pub mod hpke;
 pub mod json;
