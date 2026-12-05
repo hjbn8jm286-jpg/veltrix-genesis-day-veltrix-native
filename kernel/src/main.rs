@@ -132,6 +132,23 @@ fn main() -> Status {
     }
 }
 
+#[cfg(feature = "horizon")]
+fn display_preference() -> Option<(usize, usize)> {
+    use uefi::proto::media::file::{File, FileAttribute, FileMode};
+
+    let mut fs = boot::get_image_file_system(boot::image_handle()).ok()?;
+    let mut root = fs.open_volume().ok()?;
+    let file = root.open(uefi::cstr16!(r"\EFI\BOOT\display.cfg"), FileMode::Read, FileAttribute::empty()).ok()?;
+    let mut regular = file.into_regular_file()?;
+    let mut bytes = [0u8; 32];
+    let count = regular.read(&mut bytes).ok()?;
+    if count == bytes.len() {
+        return None;
+    }
+    let (width, height) = core::str::from_utf8(&bytes[..count]).ok()?.trim().split_once('x')?;
+    Some((width.parse().ok()?, height.parse().ok()?))
+}
+
 #[cfg(feature = "pulse")]
 fn probe_uefi_gop() -> Option<FbDescriptor> {
     let Ok(handle) = boot::get_handle_for_protocol::<GraphicsOutput>() else {
@@ -155,9 +172,13 @@ fn probe_uefi_gop() -> Option<FbDescriptor> {
         }
     };
 
-    // Prefer 1024x768, 1280x800, 1280x720, or 800x600 with direct linear RGB/BGR framebuffer.
+    #[cfg(feature = "horizon")]
+    let preferred = display_preference();
+    // Preserve the default mode order unless an available guest mode was requested.
     let mut best_mode = None;
     let mut best_score = 0u32;
+    #[cfg(feature = "horizon")]
+    let mut listed = 0usize;
     for m in gop.modes() {
         let mi = m.info();
         let fmt = mi.pixel_format();
@@ -166,13 +187,30 @@ fn probe_uefi_gop() -> Option<FbDescriptor> {
         }
         let (w, h) = mi.resolution();
         #[cfg(feature = "horizon")]
-        let score = match (w, h) {
-            (1280, 800) => 100,
-            (1024, 768) => 96,
-            (1280, 720) => 92,
-            (800, 600) => 85,
-            (w, h) if w >= 800 && h >= 600 && w <= 1920 && h <= 1200 => 70,
-            _ => 10,
+        let score = {
+            let size = mi.stride().checked_mul(h).and_then(|pixels| pixels.checked_mul(4));
+            if !matches!(size, Some(bytes) if bytes > 0 && bytes <= veltrix_nexus::MAX_SHM_PAGES * PAGE_SIZE)
+                || mi.stride() < w
+            {
+                continue;
+            }
+            if preferred.is_some() && listed < 32 {
+                veltrix_uart::print("[gop] available=");
+                print_u64(w as u64);
+                veltrix_uart::print("x");
+                print_u64(h as u64);
+                veltrix_uart::print("\r\n");
+                listed += 1;
+            }
+            match (w, h) {
+                mode if preferred == Some(mode) => 200,
+                (1280, 800) => 100,
+                (1024, 768) => 96,
+                (1280, 720) => 92,
+                (800, 600) => 85,
+                (w, h) if w >= 800 && h >= 600 && w <= 1920 && h <= 1200 => 70,
+                _ => 10,
+            }
         };
         #[cfg(not(feature = "horizon"))]
         let score = match (w, h) {
@@ -209,6 +247,18 @@ fn probe_uefi_gop() -> Option<FbDescriptor> {
     let mut fb = gop.frame_buffer();
     let phys = fb.as_mut_ptr() as usize;
     let size = fb.size();
+
+    #[cfg(feature = "horizon")]
+    {
+        let needed = stride.checked_mul(h)?.checked_mul(4)?;
+        if stride < w || w == 0 || h == 0 || needed > size || needed > veltrix_nexus::MAX_SHM_PAGES * PAGE_SIZE {
+            veltrix_uart::print("[gop] framebuffer outside desktop capacity\r\n");
+            return None;
+        }
+        if preferred.is_some() && preferred != Some((w, h)) {
+            veltrix_uart::print("[gop] preferred mode unavailable; using firmware fallback\r\n");
+        }
+    }
 
     veltrix_uart::print("[gop] res=");
     print_u64(w as u64);

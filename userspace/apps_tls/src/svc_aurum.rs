@@ -16,6 +16,8 @@
 
 extern crate alloc;
 
+mod book_calendar;
+
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec;
@@ -34,7 +36,7 @@ static HEAP: CoalescingHeap<{ 256 * 1024 }> = CoalescingHeap::new();
 
 const VAULT_PATH: &str = "/data/aurum/vault.bin";
 const VKEY_PATH: &str = "/data/aurum/vkey.bin";
-const ONE_YEAR_SECS: u64 = 365 * 24 * 3600; // 31_536_000 seconds
+const BOOK_CLOCK_PATH: &str = "/data/aurum/book-clock";
 
 #[derive(Clone)]
 struct StoredItem {
@@ -83,6 +85,7 @@ struct AurumDaemon {
     domain_alias: String,
     bound_at_ms: u64,
     bound_at_epoch: u64,
+    book_clock_hwm: Option<u64>,
     retired_domains: Vec<String>,
 
     next_seq: u32,
@@ -125,6 +128,7 @@ impl AurumDaemon {
             domain_alias: String::new(),
             bound_at_ms: 0,
             bound_at_epoch: 0,
+            book_clock_hwm: None,
             retired_domains: Vec::new(),
             next_seq: 1,
             next_mem_id: 1,
@@ -666,6 +670,11 @@ impl AurumDaemon {
             hex_lower(&dbytes)
         };
 
+        let bound_utc = rtc_read();
+        if bound_utc == 0 {
+            return Err(E_AGAIN);
+        }
+
         // Establish outbound Olm 3DH Session right now if peer's One-Time Key was supplied
         self.session = None;
         if has_otk {
@@ -687,7 +696,7 @@ impl AurumDaemon {
         self.domain_id = domain_id;
         self.domain_alias.clear();
         self.bound_at_ms = uptime_ms();
-        self.bound_at_epoch = rtc_read().max(0) as u64;
+        self.bound_at_epoch = bound_utc;
         self.persist_vault();
         self.audit(LOG_LEVEL_INFO, "[aurum] unique_bind_olm_ready");
 
@@ -1115,45 +1124,57 @@ impl AurumDaemon {
         Ok(format!("MEM_OK|id={}|count={}", id, self.memories.len()))
     }
 
-    fn elapsed_bound_secs(&self) -> u64 {
-        if !self.bound {
-            return 0;
-        }
-        let mono = uptime_ms().saturating_sub(self.bound_at_ms) / 1000;
-        let now_ep = rtc_read();
-        let wall = if now_ep > 0 && self.bound_at_epoch > 0 {
-            (now_ep as u64).saturating_sub(self.bound_at_epoch)
-        } else {
-            0
+    // The GUI polls status every 1.5s. Keep reads free of disk writes and
+    // checkpoint the clock when a physical book is actually authorized.
+    fn book_clock(&mut self) -> Result<(u64, book_calendar::AnniversaryEval), i64> {
+        let high_water = match self.book_clock_hwm {
+            Some(previous) => previous,
+            None => {
+                let vfs = self.vfs_ep.ok_or(E_IO)?;
+                match self.vfs_read_all(vfs, BOOK_CLOCK_PATH, 9) {
+                    Ok(bytes) => u64::from_le_bytes(bytes.as_slice().try_into().map_err(|_| E_IO)?),
+                    Err(E_NOTFOUND) => 0,
+                    Err(err) => return Err(err),
+                }
+            }
         };
-        mono.max(wall)
+        let now = rtc_read();
+        let ev = book_calendar::book_eligibility(self.bound_at_epoch, now, high_water)
+            .ok_or(E_IO)?;
+        self.book_clock_hwm = Some(high_water.max(now));
+        Ok((now, ev))
     }
 
-    fn op_book_status(&self) -> String {
+    fn op_book_status(&mut self) -> String {
         if !self.bound {
-            return String::from("BOOK|status=UNBOUND|unlocked=false|personal_export_allowed=true|min_days=365");
+            return String::from("BOOK|status=UNBOUND|unlocked=false|rule=CALENDAR_NATURAL_YEAR|personal_export_allowed=true");
         }
-        let elapsed_secs = self.elapsed_bound_secs();
-        let remaining = ONE_YEAR_SECS.saturating_sub(elapsed_secs);
-        let unlocked = elapsed_secs >= ONE_YEAR_SECS;
+        let Ok((now, ev)) = self.book_clock() else {
+            return String::from("BOOK|status=LOCKED_CLOCK_UNAVAILABLE|unlocked=false|rule=CALENDAR_NATURAL_YEAR|personal_export_allowed=true");
+        };
         format!(
-            "BOOK|status={}|unlocked={}|elapsed_secs={}|remaining_secs={}|personal_export_allowed=true|memories={}|letters={}",
-            if unlocked { "UNLOCKED" } else { "LOCKED_1YR_GATE" },
-            unlocked,
-            elapsed_secs,
-            remaining,
+            "BOOK|status={}|unlocked={}|elapsed_secs={}|remaining_secs={}|rule=CALENDAR_NATURAL_YEAR|unlock_utc={}|personal_export_allowed=true|memories={}|letters={}",
+            if ev.rollback_detected { "LOCKED_CLOCK_ROLLBACK" } else if ev.unlocked { "UNLOCKED" } else { "LOCKED_1YR_GATE" },
+            ev.unlocked,
+            now.saturating_sub(self.bound_at_epoch),
+            ev.remaining_secs,
+            ev.unlock_at_utc_secs,
             self.memories.len(),
             self.inbox.iter().filter(|m| m.kind == "letter").count(),
         )
     }
 
-    fn op_book_compile(&self) -> Result<String, i64> {
+    fn op_book_compile(&mut self) -> Result<String, i64> {
         if !self.bound {
             return Err(E_PERM);
         }
-        let elapsed_secs = self.elapsed_bound_secs();
-        if elapsed_secs < ONE_YEAR_SECS {
+        let (now, ev) = self.book_clock()?;
+        if !ev.unlocked {
             return Err(E_PERM);
+        }
+        let vfs = self.vfs_ep.ok_or(E_IO)?;
+        if vfs_write_file(vfs, BOOK_CLOCK_PATH, &now.to_le_bytes()) != 8 || vfs_sync(vfs) < 0 {
+            return Err(E_IO);
         }
         Ok(format!(
             "LIBER_MEMORIAE_READY|domain=aurum://{}|memories={}|letters={}|safety={}",

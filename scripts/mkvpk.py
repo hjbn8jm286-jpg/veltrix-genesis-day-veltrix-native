@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
+import tempfile
 import struct
 from pathlib import Path
 
@@ -31,31 +33,36 @@ from cryptography.hazmat.primitives import serialization
 
 def ensure_dev_keypair(root: Path) -> tuple[Ed25519PrivateKey, bytes]:
     key_dir = root / "target" / "keys"
-    key_dir.mkdir(parents=True, exist_ok=True)
+    key_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     priv_path = key_dir / "vpk_dev_ed25519.key"
     pub_path = key_dir / "vpk_dev_ed25519.pub"
-    if priv_path.is_file() and pub_path.is_file():
-        seed = priv_path.read_bytes()
-        priv = Ed25519PrivateKey.from_private_bytes(seed)
-    else:
-        priv = Ed25519PrivateKey.generate()
-        seed = priv.private_bytes(
-            encoding=serialization.Encoding.Raw,
-            format=serialization.PrivateFormat.Raw,
-            encryption_algorithm=serialization.NoEncryption(),
-        )
-        pub = priv.public_key().public_bytes(
-            encoding=serialization.Encoding.Raw,
-            format=serialization.PublicFormat.Raw,
-        )
-        priv_path.write_bytes(seed)
-        pub_path.write_bytes(pub)
-    pub = priv.public_key().public_bytes(
-        encoding=serialization.Encoding.Raw,
-        format=serialization.PublicFormat.Raw,
-    )
-    if not pub_path.is_file() or pub_path.read_bytes() != pub:
-        pub_path.write_bytes(pub)
+
+    def publish_once(path, data):
+        # A second builder can only see a fully written key and cannot replace it.
+        with tempfile.NamedTemporaryFile(dir=key_dir) as temp:
+            temp.write(data)
+            temp.flush()
+            os.fsync(temp.fileno())
+            try:
+                os.link(temp.name, path)
+            except FileExistsError:
+                pass
+
+    if not priv_path.exists():
+        if pub_path.exists() and not priv_path.exists():
+            raise ValueError("Existing VPK trust anchor has no signing key")
+        generated = Ed25519PrivateKey.generate()
+        publish_once(priv_path, generated.private_bytes(
+            serialization.Encoding.Raw, serialization.PrivateFormat.Raw,
+            serialization.NoEncryption(),
+        ))
+    priv_path.chmod(0o600)
+    priv = Ed25519PrivateKey.from_private_bytes(priv_path.read_bytes())
+    pub = priv.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    if not pub_path.exists():
+        publish_once(pub_path, pub)
+    if pub_path.read_bytes() != pub:
+        raise ValueError("VPK signing key does not match the existing trust anchor")
     return priv, pub
 
 

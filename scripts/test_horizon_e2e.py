@@ -18,7 +18,7 @@ Tests on REAL QEMU ARM64 (HVF/TCG) + EDK2 + VirtIO (blk/net/rng/sound):
      - L2 wire confidentiality audit (0 plaintext Olm chat/letter contents on wire)
   3. V-Lens Native Media & Multi-Agent Collaboration:
      - `media status` (VirtIO-Sound present, `camera_hw=0`), `media perm 1`, `media tone`, `media mic`, `media submit`
-     - `media perm 1 1` sets `aurum_private=1` gate; `app launch vlens` (`u_vlens_entity_probe` passes)
+     - `media perm 1 1` sets `aurum_private=1` gate; `app launch vlens-probe` (`u_vlens_entity_probe` passes)
   4. VTX Native Resource Metering:
      - `vtx status` (`live_market=0`), `vtx budget`, `vtx meter`, `vtx resources`, `vtx verify`
   5. Multi-Cold-Boot (3x), Multi-Warm-PSCI-Reboot (3x), Sys Backup/Restore & Real Performance Benchmarks.
@@ -31,6 +31,7 @@ import struct
 import subprocess
 import sys
 import threading
+import tempfile
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -153,13 +154,16 @@ class FedWireRelay:
 
 
 def fresh_disk(name):
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+        raise ValueError("Invalid virtual disk name")
     p = os.path.join(WORK, f"data-{name}.img")
-    with open(p, "wb") as f:
-        f.write(b"\x00" * (512 * 32768))
+    # Exclusive creation protects existing images and rejects pre-existing links.
+    with open(p, "xb") as f:
+        f.truncate(512 * 32768)
     return p
 
 
-def spawn_vm(tag, data_img, net_port=None, mac="52:54:00:dd:00:01", with_sound=True):
+def spawn_vm(tag, data_img, net_port=None, mac="52:54:00:dd:00:01", with_sound=True, *, qmp=None, block_debug=False):
     vars_fd = os.path.join(WORK, f"vars-{tag}.fd")
     esp = os.path.join(WORK, f"esp-{tag}")
     shutil.copy(VARS, vars_fd)
@@ -195,7 +199,7 @@ def spawn_vm(tag, data_img, net_port=None, mac="52:54:00:dd:00:01", with_sound=T
         "-device",
         "virtio-blk-device,drive=bootblk",
         "-drive",
-        f"if=none,id=datablk,format=raw,file={data_img}",
+        f"if=none,id=datablk,format=raw,file={'blkdebug::' if block_debug else ''}{data_img}",
         "-device",
         "virtio-blk-device,drive=datablk",
         "-object",
@@ -203,6 +207,8 @@ def spawn_vm(tag, data_img, net_port=None, mac="52:54:00:dd:00:01", with_sound=T
         "-device",
         "virtio-rng-device,rng=rng0",
     ]
+    if qmp is not None:
+        cmd += ["-qmp", f"unix:{qmp},server=on,wait=off"]
     if net_port is not None:
         cmd += [
             "-netdev",
@@ -287,8 +293,8 @@ def check(name, ok, detail=""):
 
 
 def run_suite():
-    shutil.rmtree(WORK, ignore_errors=True)
-    os.makedirs(WORK, exist_ok=True)
+    global WORK
+    WORK = tempfile.mkdtemp(prefix="qemu-horizon-e2e-", dir=os.path.join(ROOT, "target"))
     disk_a = fresh_disk("a")
     disk_b = fresh_disk("b")
 
@@ -466,6 +472,7 @@ def run_suite():
                     "MEM_OK|" in amem
                     and AURUM_MEM_SECRET in amems
                     and "LOCKED_1YR_GATE" in abook
+                    and "rule=CALENDAR_NATURAL_YEAR" in abook
                     and "personal_export_allowed=true" in abook
                     and "permission denied" in acomp
                     and AURUM_CHAT_SECRET in aexp
@@ -483,14 +490,27 @@ def run_suite():
 
             # ---- PART 3: V-Lens Native Media & Multi-Agent (on VM-A) ----
             _, mst0 = A.send_cmd("media status")
+            _, no_access = A.send_cmd("media poll")
             _, mperm = A.send_cmd("media perm 1")
             _, mtone = A.send_cmd("media tone 440 40")
             _, mmic = A.send_cmd("media mic")
             _, msub = A.send_cmd("media submit")
+            _, latest_public = A.send_cmd("media poll")
             _, mpriv = A.send_cmd("media perm 1 1")
+            _, start_private = A.send_cmd("media poll")
+            _, private_submit = A.send_cmd("media submit")
             _, mst1 = A.send_cmd("media status")
             _, mrel = A.send_cmd("media perm 0 1")
-            _, vprobe = A.send_cmd("app launch vlens")
+            _, denied = A.send_cmd("media poll")
+            _, public_again = A.send_cmd("media perm 1")
+            _, after_private = A.send_cmd("media poll")
+            A.send_cmd("media perm 0")
+            check("Native media denies ungranted reads and clears cached frames on private session transitions",
+                  "permission denied" in no_access and "latest frame 160x90 bytes=28800" in latest_public
+                  and "no frame available" in start_private and "frame submitted seq=" in private_submit
+                  and "permission denied" in denied and "perm updated" in public_again
+                  and "no frame available" in after_private)
+            _, vprobe = A.send_cmd("app launch vlens-probe")
             check(
                 "V-Lens Native Media (VirtIO-Sound TX/RX, frame submit, camera_hw=0, AURUM priv gate)",
                 "sound_hw=1" in mst0
@@ -521,6 +541,13 @@ def run_suite():
                 and "VERIFY OK" in vver,
             )
 
+            ok, sample = A.send_cmd("vtx cpu")
+            check("VTX samples caller scheduler ticks directly", ok and
+                  "source=scheduler pid=" in sample and "run_ticks=" in sample and
+                  "active_cores=1 smp_enabled=0" in sample and "charged=0" in sample)
+            ok, probe = A.send_cmd("app launch vtx-test", timeout=60)
+            check("VTX CPU counter advances under EL0 workload and rejects foreign target",
+                  ok and "PASS caller_cpu_scheduler_ticks" in probe and "foreign_target_denied=1" in probe)
             # ---- PART 5a: Sys Init/Backup/Verify + Micro-Benchmark ----
             _, syi = A.send_cmd("sys init")
             _, syb = A.send_cmd("sys backup")

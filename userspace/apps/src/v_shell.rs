@@ -355,7 +355,7 @@ fn cmd_app(vfs_ep: u32, init_ep: u32, arg: &[u8]) {
             print("  vtx         /bin/u_vtx_gui             [native-live] VTX Isolated Quota Ledger\n");
             print("  hello       /bin/u_ext_hello           [native-live] External EL0 Hello\n");
             print("  calc        /bin/u_ext_calc            [native-live] External EL0 Calculator\n");
-            print("  vlens       /bin/u_vlens_entity_probe  [native-partial] V-Lens Entity IPC probe\n");
+            print("  vlens       /bin/u_vlens_gui           V-Lens native meeting and media window\n  vlens-probe /bin/u_vlens_entity_probe  V-Lens Entity IPC diagnostics\n");
             print("  fed         /bin/u_fed_agent           [native-live] Federation capability probe\n");
             print("  vtx-test    /bin/u_vtx_test            [native-live] VTX Ledger integrity suite\n");
             let mut idx = 0u32;
@@ -385,7 +385,8 @@ fn cmd_app(vfs_ep: u32, init_ep: u32, arg: &[u8]) {
                 b"vtx" | b"u_vtx_gui" => ("/bin/u_vtx_gui", true),
                 b"hello" | b"u_ext_hello" => ("/bin/u_ext_hello", false),
                 b"calc" | b"u_ext_calc" => ("/bin/u_ext_calc", false),
-                b"vlens" | b"u_vlens_entity_probe" => ("/bin/u_vlens_entity_probe", false),
+                b"vlens" | b"u_vlens_gui" => ("/bin/u_vlens_gui", true),
+                b"vlens-probe" | b"u_vlens_entity_probe" => ("/bin/u_vlens_entity_probe", false),
                 b"fed" | b"u_fed_agent" => ("/bin/u_fed_agent", false),
                 b"vtx-test" | b"u_vtx_test" => ("/bin/u_vtx_test", false),
                 _ => {
@@ -1438,7 +1439,14 @@ fn cmd_pkg(vfs_ep: u32, init_ep: u32, net_ep: Option<u32>, log_ep: Option<u32>, 
     }
 }
 
-fn cmd_net(net_ep: Option<u32>, arg: &[u8]) {
+fn udp_slot(value: &[u8], last: Option<u8>) -> Option<u8> {
+    if value == b"last" {
+        return last;
+    }
+    u8::try_from(parse_u16(value)?).ok()
+}
+
+fn cmd_net(net_ep: Option<u32>, arg: &[u8], last_udp: &mut Option<u8>) {
     let Some(ep) = net_ep else {
         print("net: veltrix.net service not online\n");
         return;
@@ -1588,6 +1596,7 @@ fn cmd_net(net_ep: Option<u32>, arg: &[u8]) {
             req.len = 2;
             let mut rep = IpcMsg::empty();
             if ipc_call(ep, &req, &mut rep) == E_OK && rep.tag == 0 && rep.len >= 1 {
+                *last_udp = Some(rep.data[0]);
                 print("[net] udp bound port=");
                 print_u64(port as u64);
                 print(" sock=");
@@ -1598,19 +1607,19 @@ fn cmd_net(net_ep: Option<u32>, arg: &[u8]) {
             }
         }
         b"usend" => {
-            // net usend <sock> <ip> <port> <msg>   (datagram <= 41 bytes, plaintext, unauthenticated)
+            // net usend <sock|last> <ip> <port> <msg>   (datagram <= 41 bytes, plaintext, unauthenticated)
             let (sock_b, r2) = split_first(rest);
             let (ip_b, r3) = split_first(r2);
             let (port_b, msg_b) = split_first(r3);
             let (Some(sock), Some(ip), Some(port)) =
-                (parse_u16(sock_b), parse_ipv4(ip_b), parse_u16(port_b))
+                (udp_slot(sock_b, *last_udp), parse_ipv4(ip_b), parse_u16(port_b))
             else {
-                print("usage: net usend <sock> <ip> <port> <msg>\n");
+                print("usage: net usend <sock|last> <ip> <port> <msg>\n");
                 return;
             };
             let mut req = IpcMsg::empty();
             req.tag = NET_OP_UDP_SENDTO;
-            req.data[0] = sock as u8;
+            req.data[0] = sock;
             req.data[1..5].copy_from_slice(&ip);
             req.data[5..7].copy_from_slice(&port.to_be_bytes());
             let mlen = msg_b.len().min(NET_UDP_MAX_PAYLOAD);
@@ -1627,14 +1636,14 @@ fn cmd_net(net_ep: Option<u32>, arg: &[u8]) {
         }
         b"urecv" => {
             let (sock_b, ms_b) = split_first(rest);
-            let Some(sock) = parse_u16(sock_b) else {
-                print("usage: net urecv <sock> [timeout_ms]\n");
+            let Some(sock) = udp_slot(sock_b, *last_udp) else {
+                print("usage: net urecv <sock|last> [timeout_ms]\n");
                 return;
             };
             let ms = parse_u16(trim_ascii(ms_b)).unwrap_or(1000);
             let mut req = IpcMsg::empty();
             req.tag = NET_OP_UDP_RECV;
-            req.data[0] = sock as u8;
+            req.data[0] = sock;
             req.data[1..3].copy_from_slice(&ms.to_le_bytes());
             req.len = 3;
             let mut rep = IpcMsg::empty();
@@ -1665,16 +1674,17 @@ fn cmd_net(net_ep: Option<u32>, arg: &[u8]) {
         b"nclose" => net_nclose(ep, rest),
         b"nstats" => net_nstats(ep),
         b"uclose" => {
-            let Some(sock) = parse_u16(trim_ascii(rest)) else {
-                print("usage: net uclose <sock>\n");
+            let Some(sock) = udp_slot(trim_ascii(rest), *last_udp) else {
+                print("usage: net uclose <sock|last>\n");
                 return;
             };
             let mut req = IpcMsg::empty();
             req.tag = NET_OP_UDP_CLOSE;
-            req.data[0] = sock as u8;
+            req.data[0] = sock;
             req.len = 1;
             let mut rep = IpcMsg::empty();
             if ipc_call(ep, &req, &mut rep) == E_OK && rep.tag == 0 {
+                if *last_udp == Some(sock) { *last_udp = None; }
                 print("[net] udp closed\n");
             } else {
                 print("[net] udp close failed\n");
@@ -3955,7 +3965,8 @@ fn vtx_help() {
     print("  vtx verify                                  check conservation + SHA-256 audit chain\n");
     print("  vtx audit [count]                           print recent audit chain records\n");
     print("  vtx budget <app> <limit>                    set user/app resource quota budget\n");
-    print("  vtx meter <app> <cpu> <mem> <d> <n> [ai]    record CPU/mem/disk/net/AI usage\n");
+    print("  vtx cpu                                     sample this process scheduler ticks\n");
+    print("  vtx meter <app> <cpu> <mem> <d> <n> [ai]    record manual isolated-test usage\n");
     print("  vtx resources <app>                         inspect metered resources & budget\n");
 }
 
@@ -4267,6 +4278,22 @@ fn cmd_vtx(arg: &[u8]) {
                 print("usage: vtx budget <app> <limit>\n");
             }
         }
+        b"cpu" => {
+            match vtx_caller_cpu(ep) {
+                Ok(sample) => {
+                    print("vtx: source=scheduler pid=");
+                    print_u64(sample.pid as u64);
+                    print(" run_ticks=");
+                    print_u64(sample.run_ticks);
+                    print(" active_cores=");
+                    print_u64(sample.active_cores as u64);
+                    print(" smp_enabled=");
+                    print_u64(sample.smp_enabled as u64);
+                    print(" mem/storage/net/task/ai=unavailable charged=0\n");
+                }
+                Err(e) => vtx_print_err("cpu", e),
+            }
+        }
         b"meter" => {
             let (acct, r1) = split_first(rest);
             let (cpu_b, r2) = split_first(r1);
@@ -4297,7 +4324,7 @@ fn cmd_vtx(arg: &[u8]) {
                         print_u64(r.tx_id);
                         print(" task=");
                         print_u64(r.audit_seq);
-                        print("\n");
+                        print(" source=manual\n");
                     }
                     Err(e) => vtx_print_err("meter", e),
                 }
@@ -4320,7 +4347,7 @@ fn cmd_vtx(arg: &[u8]) {
                         print_u64(r.total);
                         print(" avail=");
                         print_u64(r.available);
-                        print(" cpu=");
+                        print(" last_global_manual_sample cpu=");
                         print_u64(r.minted);
                         print(" mem_k=");
                         print_u64(r.consumed);
@@ -4448,7 +4475,7 @@ fn cmd_media(arg: &[u8]) {
         print("  media tone [hz] [ms]     play PCM tone via VirtIO-Sound\n");
         print("  media mic                capture VirtIO-Sound RX PCM & RMS level\n");
         print("  media capture            request compositor screen capture buffer (RGB565)\n");
-        print("  media submit             submit & poll RGB565 frame buffer via V-SHM\n");
+        print("  media submit             submit an RGB565 test pattern via V-SHM\n  media poll               read the latest permitted RGB565 frame\n");
         return;
     }
     let cap = svc_lookup(MEDIA_SVC_NAME);
@@ -4561,7 +4588,7 @@ fn cmd_media(arg: &[u8]) {
                 print_err("media mic", if rc != E_OK { rc } else { rep.tag as i64 });
             }
         }
-        b"capture" => {
+        b"capture" | b"poll" => {
             let rw = 160u32;
             let rh = 90u32;
             let bytes = (rw * rh * 2) as usize;
@@ -4570,7 +4597,7 @@ fn cmd_media(arg: &[u8]) {
                 print_err("media capture shm", shm);
             } else {
                 let shm_cap = shm as u32;
-                req.tag = MEDIA_OP_CAPTURE_SCREEN;
+                req.tag = if sub == b"poll" { MEDIA_OP_FRAME_POLL } else { MEDIA_OP_CAPTURE_SCREEN };
                 req.cap = shm_cap;
                 req.data[0..4].copy_from_slice(&rw.to_le_bytes());
                 req.data[4..8].copy_from_slice(&rh.to_le_bytes());
@@ -4580,15 +4607,17 @@ fn cmd_media(arg: &[u8]) {
                     let w = u32::from_le_bytes([rep.data[0], rep.data[1], rep.data[2], rep.data[3]]);
                     let h = u32::from_le_bytes([rep.data[4], rep.data[5], rep.data[6], rep.data[7]]);
                     let ob = u32::from_le_bytes([rep.data[8], rep.data[9], rep.data[10], rep.data[11]]);
-                    print("media: captured frame ");
+                    print(if sub == b"poll" { "media: latest frame " } else { "media: captured frame " });
                     print_u64(w as u64);
                     print("x");
                     print_u64(h as u64);
                     print(" bytes=");
                     print_u64(ob as u64);
                     print("\n");
+                } else if sub == b"poll" && rc == E_OK && rep.tag as i64 == E_AGAIN {
+                    print("media: no frame available\n");
                 } else {
-                    print_err("media capture", if rc != E_OK { rc } else { rep.tag as i64 });
+                    print_err(if sub == b"poll" { "media poll" } else { "media capture" }, if rc != E_OK { rc } else { rep.tag as i64 });
                 }
                 let _ = cap_close(shm_cap);
             }
@@ -4636,6 +4665,7 @@ fn cmd_media(arg: &[u8]) {
 }
 
 fn execute_line(
+    last_udp: &mut Option<u8>,
     vfs_ep: u32,
     init_ep: u32,
     net_ep: Option<u32>,
@@ -4676,7 +4706,7 @@ fn execute_line(
         b"pkg" => cmd_pkg(vfs_ep, init_ep, net_ep, log_ep, arg),
         b"sys" => cmd_sys(vfs_ep, log_ep, arg),
         b"config" => cmd_config(vfs_ep, log_ep, arg),
-        b"net" => cmd_net(net_ep, arg),
+        b"net" => cmd_net(net_ep, arg, last_udp),
         b"rng" => cmd_rng(),
         b"dmesg" => cmd_log(log_ep, b"dump"),
         b"log" => cmd_log(log_ep, arg),
@@ -4707,6 +4737,7 @@ pub extern "C" fn _start() -> ! {
         print("[v_shell] FATAL: veltrix.init unavailable\n");
         exit(2);
     };
+    let mut last_udp = None;
     let net_ep = wait_for_service("veltrix.net", 200);
     let log_ep = wait_for_service("veltrix.log", 200);
 
@@ -4723,7 +4754,7 @@ pub extern "C" fn _start() -> ! {
             print("(line too long; ignored)\n");
             continue;
         }
-        if !execute_line(vfs_ep, init_ep, net_ep, log_ep, &line[..len]) {
+        if !execute_line(&mut last_udp, vfs_ep, init_ep, net_ep, log_ep, &line[..len]) {
             exit(0);
         }
     }

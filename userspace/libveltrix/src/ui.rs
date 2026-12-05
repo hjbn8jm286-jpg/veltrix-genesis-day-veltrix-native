@@ -1492,7 +1492,7 @@ impl NativeWindow {
     pub fn resize_backing(&mut self, new_w: u32, new_h: u32) -> bool {
         let cw = new_w.clamp(220, 1240);
         let ch = new_h.clamp(160, 760);
-        let bytes = (cw as usize) * (ch as usize) * 4;
+        let Some(bytes) = crate::window_buffer::byte_len(cw, ch) else { return false; };
         let new_shm = shm_create(bytes);
         if new_shm <= 0 {
             return false;
@@ -1528,13 +1528,14 @@ impl NativeWindow {
         let _ = cap_close(self.wm.shm_cap);
         self.wm.shm_cap = shm_cap;
         self.wm.buf_va = new_va as usize;
+        self.wm.mapped_pixels = bytes / core::mem::size_of::<u32>();
         self.wm.width = cw;
         self.wm.height = ch;
         true
     }
 
     /// Polls one WM event and automatically handles `WM_EVT_CLOSE_REQ`, `WM_EVT_RESIZE`,
-    /// and `WM_EVT_THEME_CHANGED`, returning `(handled_redraw_needed, raw_event)`.
+    /// and `WM_EVT_THEME_CHANGED` before returning the raw event.
     pub fn poll_event_managed(&mut self) -> Option<(u32, i32, i32, u32, u32)> {
         self.heartbeat_if_due();
         let ev = self.wm.poll_event()?;

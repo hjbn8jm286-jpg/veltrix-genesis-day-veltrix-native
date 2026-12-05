@@ -341,11 +341,15 @@ pub extern "C" fn _start(_a0: u64, _a1: u64) -> ! {
     print("[svc:net] online pid=");
     print_u64(getpid() as u64);
     print(" ip=10.0.2.15 gw=10.0.2.2 nonblock=1\n");
-    nf_selftest_bad_packet(&mut stack);
+    let Some(nf) = take_network_state() else {
+        print("[svc:net] duplicate service initialization\n");
+        exit(1);
+    };
+    nf_selftest_bad_packet(nf, &mut stack);
 
     let mut req = IpcMsg::empty();
     loop {
-        let rx = nf_pump(&mut stack);
+        let rx = nf.pump(&mut stack);
         let r = ipc_try_recv(ep_cap, &mut req);
         if r == E_AGAIN {
             if rx == 0 {
@@ -372,7 +376,7 @@ pub extern "C" fn _start(_a0: u64, _a1: u64) -> ! {
                 }
                 let mut cur = NetInfo::empty();
                 let _ = net_info(net_cap, &mut cur);
-                let st = nf().stats;
+                let st = nf.stats;
                 let mut out = [0u8; 48];
                 let mut pos = 0usize;
                 fmt_str(b"ip=", &mut out, &mut pos);
@@ -434,6 +438,7 @@ pub extern "C" fn _start(_a0: u64, _a1: u64) -> ! {
             | NET_OP_SOCK_POLL
             | NET_OP_SOCK_CANCEL
             | NET_OP_SOCK_STATS
+            | NET_OP_CALLER_USAGE
             | NET_OP_UDP_SEND_SHM
             | NET_OP_UDP_RECV_SHM
             | NET_OP_TCP_LISTEN
@@ -444,7 +449,7 @@ pub extern "C" fn _start(_a0: u64, _a1: u64) -> ! {
             | NET_OP_TCP_SHUTDOWN
             | NET_OP_NIC_RESET
             | NET_OP_CAPS => {
-                nf_dispatch(&mut stack, &req, reply_cap);
+                nf_dispatch(nf, &mut stack, &req, reply_cap);
                 continue;
             }
             _ => {

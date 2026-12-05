@@ -435,6 +435,16 @@ pub fn valid_mailbox_id(id: &[u8]) -> bool {
     true
 }
 
+/// Historical drafts may name a different recipient in their VML1 header. The
+/// authenticated writer alone may read, replace or delete any draft.
+pub fn is_draft(flags: u32) -> bool {
+    flags & crate::VMAIL_FLAG_FOLDER_MASK == crate::VMAIL_FOLDER_DRAFTS << crate::VMAIL_FLAG_FOLDER_SHIFT
+}
+
+pub fn mailbox_can_read(flags: u32, sender: &[u8], recipient: &[u8], account: &[u8]) -> bool {
+    if is_draft(flags) { sender == account } else { recipient == account }
+}
+
 /// Validate a TLS peer SNI / DNS / IPv4 identifier (`1..=64` ASCII hostname chars).
 pub fn valid_sni(sni: &[u8]) -> bool {
     if sni.is_empty() || sni.len() > crate::VMAIL_MAX_SNI_LEN {

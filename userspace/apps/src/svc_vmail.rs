@@ -16,6 +16,7 @@ use libveltrix::vmail_crypto::{
     VMAIL_MAX_MSG_ID, VMAIL_MAX_PER_SENDER, VMAIL_MAX_REG_PER_PID,
 };
 use libveltrix::*;
+use libveltrix::vmail_crypto::{is_draft, mailbox_can_read};
 
 const MAX_BOXES: usize = 16;
 const MAX_SESSIONS: usize = 16;
@@ -1322,7 +1323,7 @@ impl VmailState {
         }
     }
 
-    fn handle_send_shm(&mut self, sender_pid: u32, shm_cap: u32, len: u32) -> Result<u32, i64> {
+    fn handle_send_shm(&mut self, sender_pid: u32, shm_cap: u32, len: u32, draft: Option<(u32, [u8; 16])>) -> Result<u32, i64> {
         if shm_cap == CAP_NONE {
             return Err(E_BADCAP);
         }
@@ -1397,34 +1398,32 @@ impl VmailState {
             return Err(E_NOTFOUND);
         }
 
-        // Per-sender outstanding-message quota (a single sender cannot starve the shared table).
-        let mut sender_outstanding = 0usize;
-        for i in 0..MAX_MESSAGES {
-            if self.messages[i].used && id_slice(&self.messages[i].sender) == sender_id {
-                sender_outstanding += 1;
+        if is_draft(hdr.flags) && sender_id != recip_id {
+            return Err(E_PERM);
+        }
+        if !is_draft(hdr.flags) && hdr.flags & VMAIL_FLAG_DRAFT_RECIPIENT != 0 {
+            return Err(E_INVAL);
+        }
+        let (slot, msg_id) = if let Some((id, nonce)) = draft {
+            let slot = self.messages.iter().position(|m| m.used && m.msg_id == id).ok_or(E_NOTFOUND)?;
+            let old = &self.messages[slot];
+            if !is_draft(old.flags) || id_slice(&old.sender) != sender_id {
+                return Err(E_PERM);
             }
-        }
-        if sender_outstanding >= VMAIL_MAX_PER_SENDER {
-            return Err(E_NOSPC);
-        }
-
-        let mut msg_slot = None;
-        for i in 0..MAX_MESSAGES {
-            if !self.messages[i].used {
-                msg_slot = Some(i);
-                break;
+            if old.nonce != nonce {
+                return Err(E_AGAIN);
             }
-        }
-        let Some(slot) = msg_slot else {
-            return Err(E_NOSPC);
-        };
-
-        // Collision-free id in 1..=9999 (file names are `m_NNNN.vml`; never alias an existing file).
-        let msgs_ref = &self.messages;
-        let Some(msg_id) = next_free_msg_id(self.next_msg_id, |id| {
-            msgs_ref.iter().any(|m| m.used && m.msg_id == id)
-        }) else {
-            return Err(E_NOSPC);
+            (slot, id)
+        } else {
+            let count = self.messages.iter().filter(|m| m.used && id_slice(&m.sender) == sender_id).count();
+            if count >= VMAIL_MAX_PER_SENDER {
+                return Err(E_NOSPC);
+            }
+            let slot = self.messages.iter().position(|m| !m.used).ok_or(E_NOSPC)?;
+            let id = next_free_msg_id(self.next_msg_id, |id| {
+                self.messages.iter().any(|m| m.used && m.msg_id == id)
+            }).ok_or(E_NOSPC)?;
+            (slot, id)
         };
         let ts = uptime_ms();
         hdr.msg_id = msg_id;
@@ -1442,7 +1441,9 @@ impl VmailState {
         let path = format_msg_path(msg_id, &mut pbuf);
         self.vfs_write_file_from_buf(path, &work[..total])?;
 
-        self.next_msg_id = if msg_id >= VMAIL_MAX_MSG_ID { 1 } else { msg_id + 1 };
+        if draft.is_none() {
+            self.next_msg_id = if msg_id >= VMAIL_MAX_MSG_ID { 1 } else { msg_id + 1 };
+        }
         let mut tag_prefix = [0u8; 8];
         tag_prefix.copy_from_slice(&hdr.auth_tag[..8]);
         self.messages[slot] = MsgIndex {
@@ -1468,7 +1469,7 @@ impl VmailState {
         let caller_name = self.boxes[caller_bi].name_bytes();
         let mut seen = 0u32;
         for i in 0..MAX_MESSAGES {
-            if self.messages[i].used && id_slice(&self.messages[i].recipient) == caller_name {
+            if self.messages[i].used && mailbox_can_read(self.messages[i].flags, id_slice(&self.messages[i].sender), id_slice(&self.messages[i].recipient), caller_name) {
                 if seen == req_idx {
                     out.tag = 0;
                     wr_u32(&mut out.data, 0, self.messages[i].msg_id);
@@ -1513,7 +1514,7 @@ impl VmailState {
             let _ = cap_close(shm_cap);
             return Err(E_NOTFOUND);
         };
-        if id_slice(&self.messages[mi].recipient) != caller_name {
+        if !mailbox_can_read(self.messages[mi].flags, id_slice(&self.messages[mi].sender), id_slice(&self.messages[mi].recipient), caller_name) {
             let _ = cap_close(shm_cap);
             return Err(E_PERM);
         }
@@ -1567,7 +1568,7 @@ impl VmailState {
         let Some(mi) = found else {
             return E_NOTFOUND;
         };
-        if id_slice(&self.messages[mi].recipient) != caller_name {
+        if !mailbox_can_read(self.messages[mi].flags, id_slice(&self.messages[mi].sender), id_slice(&self.messages[mi].recipient), caller_name) {
             return E_PERM;
         }
         let mut pbuf = [0u8; 24];
@@ -1830,6 +1831,9 @@ impl VmailState {
         let sender_id = id_slice(&ehdr.sender);
         if sender_id != self.boxes[caller_bi].name_bytes() {
             wipe_slice(&mut wbuf[..total]);
+            return Err(E_PERM);
+        }
+        if is_draft(ehdr.flags) || ehdr.flags & VMAIL_FLAG_DRAFT_RECIPIENT != 0 {
             return Err(E_PERM);
         }
         if !valid_mailbox_id(id_slice(&ehdr.recipient)) || contains_aurum_private(id_slice(&ehdr.recipient)) {
@@ -2147,6 +2151,9 @@ impl VmailState {
             return Err(E_INVAL);
         }
         let sender_id = id_slice(&hdr.sender);
+        if is_draft(hdr.flags) || hdr.flags & VMAIL_FLAG_DRAFT_RECIPIENT != 0 {
+            return Err(E_PERM);
+        }
         let recip_id = id_slice(&hdr.recipient);
         if !valid_mailbox_id(sender_id)
             || !valid_mailbox_id(recip_id)
@@ -2318,9 +2325,20 @@ pub extern "C" fn _start() -> ! {
                 st.clear_session(req.sender_pid);
                 rep.tag = E_OK as u64;
             }
-            VMAIL_OP_SEND_SHM => {
+            VMAIL_OP_SEND_SHM | VMAIL_OP_COMMIT_DRAFT => {
                 let len = rd_u32(&req.data, 0);
-                match st.handle_send_shm(req.sender_pid, req.cap, len) {
+                let draft = if req.tag == VMAIL_OP_COMMIT_DRAFT {
+                    let mut nonce = [0; 16];
+                    nonce.copy_from_slice(&req.data[8..24]);
+                    Some((rd_u32(&req.data, 4), nonce))
+                } else { None };
+                let result = if draft.is_some() && req.len != 24 {
+                    if req.cap != CAP_NONE { let _ = cap_close(req.cap); }
+                    Err(E_INVAL)
+                } else {
+                    st.handle_send_shm(req.sender_pid, req.cap, len, draft)
+                };
+                match result {
                     Ok(msg_id) => {
                         rep.tag = 0;
                         wr_u32(&mut rep.data, 0, msg_id);
@@ -2953,6 +2971,7 @@ impl VmailState {
                 if !m.used { continue; }
                 let is_rcpt = id_slice(&m.recipient) == &owner[..olen];
                 let is_send = id_slice(&m.sender) == &owner[..olen];
+                if is_draft(m.flags) && !is_send { continue; }
                 let folder = (m.flags & VMAIL_FLAG_FOLDER_MASK) >> VMAIL_FLAG_FOLDER_SHIFT;
                 if let Some(want_f) = folder_filter {
                     if folder != want_f { continue; }
@@ -3000,6 +3019,10 @@ impl VmailState {
         for i in 0..MAX_MESSAGES {
             if self.messages[i].used && self.messages[i].msg_id == msg_id {
                 if id_slice(&self.messages[i].recipient) != caller && id_slice(&self.messages[i].sender) != caller {
+                    return E_PERM;
+                }
+                // Changing a folder must never publish a draft or turn a delivered letter into one.
+                if folder > VMAIL_FOLDER_ARCHIVE || folder == VMAIL_FOLDER_DRAFTS || is_draft(self.messages[i].flags) {
                     return E_PERM;
                 }
                 let new_flags = (self.messages[i].flags & !VMAIL_FLAG_FOLDER_MASK) | folder_bits;

@@ -788,6 +788,35 @@ fn handle_rpc(
     resp
 }
 
+// Only the IPC sender can request its live scheduler counters. The read has no
+// side effects on budgets, balances or the manual resource log.
+fn caller_cpu(sender_pid: u32) -> Result<IpcMsg, i64> {
+    let mut process = ProcInfo::empty();
+    for slot in 0..64 {
+        let rc = sysinfo_proc(slot, &mut process);
+        if rc == E_NOTFOUND {
+            continue;
+        }
+        if rc != E_OK {
+            return Err(rc);
+        }
+        if process.pid == sender_pid && process.state == 1 {
+            let mut kernel = KernelStatsInfo::empty();
+            let rc = sysinfo_kernel_stats(&mut kernel);
+            if rc != E_OK {
+                return Err(rc);
+            }
+            let mut data = [0u8; 20];
+            data[..4].copy_from_slice(&sender_pid.to_le_bytes());
+            data[4..8].copy_from_slice(&kernel.active_cores.to_le_bytes());
+            data[8..12].copy_from_slice(&kernel.smp_enabled.to_le_bytes());
+            data[12..].copy_from_slice(&process.run_ticks.to_le_bytes());
+            return Ok(IpcMsg::from_bytes(0, &data));
+        }
+    }
+    Err(E_NOTFOUND)
+}
+
 #[no_mangle]
 #[link_section = ".text._start"]
 pub extern "C" fn _start(_a0: u64, _a1: u64) -> ! {
@@ -862,6 +891,18 @@ pub extern "C" fn _start(_a0: u64, _a1: u64) -> ! {
             }
             if req_msg.cap != CAP_NONE {
                 let _ = cap_close(req_msg.cap);
+            }
+        } else if req_msg.tag == VTX_OP_CALLER_CPU {
+            if req_msg.cap != CAP_NONE {
+                let _ = cap_close(req_msg.cap);
+                rep_msg.tag = E_INVAL as u64;
+            } else if req_msg.len != 0 {
+                rep_msg.tag = E_INVAL as u64;
+            } else {
+                match caller_cpu(req_msg.sender_pid) {
+                    Ok(sample) => rep_msg = sample,
+                    Err(e) => rep_msg.tag = e as u64,
+                }
             }
         } else if req_msg.cap == CAP_NONE {
             rep_msg.tag = E_BADCAP as u64;

@@ -21,6 +21,13 @@ use libveltrix::ui::{
 };
 use libveltrix::*;
 
+fn accepts_window_buffer(cap: u32, w: u32, h: u32) -> bool {
+    let mut info = ShmInfo::empty();
+    shm_info(cap, &mut info) == E_OK
+        && (info.rights & RIGHT_SHM_READ) != 0
+        && window_buffer::fits_mapping(w, h, info.size_bytes)
+}
+
 const TOPBAR_H: i32 = 34;
 const DOCK_H: i32 = 52;
 const TITLE_H: i32 = 28;
@@ -916,7 +923,7 @@ impl DesktopState {
                         let cw = u32::from_le_bytes([req.data[0], req.data[1], req.data[2], req.data[3]]);
                         let ch = u32::from_le_bytes([req.data[4], req.data[5], req.data[6], req.data[7]]);
                         let tlen = (u32::from_le_bytes([req.data[12], req.data[13], req.data[14], req.data[15]]) as usize).min(36);
-                        if cw < 120 || cw > 1260 || ch < 100 || ch > 760 || (req.len as usize) < 16 + tlen {
+                        if cw < 120 || cw > 1260 || ch < 100 || ch > 760 || (req.len as usize) < 16 + tlen || !accepts_window_buffer(cap_in, cw, ch) {
                             let _ = cap_close(cap_in);
                             rep.tag = E_INVAL as u64;
                         } else if let Some(slot) = (0..MAX_WINDOWS).find(|&i| !self.windows[i].used) {
@@ -971,7 +978,7 @@ impl DesktopState {
                         let wid = u32::from_le_bytes([req.data[0], req.data[1], req.data[2], req.data[3]]);
                         let cw = u32::from_le_bytes([req.data[4], req.data[5], req.data[6], req.data[7]]);
                         let ch = u32::from_le_bytes([req.data[8], req.data[9], req.data[10], req.data[11]]);
-                        if cw < 120 || cw > 1260 || ch < 100 || ch > 760 {
+                        if cw < 120 || cw > 1260 || ch < 100 || ch > 760 || !accepts_window_buffer(cap_in, cw, ch) {
                             let _ = cap_close(cap_in);
                             rep.tag = E_INVAL as u64;
                         } else if let Some(slot) = self.find_owned_win(wid, req.sender_pid) {
@@ -1219,10 +1226,13 @@ impl DesktopState {
                             let _ = cap_close(cap_in);
                         }
                         rep.tag = E_INVAL as u64;
+                    } else if libveltrix::sdk::vid::service_owner(MEDIA_SVC_NAME.as_bytes()) != Some(req.sender_pid) {
+                        let _ = cap_close(cap_in);
+                        rep.tag = E_PERM as u64;
                     } else {
                         let rw = u32::from_le_bytes([req.data[0], req.data[1], req.data[2], req.data[3]]).clamp(64, 640);
                         let rh = u32::from_le_bytes([req.data[4], req.data[5], req.data[6], req.data[7]]).clamp(48, 400);
-                        let va = shm_map(cap_in, 0, SHM_MAP_READ | SHM_MAP_WRITE);
+                        let va = libveltrix::sdk::vpermission::map_buffer(cap_in, (rw * rh * 2) as usize, SHM_MAP_READ | SHM_MAP_WRITE);
                         if va <= 0 {
                             rep.tag = E_FAULT as u64;
                         } else {

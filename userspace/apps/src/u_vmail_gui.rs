@@ -10,6 +10,8 @@
 
 extern crate alloc;
 
+mod vmail_attachment;
+
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -23,7 +25,7 @@ use libveltrix::ui::{
 };
 use libveltrix::vmail_crypto::{
     derive_account_secret, derive_auth_verifier, derive_seal_key, id_slice,
-    open_local_envelope, seal_local_envelope, unwrap_hpke_secret, valid_mailbox_id,
+    open_local_envelope, seal_local_envelope_with_flags, unwrap_hpke_secret, valid_mailbox_id,
     wrap_hpke_secret, VMAIL_KDF_ROUNDS,
 };
 use libveltrix::*;
@@ -34,6 +36,8 @@ use veltrix_federation_sdk::SdkError;
 static HEAP: CoalescingHeap<{ 96 * 1024 }> = CoalescingHeap::new();
 
 const MAX_INBOX: usize = 16;
+const COMPOSE_BODY_LEN: usize = 512;
+const ATTACHMENT_LIMIT: usize = vmail_attachment::capacity(VMAIL_MAX_BODY_LEN, 0, 1);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FocusField {
@@ -100,19 +104,23 @@ struct VmailGuiState {
     sel_row: usize,
     open_id: u32,
     open_flags: u32,
+    open_nonce: [u8; 16],
+    open_to: [u8; VMAIL_MAX_ID_LEN],
+    open_decrypted: bool,
+    editing_draft: Option<(u32, [u8; 16])>,
     open_from: [u8; 32],
     open_from_len: usize,
     open_subj: [u8; 64],
     open_subj_len: usize,
-    open_body: [u8; 1024],
+    open_body: [u8; VMAIL_MAX_BODY_LEN],
     open_body_len: usize,
 
     to_field: TextField<24>,
     subj_field: TextField<64>,
-    body_field: TextField<512>,
+    body_field: TextField<COMPOSE_BODY_LEN>,
     att_name: [u8; 32],
     att_name_len: usize,
-    att_data: [u8; 192],
+    att_data: [u8; ATTACHMENT_LIMIT],
     att_data_len: usize,
     picker: FilePicker,
 
@@ -157,18 +165,22 @@ impl VmailGuiState {
             sel_row: 0,
             open_id: 0,
             open_flags: 0,
+            open_nonce: [0; 16],
+            open_to: [0; VMAIL_MAX_ID_LEN],
+            open_decrypted: false,
+            editing_draft: None,
             open_from: [0; 32],
             open_from_len: 0,
             open_subj: [0; 64],
             open_subj_len: 0,
-            open_body: [0; 1024],
+            open_body: [0; VMAIL_MAX_BODY_LEN],
             open_body_len: 0,
             to_field: TextField::new(false, false),
             subj_field: TextField::new(false, false),
             body_field: TextField::new(false, true),
             att_name: [0; 32],
             att_name_len: 0,
-            att_data: [0; 192],
+            att_data: [0; ATTACHMENT_LIMIT],
             att_data_len: 0,
             picker: FilePicker::new(),
             contact_alias: TextField::new(false, false),
@@ -211,6 +223,7 @@ impl VmailGuiState {
             unsafe { write_volatile(b, 0) };
         }
         self.hpke_ready = false;
+        self.clear_compose();
     }
 
     fn do_auth(&mut self, register_first: bool) {
@@ -294,6 +307,7 @@ impl VmailGuiState {
 
     fn refresh_mail(&mut self) {
         self.row_count = 0;
+        self.open_decrypted = false;
         self.open_id = 0;
         self.open_flags = 0;
         self.open_body_len = 0;
@@ -383,6 +397,7 @@ impl VmailGuiState {
     }
 
     fn open_selected_msg(&mut self) {
+        self.open_decrypted = false;
         self.open_id = 0;
         self.open_flags = 0;
         self.open_subj_len = 0;
@@ -412,6 +427,8 @@ impl VmailGuiState {
         self.open_from_len = fl;
         self.open_id = mid;
         self.open_flags = hdr.flags;
+        self.open_nonce = hdr.nonce;
+        self.open_to = hdr.recipient;
         self.rows[self.sel_row].mode = hdr.security_mode;
 
         if hdr.security_mode == VMAIL_MODE_TREATY_HPKE_MLS {
@@ -427,13 +444,17 @@ impl VmailGuiState {
                 &mut self.body_scratch[..],
             ) {
                 Ok((_h, sl, bl)) => {
+                    self.open_decrypted = true;
                     let sn = sl.min(64);
-                    let bn = bl.min(1024);
+                    let bn = bl.min(self.open_body.len());
                     self.open_subj[..sn].copy_from_slice(&self.subj_scratch[..sn]);
                     self.open_subj_len = sn;
                     self.open_body[..bn].copy_from_slice(&self.body_scratch[..bn]);
                     self.open_body_len = bn;
                     self.set_status(true, "Opened RFC 9180 HPKE envelope");
+                }
+                Err(_) if self.folder == VMAIL_FOLDER_DRAFTS && id_slice(&hdr.recipient) != self.user_field.as_str().as_bytes() => {
+                    self.set_status(false, "Legacy draft sealed to recipient key; original preserved");
                 }
                 Err(_) => self.set_status(false, "HPKE decrypt failed (wrong key or tampered)"),
             }
@@ -458,8 +479,9 @@ impl VmailGuiState {
             for b in key.iter_mut() { unsafe { write_volatile(b, 0); } }
             match res {
                 Ok((_h, sl, bl)) => {
+                    self.open_decrypted = true;
                     let sn = sl.min(64);
-                    let bn = bl.min(1024);
+                    let bn = bl.min(self.open_body.len());
                     self.open_subj[..sn].copy_from_slice(&self.subj_scratch[..sn]);
                     self.open_subj_len = sn;
                     self.open_body[..bn].copy_from_slice(&self.body_scratch[..bn]);
@@ -471,6 +493,78 @@ impl VmailGuiState {
         }
     }
 
+    fn resume_selected_draft(&mut self) {
+        if !self.open_decrypted || self.open_id == 0 || self.folder != VMAIL_FOLDER_DRAFTS {
+            self.set_status(false, "Draft must decrypt with this account before editing");
+            return;
+        }
+        let Ok(fallback) = core::str::from_utf8(id_slice(&self.open_to)) else {
+            self.set_status(false, "Cannot edit non-text address; original preserved");
+            return;
+        };
+        let (Ok(subject), Ok(body)) = (
+            core::str::from_utf8(&self.open_subj[..self.open_subj_len]),
+            core::str::from_utf8(&self.open_body[..self.open_body_len]),
+        ) else {
+            self.set_status(false, "Cannot edit non-text draft; original preserved");
+            return;
+        };
+        let (to, text) = if self.open_flags & VMAIL_FLAG_DRAFT_RECIPIENT != 0 {
+            let Some(fields) = body.split_once('\n') else {
+                self.set_status(false, "Damaged draft recipient field");
+                return;
+            };
+            fields
+        } else {
+            (fallback, body)
+        };
+        let mut att_name = "";
+        let mut att_bytes = Vec::new();
+        let mut edit_text = text;
+        if self.open_flags & VMAIL_FLAG_HAS_ATTACHMENT != 0 {
+            let Some((plain, trailer)) = text.rsplit_once("\n[ATT:") else {
+                self.set_status(false, "Cannot edit malformed attachment");
+                return;
+            };
+            let Ok(raw) = vmail_attachment::decode(text) else {
+                self.set_status(false, "Cannot edit malformed attachment");
+                return;
+            };
+            let Some((name, _)) = trailer.rsplit_once(':') else {return;};
+            if raw.len() > self.att_data.len() || !vmail_attachment::valid_name(name) {
+                self.set_status(false, "Attachment exceeds editor capacity");
+                return;
+            }
+            edit_text = plain;
+            att_name = name;
+            att_bytes = raw;
+        }
+        if edit_text.len() > self.body_field.buf.len() || to.len() > self.to_field.buf.len() {
+            self.set_status(false, "Draft exceeds editor capacity; original preserved");
+            return;
+        }
+        self.to_field.set_text(to);
+        self.body_field.set_text(edit_text);
+        self.subj_field.set_text(subject);
+        self.att_data[..att_bytes.len()].copy_from_slice(&att_bytes);
+        self.att_data_len = att_bytes.len();
+        self.att_name[..att_name.len()].copy_from_slice(att_name.as_bytes());
+        self.att_name_len = att_name.len();
+        self.editing_draft = Some((self.open_id, self.open_nonce));
+        self.view = ViewMode::Compose;
+        self.focus = FocusField::CompBody;
+        self.set_status(true, "Editing private draft");
+    }
+
+    fn clear_compose(&mut self) {
+        self.editing_draft = None;
+        self.to_field.clear();
+        self.subj_field.clear();
+        self.body_field.clear();
+        self.att_name_len = 0;
+        self.att_data_len = 0;
+    }
+
     fn save_attachment_to_vfs(&mut self) {
         if self.vfs_ep == 0 || self.open_body_len == 0 {
             return;
@@ -478,66 +572,99 @@ impl VmailGuiState {
         let Ok(body) = core::str::from_utf8(&self.open_body[..self.open_body_len]) else {
             return;
         };
-        let Some(att_line) = body.lines().find(|l| l.starts_with("[ATT:")) else {
-            self.set_status(false, "No encrypted attachment in this message");
-            return;
-        };
-        let inner = att_line.trim_start_matches("[ATT:").trim_end_matches(']');
-        let Some((_name, hex_s)) = inner.split_once(':') else {
-            self.set_status(false, "Malformed attachment payload");
-            return;
-        };
-        let mut raw = Vec::new();
-        let hb = hex_s.as_bytes();
-        let mut i = 0usize;
-        while i + 1 < hb.len() {
-            if let Ok(b) = u8::from_str_radix(core::str::from_utf8(&hb[i..i + 2]).unwrap_or("00"), 16) {
-                raw.push(b);
+        let raw = match vmail_attachment::decode(body) {
+            Ok(data) => data,
+            Err(message) => {
+                self.set_status(false, message);
+                return;
             }
-            i += 2;
+        };
+        // Reserve a fresh path before writing. Never replace an earlier export.
+        for attempt in 0..64 {
+            let path = if attempt == 0 {
+                String::from("/data/vmail_att.bin")
+            } else {
+                format!("/data/vmail_att_{}_{}.bin", self.open_id, attempt)
+            };
+            match vfs_create(self.vfs_ep, &path) {
+                E_EXISTS => continue,
+                E_OK => {}
+                _ => {
+                    self.set_status(false, "Cannot create attachment file");
+                    return;
+                }
+            }
+            let written = raw.is_empty() || vfs_write_file(self.vfs_ep, &path, &raw) == raw.len() as i64;
+            if !written || vfs_sync(self.vfs_ep) < 0 {
+                let _ = vfs_unlink(self.vfs_ep, &path);
+                self.set_status(false, "Attachment write or sync failed");
+                return;
+            }
+            self.set_status(true, &format!("Decrypted attachment saved to {path}"));
+            return;
         }
-        let _ = vfs_unlink(self.vfs_ep, "/data/vmail_att.bin");
-        if vfs_write_file(self.vfs_ep, "/data/vmail_att.bin", &raw) >= 0 {
-            let _ = vfs_sync(self.vfs_ep);
-            self.set_status(true, "Decrypted attachment saved to /data/vmail_att.bin");
-        } else {
-            self.set_status(false, "Failed to write /data/vmail_att.bin");
-        }
+        self.set_status(false, "Attachment export names in use");
     }
 
     fn load_attachment_from_picker(&mut self, path: &str) {
         if self.vfs_ep == 0 {
             return;
         }
-        let Ok((fd, sz, _)) = vfs_open(self.vfs_ep, path) else {
+        let name = path.rsplit('/').next().unwrap_or("");
+        if !vmail_attachment::valid_name(name) {
+            self.set_status(false, "Choose a file with a name of at most 32 bytes");
+            return;
+        }
+        let Ok((fd, size, flags)) = vfs_open(self.vfs_ep, path) else {
             self.set_status(false, "Could not open attachment from V-FS");
             return;
         };
-        let take = (sz as usize).min(self.att_data.len());
-        self.att_data_len = 0;
-        if take > 0 {
-            let shm = shm_create(4096);
-            if shm > 0 {
-                if let Ok(got) = vfs_read_shm(self.vfs_ep, fd, take as u32, shm as u32) {
-                    let va = shm_map(shm as u32, 0, SHM_MAP_READ);
-                    if va > 0 {
-                        let cnt = (got as usize).min(take);
-                        unsafe {
-                            core::ptr::copy_nonoverlapping(va as usize as *const u8, self.att_data.as_mut_ptr(), cnt);
-                        }
-                        self.att_data_len = cnt;
-                        let _ = shm_unmap(va as usize);
-                    }
-                }
-                let _ = cap_close(shm as u32);
-            }
-        }
+        let available = vmail_attachment::capacity(VMAIL_MAX_BODY_LEN, self.body_field.len, name.len());
+        let result = if flags & VFS_FLAG_DIR != 0 {
+            Err("Choose a regular file")
+        } else if size as usize > available {
+            Err("File exceeds attachment limit")
+        } else {
+            self.read_attachment(fd, size)
+        };
         let _ = vfs_close(self.vfs_ep, fd);
-        let name = path.rsplit('/').next().unwrap_or("att.bin").as_bytes();
-        let nl = name.len().min(32);
-        self.att_name[..nl].copy_from_slice(&name[..nl]);
-        self.att_name_len = nl;
-        self.set_status(true, "Encrypted file attachment queued inside envelope");
+        if let Err(reason) = result {
+            self.set_status(false, &format!("{reason} (max {available} bytes)"));
+            return;
+        }
+        self.att_data_len = size as usize;
+        self.att_name[..name.len()].copy_from_slice(name.as_bytes());
+        self.att_name_len = name.len();
+        self.set_status(true, "Complete file queued inside encrypted envelope");
+    }
+
+    fn read_attachment(&mut self, fd: u32, size: u32) -> Result<(), &'static str> {
+        if size == 0 {
+            return Ok(());
+        }
+        let shm = shm_create(4096);
+        if shm <= 0 {
+            return Err("Cannot allocate attachment buffer");
+        }
+        let cap = shm as u32;
+        let read = vfs_read_shm(self.vfs_ep, fd, size, cap);
+        let result = match read {
+            Ok(got) if got == size => {
+                let va = shm_map(cap, 0, SHM_MAP_READ);
+                if va <= 0 {
+                    Err("Cannot map attachment")
+                } else {
+                    unsafe {
+                        core::ptr::copy_nonoverlapping(va as *const u8, self.att_data.as_mut_ptr(), size as usize);
+                    }
+                    let _ = shm_unmap(va as usize);
+                    Ok(())
+                }
+            }
+            _ => Err("Incomplete attachment read"),
+        };
+        let _ = cap_close(cap);
+        result
     }
 
     fn delete_selected_msg(&mut self) {
@@ -569,29 +696,30 @@ impl VmailGuiState {
             return;
         }
         let me = &self.user_field.buf[..self.user_field.len];
-        let to = if as_draft && self.to_field.len == 0 {
-            me
-        } else {
-            &self.to_field.buf[..self.to_field.len]
-        };
-        if !valid_mailbox_id(to) || self.subj_field.len == 0 || self.body_field.len == 0 {
+        let intended = self.to_field.as_str();
+        let to = if as_draft { me } else { intended.as_bytes() };
+        if (!intended.is_empty() && !valid_mailbox_id(intended.as_bytes()))
+            || (!as_draft && (intended.is_empty() || self.subj_field.len == 0 || self.body_field.len == 0)) {
             self.set_status(false, "Enter valid Public recipient, Subject, and Body (aurum:// blocked)");
             return;
         }
         let subj = &self.subj_field.buf[..self.subj_field.len];
-        let mut combined = String::from(core::str::from_utf8(&self.body_field.buf[..self.body_field.len]).unwrap_or(""));
+        let mut combined = if as_draft { format!("{}\n{}", intended, self.body_field.as_str()) }
+            else { String::from(self.body_field.as_str()) };
         let mut flags = VMAIL_FLAG_SEALED | VMAIL_FLAG_OFFLINE_LOCAL;
         if as_draft {
+            flags |= VMAIL_FLAG_DRAFT_RECIPIENT;
             flags |= (VMAIL_FOLDER_DRAFTS & 0x3) << VMAIL_FLAG_FOLDER_SHIFT;
         }
-        if self.att_data_len > 0 {
+        if self.att_name_len > 0 {
             flags |= VMAIL_FLAG_HAS_ATTACHMENT;
             let aname = core::str::from_utf8(&self.att_name[..self.att_name_len]).unwrap_or("file.bin");
-            let mut hex = String::new();
-            for &b in &self.att_data[..self.att_data_len] {
-                hex.push_str(&format!("{:02x}", b));
+            if let Err(message) = vmail_attachment::append(
+                &mut combined, aname, &self.att_data[..self.att_data_len], VMAIL_MAX_BODY_LEN,
+            ) {
+                self.set_status(false, message);
+                return;
             }
-            combined.push_str(&format!("\n[ATT:{}:{}]", aname, hex));
         }
         let body = combined.as_bytes();
         let total = if use_hpke {
@@ -629,31 +757,10 @@ impl VmailGuiState {
                 &self.pass_field.buf[..self.pass_field.len]
             };
             let mut key = derive_seal_key(phrase, me, to, VMAIL_KDF_ROUNDS);
-            let res = seal_local_envelope(&key, &nonce, me, to, subj, body, &mut self.env_buf[..]);
+            let res = seal_local_envelope_with_flags(&key, &nonce, me, to, subj, body, flags, &mut self.env_buf[..]);
             for b in key.iter_mut() { unsafe { write_volatile(b, 0); } }
             match res {
-                Ok(n) => {
-                    if flags != (VMAIL_FLAG_SEALED | VMAIL_FLAG_OFFLINE_LOCAL) {
-                        let mut hdr = VmailEnvelopeHeader::empty();
-                        unsafe {
-                            core::ptr::copy_nonoverlapping(
-                                self.env_buf.as_ptr(),
-                                (&mut hdr as *mut VmailEnvelopeHeader) as *mut u8,
-                                VmailEnvelopeHeader::SIZE,
-                            );
-                        }
-                        hdr.flags = flags;
-                        hdr.envelope_crc32 = compute_env_crc(&hdr, &self.env_buf[VmailEnvelopeHeader::SIZE..n]);
-                        unsafe {
-                            core::ptr::copy_nonoverlapping(
-                                (&hdr as *const VmailEnvelopeHeader) as *const u8,
-                                self.env_buf.as_mut_ptr(),
-                                VmailEnvelopeHeader::SIZE,
-                            );
-                        }
-                    }
-                    n
-                }
+                Ok(n) => n,
                 Err(_) => {
                     self.set_status(false, "Local seal failed");
                     return;
@@ -661,8 +768,10 @@ impl VmailGuiState {
             }
         };
 
-        match vmail_send_envelope(self.vmail_ep, &self.env_buf[..total]) {
+        match vmail_commit_envelope(self.vmail_ep, &self.env_buf[..total], self.editing_draft) {
             Ok(_) => {
+                self.editing_draft = None;
+                self.to_field.clear();
                 self.subj_field.clear();
                 self.body_field.clear();
                 self.att_data_len = 0;
@@ -682,7 +791,8 @@ impl VmailGuiState {
                 );
             }
             Err(E_PERM) => self.set_status(false, "BLOCKED: Public V-Mail cannot access AURUM Private domain"),
-            Err(_) => self.set_status(false, "vmail_send_envelope failed"),
+            Err(E_AGAIN) => self.set_status(false, "Draft changed in another window. Reopen latest copy."),
+            Err(_) => self.set_status(false, "Could not store message; your edits are still open"),
         }
     }
 
@@ -750,6 +860,7 @@ impl VmailGuiState {
                 return;
             }
             if Rect::new(cw - 332, 8, 88, 28).contains(x, y) {
+                if self.view != ViewMode::Compose { self.clear_compose(); }
                 self.view = ViewMode::Compose;
                 self.focus = FocusField::CompTo;
                 self.dirty = true;
@@ -829,7 +940,8 @@ impl VmailGuiState {
                     if Rect::new(cw - 104, ch - 78, 92, 28).contains(x, y) {
                         self.delete_selected_msg();
                     } else if Rect::new(cw - 202, ch - 78, 92, 28).contains(x, y) {
-                        self.archive_selected_msg();
+                        if self.folder == VMAIL_FOLDER_DRAFTS { self.resume_selected_draft(); }
+                        else { self.archive_selected_msg(); }
                     } else if Rect::new(cw - 310, ch - 78, 102, 28).contains(x, y) {
                         self.save_attachment_to_vfs();
                     }
@@ -1118,7 +1230,10 @@ impl VmailGuiState {
                         draw_text_utf8(&mut c, font, rx + 68, 150, rx + rw - 14, sstr, t.fg);
                         c.fill_rect(rx + 12, 174, rw - 24, 1, t.border);
 
-                        let bstr = core::str::from_utf8(&self.open_body[..self.open_body_len]).unwrap_or("");
+                        let full_body = core::str::from_utf8(&self.open_body[..self.open_body_len]).unwrap_or("");
+                        let bstr = if self.open_flags & VMAIL_FLAG_DRAFT_RECIPIENT != 0 {
+                            full_body.split_once('\n').map(|(_, b)| b).unwrap_or("")
+                        } else { full_body };
                         let mut row = 0i32;
                         let max_rows = ((list_h - 110) / 18).max(1);
                         for line in bstr.split('\n') {
@@ -1140,7 +1255,7 @@ impl VmailGuiState {
                         if (self.open_flags & VMAIL_FLAG_HAS_ATTACHMENT) != 0 || bstr.contains("[ATT:") {
                             draw_button(&mut c, font, Rect::new(cw - 310, ch - 78, 102, 28), "Save Att", t.surface2, t.gold, t.gold);
                         }
-                        draw_button(&mut c, font, Rect::new(cw - 202, ch - 78, 92, 28), "Archive", t.surface2, t.accent, t.accent);
+                        draw_button(&mut c, font, Rect::new(cw - 202, ch - 78, 92, 28), if self.folder == VMAIL_FOLDER_DRAFTS { "Edit draft" } else { "Archive" }, t.surface2, t.accent, t.accent);
                         draw_button(&mut c, font, Rect::new(cw - 104, ch - 78, 92, 28), "Delete", t.surface2, t.bad, t.bad);
                     } else {
                         draw_text_utf8(&mut c, font, rx + 18, 146, rx + rw - 18, "Rich-text (# heading, > quote) + HPKE encrypted attachments ready.", t.muted);
@@ -1158,7 +1273,7 @@ impl VmailGuiState {
                     let bh = (ch - 266).max(90);
                     self.body_field.draw(&mut c, font, &t, Rect::new(118, 168, fw, bh), self.focus == FocusField::CompBody, "# Heading, > quote, or plain text...", Some(&ime_snap));
 
-                    if self.att_data_len > 0 {
+                    if self.att_name_len > 0 {
                         let an = core::str::from_utf8(&self.att_name[..self.att_name_len]).unwrap_or("att");
                         draw_badge(&mut c, font, 118, ch - 114, &format!("Attached: {an} ({}B)", self.att_data_len), t.surface2, t.gold, t.gold);
                     }
@@ -1227,18 +1342,6 @@ impl VmailGuiState {
     }
 }
 
-fn compute_env_crc(hdr: &VmailEnvelopeHeader, cipher: &[u8]) -> u32 {
-    let bytes = unsafe {
-        core::slice::from_raw_parts(
-            (hdr as *const VmailEnvelopeHeader) as *const u8,
-            VmailEnvelopeHeader::SIZE,
-        )
-    };
-    let mut c = crc32(&bytes[..VmailEnvelopeHeader::SIZE - 4]);
-    c ^= crc32(cipher);
-    c
-}
-
 fn vos_hpke_rng(out: &mut [u8]) -> Result<(), SdkError> {
     let mut off = 0usize;
     while off < out.len() {
@@ -1272,13 +1375,13 @@ pub extern "C" fn _start() -> ! {
     });
 
     while nw.running {
-        while let Some((kind, a, b, c_mod, _d)) = nw.poll_event_managed() {
+        while let Some((kind, a, b, _scancode, mods)) = nw.poll_event_managed() {
             match kind {
                 WM_EVT_RESIZE | WM_EVT_THEME_CHANGED => st.dirty = true,
                 WM_EVT_MOUSE_DOWN => st.handle_click(&mut nw, a, b),
                 WM_EVT_KEY => {
                     if b == 1 {
-                        st.handle_key(&mut nw, a, c_mod);
+                        st.handle_key(&mut nw, a, mods);
                     }
                 }
                 _ => {}

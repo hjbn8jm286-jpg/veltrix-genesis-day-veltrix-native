@@ -296,6 +296,34 @@ pub extern "C" fn _start(_a0: u64, _a1: u64) -> ! {
         fail("vfs_service_unavailable", 2);
     };
 
+    // Exercise a kernel-timed workload in this EL0 process, then check the
+    // service response against an independent read from the scheduler table.
+    let before = vtx_caller_cpu(vtx_ep).unwrap_or_else(|_| fail("cpu_query", 75));
+    if before.pid != getpid() || before.active_cores == 0 {
+        fail("cpu_identity", 76);
+    }
+    let start = uptime_ms();
+    while uptime_ms().saturating_sub(start) < 200 { core::hint::spin_loop(); }
+    let after = vtx_caller_cpu(vtx_ep).unwrap_or_else(|_| fail("cpu_resample", 77));
+    let mut info = ProcInfo::empty();
+    if after.pid != before.pid || after.run_ticks <= before.run_ticks ||
+        !(0..64).any(|slot| sysinfo_proc(slot, &mut info) == E_OK &&
+            info.pid == getpid() && info.run_ticks >= after.run_ticks) {
+        fail("cpu_kernel_delta", 78);
+    }
+    let forged = IpcMsg::from_bytes(VTX_OP_CALLER_CPU, &0u32.to_le_bytes());
+    let mut denied = IpcMsg::empty();
+    if ipc_call(vtx_ep, &forged, &mut denied) != E_OK || denied.tag as i64 != E_INVAL {
+        fail("cpu_foreign_target", 79);
+    }
+    print("[user:vtx] PASS caller_cpu_scheduler_ticks pid=");
+    print_u64(before.pid as u64);
+    print(" before="); print_u64(before.run_ticks);
+    print(" after="); print_u64(after.run_ticks);
+    print(" active_cores="); print_u64(after.active_cores as u64);
+    print(" smp_enabled="); print_u64(after.smp_enabled as u64);
+    print(" foreign_target_denied=1\n");
+
     let st = vtx_status(vtx_ep).unwrap_or_else(|_| fail("status_failed", 3));
     if st.isolated_test_only != 1 || st.live_market_enabled != 0 || st.storage_ok != 1 {
         fail("honest_boundary_violated", 4);

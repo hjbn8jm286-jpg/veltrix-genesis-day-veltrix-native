@@ -576,31 +576,18 @@ impl VfsState {
         vfs_path_is_aurum_private(path)
     }
 
-    fn svc_owner_pid(name: &[u8]) -> Option<u32> {
-        for slot in 0..48usize {
-            let mut si = SvcInfo::empty();
-            if sysinfo_service(slot, &mut si) == E_OK && si.used != 0 {
-                let nlen = (si.name_len as usize).min(si.name.len());
-                if &si.name[..nlen] == name {
-                    return Some(si.owner_pid);
-                }
-            }
-        }
-        None
-    }
-
     fn check_namespace_acl(sender_pid: u32, path: &[u8]) -> bool {
         if Self::is_vmail_private_path(path) {
-            return Self::svc_owner_pid(b"veltrix.vmail") == Some(sender_pid);
+            return libveltrix::sdk::vid::service_owner(b"veltrix.vmail") == Some(sender_pid);
         }
         if Self::is_fed_private_path(path) {
-            return Self::svc_owner_pid(b"veltrix.federation") == Some(sender_pid);
+            return libveltrix::sdk::vid::service_owner(b"veltrix.federation") == Some(sender_pid);
         }
         if Self::is_vtx_private_path(path) {
-            return Self::svc_owner_pid(b"veltrix.vtx") == Some(sender_pid);
+            return libveltrix::sdk::vid::service_owner(b"veltrix.vtx") == Some(sender_pid);
         }
         if Self::is_aurum_private_path(path) {
-            return Self::svc_owner_pid(b"veltrix.aurum") == Some(sender_pid);
+            return libveltrix::sdk::vid::service_owner(b"veltrix.aurum") == Some(sender_pid);
         }
         true
     }

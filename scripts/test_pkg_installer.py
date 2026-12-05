@@ -139,8 +139,22 @@ class QemuHarness:
 
 def main() -> None:
     vpk_dir = ROOT / "target" / "vpk"
-    for f in ["sdk_horizon_demo_v1.vpk", "sdk_horizon_demo_v2.vpk", "sdk_horizon_demo_tampered.vpk"]:
-        assert (vpk_dir / f).is_file(), f"missing {vpk_dir / f}"
+    from mkvpk import pack_vpk
+
+    demo = ROOT / "sdk/templates/sdk_horizon_demo"
+    signer = ROOT / "target/keys/vpk_dev_ed25519.key"
+    if not signer.is_file():
+        raise SystemExit("Build the HORIZON guest first so its VPK trust anchor matches the test packages")
+    for version in (1, 2):
+        subprocess.run(
+            [str(ROOT / "sdk/bin/veltrix-build-app"), str(demo)],
+            env=dict(os.environ, VPK_DEMO_VER=str(version)), check=True,
+        )
+        elf = ROOT / "target/sdk-apps/sdk_horizon_demo.elf"
+        pack_vpk(ROOT, "sdk_horizon_demo", version, elf, vpk_dir / f"sdk_horizon_demo_v{version}.vpk")
+        if version == 1:
+            pack_vpk(ROOT, "sdk_horizon_demo", version, elf, vpk_dir / "sdk_horizon_demo_tampered.vpk",
+                     tamper_elf=True)
 
     port = free_port()
     handler = functools.partial(QuietHandler, directory=str(vpk_dir))

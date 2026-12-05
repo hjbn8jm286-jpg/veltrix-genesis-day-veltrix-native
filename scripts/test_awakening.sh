@@ -10,14 +10,23 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "$ROOT/scripts/env.sh"
 
+SUITE=awakening
+if [[ "${1:-}" == "--horizon" ]]; then
+  SUITE=horizon
+  shift
+fi
 ROUNDS="${1:-5}"
+[[ "$ROUNDS" =~ ^[1-9][0-9]*$ ]] || { echo "expected positive boot count" >&2; exit 2; }
 mkdir -p "$ROOT/reports" "$ROOT/target/qemu-awakening"
 
 echo "[test_awakening] 1) Building native SDK sample app (sdk_hello)"
 "$ROOT/sdk/bin/veltrix-build-app" "$ROOT/sdk/templates/sdk_hello"
 
-echo "[test_awakening] 2) Building Veltrix OS 0.1.0 Awakening Alpha image"
-"$ROOT/scripts/build.sh" --features awakening
+if [[ "$SUITE" == horizon ]]; then
+  "$ROOT/scripts/build.sh" --no-default-features --features horizon_test
+else
+  "$ROOT/scripts/build.sh" --features awakening
+fi
 
 echo "[test_awakening] 3) Starting live host HTTP (18080) & UDP echo (18081) test servers"
 python3 -u -c "
@@ -55,14 +64,14 @@ PASS=0
 FAIL=0
 
 for i in $(seq 1 "$ROUNDS"); do
-  LOG="$ROOT/reports/awakening-boot-round-$i.log"
+  LOG="$ROOT/reports/$SUITE-boot-round-$i.log"
   VARS_COPY="$ROOT/target/qemu-awakening/vars-$i.fd"
   DATA_IMG="$ROOT/target/qemu-awakening/data-$i.img"
   cp "$VELTRIX_EFI_VARS" "$VARS_COPY"
   dd if=/dev/zero of="$DATA_IMG" bs=512 count=4096 2>/dev/null
 
   python3 -u -c "
-import subprocess, time, sys
+import subprocess, time, sys, select, os
 cmd = [
   '$VELTRIX_QEMU', '-machine', 'virt,gic-version=3', '-accel', 'hvf', '-cpu', 'host', '-m', '512M',
   '-nographic', '-serial', 'stdio', '-monitor', 'none',
@@ -82,7 +91,9 @@ buf = bytearray()
 t0 = time.time()
 done = False
 while time.time() - t0 < 150:
-  chunk = p.stdout.read1(4096) if hasattr(p.stdout, 'read1') else p.stdout.read(256)
+  if not select.select([p.stdout], [], [], 0.5)[0]:
+    continue
+  chunk = os.read(p.stdout.fileno(), 65536)
   if not chunk:
     if p.poll() is not None: break
     time.sleep(0.05)
@@ -147,7 +158,7 @@ sys.exit(0 if done else 1)
     '\[net\] PING 10.0.2.2 reply rtt=' \
     '\[net\] UDP reply: UDP_ECHO:veltrix_udp_ping' \
     'VELTRIX_HTTP_OK_010 path=/health' \
-    '\[net\] udp bound port=7001 sock=0' \
+    '\[net\] udp bound port=7001 sock=[0-9][0-9]*' \
     '\[net\] udp recv from 127.0.0.1:7001 data=loopback_dgram_ok' \
     '\[net\] udp send failed' \
     '\[net\] udp closed' \
@@ -167,7 +178,7 @@ sys.exit(0 if done else 1)
   # ---- V-Mail <-> svc_log integration (Phase 3): audit lines present, nothing sensitive leaked ----
   # Only the syslog views are inspected: everything printed after the `dmesg` command
   # (the dmesg ring dump and /data/var/syslog.log), never the shell's own legitimate output.
-  SYSLOG_VIEW="$ROOT/reports/awakening-syslog-view-$i.txt"
+  SYSLOG_VIEW="$ROOT/reports/$SUITE-syslog-view-$i.txt"
   python3 - "$LOG" "$SYSLOG_VIEW" <<'PYEOF'
 import sys
 raw = open(sys.argv[1], 'rb').read().decode('utf-8', 'replace')
@@ -206,6 +217,15 @@ PYEOF
     OK=0
   fi
 
+  if [[ "$SUITE" == horizon ]]; then
+    for marker in '[horizon] HORIZON_STABILITY_READY' '[awakening] AWAKENING_READY'; do
+      grep -Fq "$marker" "$LOG" || { echo "MISSING $marker"; OK=0; }
+    done
+    if grep -Eq '\[(net:nf|horizon)\] FAIL|AWAKENING_FAIL' "$LOG"; then
+      echo "FAIL guest subsystem"
+      OK=0
+    fi
+  fi
   if [ "$OK" -eq 1 ]; then
     echo "PASS awakening round=$i (all 16 Alpha markers incl. VirtIO-Net ARP/ICMP/UDP/TCP+HTTP + pkg + SDK + config + syslog + 0-leak)"
     PASS=$((PASS + 1))
@@ -214,6 +234,12 @@ PYEOF
     FAIL=$((FAIL + 1))
   fi
 done
+
+if [[ "$SUITE" == horizon ]]; then
+  echo "horizon_pass=$PASS horizon_fail=$FAIL total=$ROUNDS"
+  [[ "$FAIL" == 0 ]]
+  exit
+fi
 
 echo "[test_awakening] 4) Building standalone distribution package (scripts/mkdist.sh)"
 "$ROOT/scripts/mkdist.sh"

@@ -25,7 +25,7 @@ struct MediaState {
     net_ep: u32,
     permitted_pids: [u32; MAX_PERM_PIDS],
     private_call_pid: u32,
-    cap_active: bool,
+    capture_pid: u32,
     eavesdrop_denies: u32,
     frame_w: u32,
     frame_h: u32,
@@ -40,7 +40,7 @@ impl MediaState {
             net_ep: 0,
             permitted_pids: [0; MAX_PERM_PIDS],
             private_call_pid: 0,
-            cap_active: false,
+            capture_pid: 0,
             eavesdrop_denies: 0,
             frame_w: 0,
             frame_h: 0,
@@ -62,9 +62,19 @@ impl MediaState {
         false
     }
 
+    fn stop_capture(&mut self) -> i64 {
+        if self.capture_pid == 0 { return E_OK; }
+        let rc = audio_ctl(AUDIO_CTL_STOP_RX);
+        if rc == E_OK { self.capture_pid = 0; }
+        rc
+    }
+
     fn sweep_dead(&mut self) {
+        if self.capture_pid != 0 && !Self::pid_alive(self.capture_pid) {
+            let _ = self.stop_capture();
+        }
         if self.private_call_pid != 0 && !Self::pid_alive(self.private_call_pid) {
-            self.private_call_pid = 0;
+            self.end_private_call();
         }
         for p in &mut self.permitted_pids {
             if *p != 0 && !Self::pid_alive(*p) {
@@ -82,32 +92,48 @@ impl MediaState {
         self.permitted_pids.iter().any(|&p| p == pid)
     }
 
+    fn forget_frame(&mut self) {
+        self.frame_bytes = 0;
+        self.frame_w = 0;
+        self.frame_h = 0;
+        unsafe { (*core::ptr::addr_of_mut!(FRAME_BUF)).fill(0) };
+    }
+
+    fn end_private_call(&mut self) {
+        self.forget_frame();
+        self.private_call_pid = 0;
+    }
+
     fn set_perm(&mut self, pid: u32, allow: bool, priv_call: bool) -> i64 {
         self.sweep_dead();
-        if priv_call {
-            if allow {
-                if self.private_call_pid != 0 && self.private_call_pid != pid {
-                    return E_BUSY;
-                }
-                self.private_call_pid = pid;
-            } else if self.private_call_pid == pid {
-                self.private_call_pid = 0;
+        if pid == 0 { return E_PERM; }
+        if !allow {
+            if self.capture_pid == pid {
+                let rc = self.stop_capture();
+                if rc != E_OK { return rc; }
             }
-        }
-        if allow {
-            if !self.permitted_pids.iter().any(|&p| p == pid) {
-                if let Some(slot) = self.permitted_pids.iter_mut().find(|p| **p == 0) {
-                    *slot = pid;
-                } else {
-                    return E_NOMEM;
-                }
+            if self.private_call_pid == pid {
+                self.end_private_call();
             }
-        } else {
             for p in &mut self.permitted_pids {
-                if *p == pid {
-                    *p = 0;
-                }
+                if *p == pid { *p = 0; }
             }
+            return E_OK;
+        }
+        if self.private_call_pid != 0 && self.private_call_pid != pid { return E_BUSY; }
+        if priv_call && self.capture_pid != 0 && self.capture_pid != pid {
+            let rc = self.stop_capture();
+            if rc != E_OK { return rc; }
+        }
+        if !self.permitted_pids.contains(&pid) {
+            let Some(slot) = self.permitted_pids.iter_mut().find(|p| **p == 0) else {
+                return E_NOMEM;
+            };
+            *slot = pid;
+        }
+        if priv_call && self.private_call_pid != pid {
+            self.forget_frame();
+            self.private_call_pid = pid;
         }
         E_OK
     }
@@ -259,7 +285,7 @@ pub extern "C" fn _start() -> ! {
                     rep.tag = E_PERM as u64;
                 } else {
                     let len = (u32::from_le_bytes([req.data[0], req.data[1], req.data[2], req.data[3]]) as usize).min(8192);
-                    let va = shm_map(req.cap, 0, SHM_MAP_READ);
+                    let va = libveltrix::sdk::vpermission::map_buffer(req.cap, len, SHM_MAP_READ);
                     if va < 0 {
                         let _ = cap_close(req.cap);
                         rep.tag = va as u64;
@@ -278,55 +304,46 @@ pub extern "C" fn _start() -> ! {
                     }
                 }
             }
-            MEDIA_OP_CAP_START => {
-                if req.cap != CAP_NONE {
-                    let _ = cap_close(req.cap);
-                }
-                if !st.has_perm(pid) {
-                    rep.tag = E_PERM as u64;
+            MEDIA_OP_CAP_START | MEDIA_OP_CAP_STOP | MEDIA_OP_MIC_TEST => {
+                if req.cap != CAP_NONE { let _ = cap_close(req.cap); }
+                let rc = if !st.has_perm(pid) {
+                    E_PERM
+                } else if st.capture_pid != 0 && st.capture_pid != pid {
+                    E_BUSY
+                } else if req.tag == MEDIA_OP_CAP_STOP {
+                    st.stop_capture()
                 } else {
-                    let _ = audio_ctl(AUDIO_CTL_START_RX);
-                    st.cap_active = true;
-                    rep.tag = 0;
-                }
-            }
-            MEDIA_OP_CAP_STOP => {
-                if req.cap != CAP_NONE {
-                    let _ = cap_close(req.cap);
-                }
-                let _ = audio_ctl(AUDIO_CTL_STOP_RX);
-                st.cap_active = false;
-                rep.tag = 0;
-            }
-            MEDIA_OP_MIC_TEST => {
-                if req.cap != CAP_NONE {
-                    let _ = cap_close(req.cap);
-                }
-                if !st.has_perm(pid) {
-                    rep.tag = E_PERM as u64;
-                } else {
-                    let _ = audio_ctl(AUDIO_CTL_START_RX);
-                    let mut rx = [0u8; 1024];
-                    let got = audio_read(&mut rx);
-                    let _ = audio_ctl(AUDIO_CTL_STOP_RX);
-                    let n = if got > 0 { got as usize } else { 0 };
-                    let mut sum_abs = 0u64;
-                    let mut i = 0usize;
-                    while i + 1 < n {
-                        let s = i16::from_le_bytes([rx[i], rx[i + 1]]) as i32;
-                        sum_abs += s.unsigned_abs() as u64;
-                        i += 2;
+                    let already_active = st.capture_pid == pid;
+                    let start = if already_active { E_OK } else { audio_ctl(AUDIO_CTL_START_RX) };
+                    if start != E_OK { start } else {
+                        st.capture_pid = pid;
+                        if req.tag == MEDIA_OP_CAP_START { E_OK } else {
+                            let mut rx = [0u8; 1024];
+                            let got = audio_read(&mut rx);
+                            let stop = if already_active { E_OK } else { st.stop_capture() };
+                            if got < 0 { got } else if stop != E_OK { stop } else if got as usize > rx.len() {
+                                E_IO
+                            } else {
+                                let samples = rx[..got as usize].chunks_exact(2);
+                                let count = samples.len();
+                                let energy: u64 = samples.map(|s| {
+                                    let value = i16::from_le_bytes([s[0], s[1]]) as i64;
+                                    (value * value) as u64
+                                }).sum();
+                                let rms = energy.checked_div(count as u64).unwrap_or(0).isqrt();
+                                let mut ai = AudioInfo::empty();
+                                let _ = audio_info(&mut ai);
+                                wr_u32(&mut rep.data, 0, got as u32);
+                                wr_u32(&mut rep.data, 4, rms as u32);
+                                wr_u32(&mut rep.data, 8, ai.tx_bytes as u32);
+                                wr_u32(&mut rep.data, 12, ai.rx_bytes as u32);
+                                rep.len = 16;
+                                E_OK
+                            }
+                        }
                     }
-                    let avg = if n >= 2 { (sum_abs / ((n / 2) as u64)) as u32 } else { 0 };
-                    let mut ai = AudioInfo::empty();
-                    let _ = audio_info(&mut ai);
-                    rep.tag = 0;
-                    wr_u32(&mut rep.data, 0, n as u32);
-                    wr_u32(&mut rep.data, 4, avg);
-                    wr_u32(&mut rep.data, 8, ai.tx_bytes as u32);
-                    wr_u32(&mut rep.data, 12, ai.rx_bytes as u32);
-                    rep.len = 16;
-                }
+                };
+                rep.tag = rc as u64;
             }
             MEDIA_OP_CAPTURE_SCREEN => {
                 if req.cap == CAP_NONE || req.len < 8 {
@@ -350,7 +367,7 @@ pub extern "C" fn _start() -> ! {
                     let rc = ipc_call(wm, &wreq, &mut wrep);
                     if rc == E_OK && wrep.tag == 0 && wrep.len >= 12 {
                         let out_bytes = u32::from_le_bytes([wrep.data[8], wrep.data[9], wrep.data[10], wrep.data[11]]) as usize;
-                        let va = shm_map(req.cap, 0, SHM_MAP_READ);
+                        let va = libveltrix::sdk::vpermission::map_buffer(req.cap, out_bytes, SHM_MAP_READ);
                         if va > 0 {
                             let fbuf = unsafe { &mut *core::ptr::addr_of_mut!(FRAME_BUF) };
                             let take = out_bytes.min(MAX_FRAME_BYTES);
@@ -387,8 +404,13 @@ pub extern "C" fn _start() -> ! {
                 } else {
                     let w = u32::from_le_bytes([req.data[0], req.data[1], req.data[2], req.data[3]]);
                     let h = u32::from_le_bytes([req.data[4], req.data[5], req.data[6], req.data[7]]);
-                    let bytes = (u32::from_le_bytes([req.data[8], req.data[9], req.data[10], req.data[11]]) as usize).min(MAX_FRAME_BYTES);
-                    let va = shm_map(req.cap, 0, SHM_MAP_READ);
+                    let bytes = u32::from_le_bytes(req.data[8..12].try_into().unwrap()) as usize;
+                    let expected = w.checked_mul(h).and_then(|pixels| pixels.checked_mul(2));
+                    let va = if bytes > MAX_FRAME_BYTES || expected != Some(bytes as u32) {
+                        E_INVAL
+                    } else {
+                        libveltrix::sdk::vpermission::map_buffer(req.cap, bytes, SHM_MAP_READ)
+                    };
                     if va > 0 {
                         let fbuf = unsafe { &mut *core::ptr::addr_of_mut!(FRAME_BUF) };
                         unsafe {
@@ -411,11 +433,14 @@ pub extern "C" fn _start() -> ! {
             MEDIA_OP_FRAME_POLL => {
                 if req.cap == CAP_NONE {
                     rep.tag = E_INVAL as u64;
+                } else if !st.has_perm(pid) {
+                    let _ = cap_close(req.cap);
+                    rep.tag = E_PERM as u64;
                 } else if st.frame_bytes == 0 {
                     let _ = cap_close(req.cap);
                     rep.tag = E_AGAIN as u64;
                 } else {
-                    let va = shm_map(req.cap, 0, SHM_MAP_READ | SHM_MAP_WRITE);
+                    let va = libveltrix::sdk::vpermission::map_buffer(req.cap, st.frame_bytes as usize, SHM_MAP_READ | SHM_MAP_WRITE);
                     if va > 0 {
                         let fbuf = unsafe { &*core::ptr::addr_of!(FRAME_BUF) };
                         let take = (st.frame_bytes as usize).min(MAX_FRAME_BYTES);
@@ -439,7 +464,7 @@ pub extern "C" fn _start() -> ! {
                 if req.cap != CAP_NONE {
                     let _ = cap_close(req.cap);
                 }
-                if !st.has_perm(pid) || st.frame_bytes == 0 {
+                if !st.has_perm(pid) || st.private_call_pid != 0 || st.frame_bytes == 0 {
                     rep.tag = E_PERM as u64;
                 } else if req.len < 6 {
                     rep.tag = E_INVAL as u64;
@@ -485,7 +510,7 @@ pub extern "C" fn _start() -> ! {
                 if req.cap != CAP_NONE {
                     let _ = cap_close(req.cap);
                 }
-                if !st.has_perm(pid) || req.len < 2 {
+                if !st.has_perm(pid) || st.private_call_pid != 0 || req.len < 2 {
                     rep.tag = E_PERM as u64;
                 } else if let Some(net) = st.ensure_net() {
                     let port = u16::from_le_bytes([req.data[0], req.data[1]]);

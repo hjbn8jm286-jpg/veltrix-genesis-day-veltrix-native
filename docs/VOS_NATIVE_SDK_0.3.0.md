@@ -9,10 +9,11 @@ Target: `aarch64-unknown-none` (EL0 ARM64 ELF64, strict W^X, zero webview/host p
 | --- | --- | --- | --- |
 | `vid` | `kernel:sysinfo` | **Native** | Live PID, kernel version/codename, monotonic `uptime_ms()` |
 | `vipc` | `kernel:nexus` | **Native** | Capability-gated synchronous IPC + zero-copy V-SHM |
+| `vevent` | `veltrix.wm` | **Native** | Typed key, pointer, scroll, focus, theme, resize and close events |
 | `vpermission` | `kernel:cspace+vfs` | **Native** | Capability attenuation (`cap_derive`), right bits, VFS ACLs |
 | `vaudit` | `veltrix.log` | **Native** | Persistent syslog & VTX SHA-256 hash-chained journal |
 | `vdrive` | `veltrix.vfs` | **Native** | `VFS0` RO boot disk + `VFSW` RW persistent volume (`/data`) |
-| `vvault` | `veltrix.vmail` / `veltrix.aurum` | **Native** | Client-side AEAD, HPKE (RFC 9180), & Olm sealed vaults |
+| V-Vault domain services | `veltrix.vmail` / `veltrix.aurum` | **Native** | V-Mail and AURUM expose separate domain-specific vault operations. A general V-Vault client interface remains open. |
 | `vpackage` | `veltrix.pkg` | **Native** | `VPK1` Ed25519-signed apps, live install/upgrade/rollback/HTTP pull |
 | `vtheme` | `veltrix.wm` | **Native** | Dark/Light `ThemeTokens` + live `WM_EVT_THEME_CHANGED` |
 | `vfederation` | `veltrix.federation` | **Native** | Node discovery, Ed25519 mutual auth, Treaty policy, ciphertext relay |
@@ -42,7 +43,7 @@ pub extern "C" fn _start() -> ! {
 Compile to ELF64 AArch64:
 
 ```bash
-cargo build --release --manifest-path sdk/templates/sdk_horizon_demo/Cargo.toml
+sdk/bin/veltrix-build-app sdk/templates/sdk_horizon_demo
 ```
 
 Package & sign with the repository Ed25519 development key (`target/keys/vpk_dev_ed25519.key`, never packed into `bootfs.img` — only the 32-byte verifying key `/boot/vpk_trust.pub` ships inside the OS):
@@ -66,5 +67,20 @@ veltrix> pkg pull 10.0.2.2 8088 /sdk_horizon_demo_v2.vpk
 veltrix> pkg rollback sdk_horizon_demo
 ```
 
-- Tampered `.vpk` packages fail SHA-256 / Ed25519 strict verification (`E_PERM = -1`) and are never written to `/data/app/<id>/cur.elf`.
+- Tampered `.vpk` packages fail SHA-256 / Ed25519 strict verification (`E_PERM = -4`) and are never written to `/data/app/<id>/cur.elf`.
 - App data stored under `/data/ad/<id>.dat` is preserved across both upgrades and rollbacks.
+
+## Receiving native window events
+
+Use `libveltrix::sdk::vevent::poll(&mut window)` to read one event from the guest compositor. The managed window applies close, resize and theme events before returning. An empty queue returns `None`. New event kinds preserve their wire fields in `Event::Unknown`. The VTX ledger uses this API for pointer input and redraws.
+
+```rust
+use libveltrix::sdk::vevent::{poll, Event};
+while let Some(event) = poll(&mut window) {
+    match event {
+        Event::PointerDown { x, y, .. } => handle_click(x, y),
+        Event::Scroll { delta_y, .. } => scroll(delta_y),
+        _ => {}
+    }
+}
+```

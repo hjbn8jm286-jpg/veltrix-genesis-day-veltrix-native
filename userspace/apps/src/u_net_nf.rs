@@ -70,6 +70,9 @@ pub extern "C" fn _start() -> ! {
         Ok(h) => h,
         Err(e) => fail("udp_create", e),
     };
+    if net_caller_usage(ep) != Ok((1, 0)) {
+        fail("usage_live_socket", E_IO);
+    }
     if let Err(e) = net_sock_bind(ep, sock, [0, 0, 0, 0], 7201) {
         fail("udp_bind", e);
     }
@@ -198,6 +201,14 @@ pub extern "C" fn _start() -> ! {
         Ok(st) if st.dead_pid_reclaims >= 2 && st.active_waiters == 0 => {}
         Ok(st) => fail("reclaim", st.dead_pid_reclaims as i64),
         Err(e) => fail("reclaim", e),
+    }
+    // u_net_hold was killed with a pending receive. Its bound port must be reusable.
+    let reclaimed = net_sock_create(ep, NET_PROTO_UDP).unwrap_or_else(|e| fail("reclaim_create", e));
+    if let Err(e) = net_sock_bind(ep, reclaimed, [0, 0, 0, 0], 7100) {
+        fail("reclaim_port", e);
+    }
+    if net_sock_close(ep, reclaimed) != E_OK {
+        fail("reclaim_close", E_IO);
     }
     print("[net:nf] PASS reclaim\n");
     match net_nic_reset(ep) {
@@ -629,11 +640,12 @@ pub extern "C" fn _start() -> ! {
     let _ = net_sock_close(ep, ra);
     let _ = net_sock_close(ep, rl);
 
-    // Allow TIME_WAIT (200ms) to expire and verify 0 active sockets / 0 waiters leaked.
+    // Federation and other services keep sockets open during this test. Check
+    // every slot created by this process, including TCP slots in daemon teardown.
     sleep_ms(280);
-    match net_daemon_stats(ep) {
-        Ok(st) if st.active_sockets == 0 && st.active_waiters == 0 => {}
-        Ok(st) => fail("tcp_fsm_leak", ((st.active_sockets as i64) << 8) | (st.active_waiters as i64)),
+    match net_caller_usage(ep) {
+        Ok((0, 0)) => {}
+        Ok((sockets, waiters)) => fail("tcp_fsm_leak", ((sockets as i64) << 8) | waiters as i64),
         Err(e) => fail("tcp_fsm_stats", e),
     }
     let _ = shm_unmap(fva);

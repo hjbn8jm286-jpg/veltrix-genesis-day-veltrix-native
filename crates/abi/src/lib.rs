@@ -505,6 +505,8 @@ pub const NET_OP_TCP_RECV_SHM: u64 = 23; // [handle: u64, off: u32, max_len: u32
 pub const NET_OP_TCP_SHUTDOWN: u64 = 24; // [handle: u64, how: u8] -> E_OK
 pub const NET_OP_NIC_RESET: u64 = 25;    // [] -> [reset_count: u32, link_up: u32]
 pub const NET_OP_CAPS: u64 = 26;         // [] -> NetCaps (32B)
+/// [] -> [caller socket slots: u32 LE, caller waiters: u32 LE]. Includes closing TCP slots.
+pub const NET_OP_CALLER_USAGE: u64 = 27;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -684,6 +686,10 @@ pub const VMAIL_OP_DEVICES: u64 = 26;        // SHM(RW: "list" | "auth|dev_id|la
 pub const VMAIL_OP_SEARCH: u64 = 27;         // SHM(RW: "[folder|]query") -> matching rows
 pub const VMAIL_OP_MOVE_FOLDER: u64 = 28;    // data=[msg_id:u32, folder:u32]
 
+/// Replace the sender's existing draft (or send it) using its current nonce as a revision.
+pub const VMAIL_OP_COMMIT_DRAFT: u64 = 29; // [len:u32, id:u32, old_nonce:16] + sealed envelope SHM
+/// Draft recipient field is stored inside the encrypted message, addressed to its author.
+pub const VMAIL_FLAG_DRAFT_RECIPIENT: u32 = 1 << 4;
 pub const VMAIL_FLAG_SEALED: u32 = 1 << 0;
 pub const VMAIL_FLAG_OFFLINE_LOCAL: u32 = 1 << 1;
 pub const VMAIL_FLAG_TLS_PEER: u32 = 1 << 2;
@@ -1275,6 +1281,9 @@ pub const VTX_OP_ASSET_INFO: u64 = 16;
 pub const VTX_OP_METER_SYNC: u64 = 17;
 pub const VTX_OP_BUDGET_SET: u64 = 18;
 pub const VTX_OP_RESOURCE_LOG: u64 = 19;
+/// No arguments. Inline little-endian reply: PID, active cores, SMP flag (3 x u32), scheduler ticks (u64).
+// Keep 20..=31 reserved for the MERCATUS bot market ABI.
+pub const VTX_OP_CALLER_CPU: u64 = 40;
 
 /// VTX error codes (negative i64, distinct from generic kernel errnos via -100..-127).
 pub const VTX_ERR_UNAUTH: i64 = -101;

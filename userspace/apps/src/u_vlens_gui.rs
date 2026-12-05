@@ -37,7 +37,7 @@ enum VlensTab {
 struct AgentSession {
     name: &'static str,
     bin_path: &'static str,
-    entity_hash: u64,
+    expected_exit: i32,
     last_pid: u32,
     exit_code: i32,
     tasks_done: u32,
@@ -91,17 +91,17 @@ impl VlensGui {
             cap_rgb565: Vec::new(),
             agents: [
                 AgentSession {
-                    name: "Planner-EL0",
+                    name: "Scheduler worker A",
                     bin_path: "/bin/u_worker_a",
-                    entity_hash: 0x4147_454E_545F_0001,
+                    expected_exit: 42,
                     last_pid: 0,
                     exit_code: 0,
                     tasks_done: 0,
                 },
                 AgentSession {
-                    name: "Auditor-EL0",
+                    name: "Scheduler worker B",
                     bin_path: "/bin/u_worker_b",
-                    entity_hash: 0x4147_454E_545F_0002,
+                    expected_exit: 77,
                     last_pid: 0,
                     exit_code: 0,
                     tasks_done: 0,
@@ -110,7 +110,7 @@ impl VlensGui {
             meeting_approved: false,
             meeting_tasks: 0,
             req_id: 1,
-            toast: String::from("V-Lens Native Media & Multi-Agent ready (camera_hw=0)"),
+            toast: String::from("Native meeting workspace ready"),
             toast_ok: true,
             last_poll_ms: 0,
             dirty: true,
@@ -135,7 +135,11 @@ impl VlensGui {
         if ipc_call(self.entity_ep, &msg, &mut rep) != E_OK {
             return Err(proto::INVALID);
         }
-        let (frame, st) = proto::parse_reply(&rep.data[..rep.len as usize])?;
+        let bytes = rep.data.get(..rep.len as usize).ok_or(proto::INVALID)?;
+        let (frame, st) = proto::parse_reply(bytes)?;
+        if frame.id != id || frame.op != op {
+            return Err(proto::INVALID);
+        }
         if st == proto::OK { Ok(frame) } else { Err(st) }
     }
 
@@ -147,6 +151,7 @@ impl VlensGui {
             if ipc_call(self.media_ep, &req, &mut rep) == E_OK && rep.tag == 0 && rep.len >= 28 {
                 self.cam_hw = u32::from_le_bytes([rep.data[16], rep.data[17], rep.data[18], rep.data[19]]);
                 self.priv_call_active = u32::from_le_bytes([rep.data[20], rep.data[21], rep.data[22], rep.data[23]]) != 0;
+                if self.priv_call_active { self.cap_rgb565.clear(); }
                 self.eavesdrop_denies = u32::from_le_bytes([rep.data[24], rep.data[25], rep.data[26], rep.data[27]]);
             }
             let mut sreq = IpcMsg::empty();
@@ -180,6 +185,7 @@ impl VlensGui {
         let mut rep = IpcMsg::empty();
         if ipc_call(self.media_ep, &req, &mut rep) == E_OK && rep.tag == 0 {
             self.audio_perm = !self.audio_perm;
+            if !self.audio_perm { self.cap_rgb565.clear(); }
             self.set_toast(true, format!("V-Lens Audio/Screen perm={}", self.audio_perm));
         } else {
             self.set_toast(false, String::from("Audio permission denied (AURUM Private Call active?)"));
@@ -249,7 +255,8 @@ impl VlensGui {
                 let _ = shm_unmap(va as usize);
                 self.cap_w = rw;
                 self.cap_h = rh;
-                self.set_toast(true, String::from("Captured live compositor RGB565 frame (160x90)"));
+                print("[vlens] compositor capture 160x90 bytes=28800\n");
+                self.set_toast(true, String::from("Captured desktop frame (160x90)"));
             }
         } else {
             self.set_toast(false, String::from("Screen capture denied (grant perm or AURUM locked)"));
@@ -257,37 +264,70 @@ impl VlensGui {
         let _ = cap_close(cap);
     }
 
+    fn run_worker(&mut self, index: usize) -> Result<(), String> {
+        let task = self.req_id;
+        let role = (index + 1) as u64;
+        self.entity_call(proto::OP_TASK_DELEGATE, task, role, 0)
+            .map_err(|e| format!("Delegation failed ({e})"))?;
+        let worker = &mut self.agents[index];
+        let req = IpcMsg::from_bytes(INIT_OP_RUN_ELF, worker.bin_path.as_bytes());
+        let mut rep = IpcMsg::empty();
+        let rc = ipc_call(self.init_ep, &req, &mut rep);
+        if rc != E_OK || rep.tag != 0 || rep.len != 12 {
+            return Err(format!("{} launch failed (ipc={}, service={})", worker.name, rc, rep.tag as i64));
+        }
+        let pid = u32::from_le_bytes(rep.data[0..4].try_into().unwrap());
+        let code = i32::from_le_bytes(rep.data[4..8].try_into().unwrap());
+        let fault = u32::from_le_bytes(rep.data[8..12].try_into().unwrap());
+        worker.last_pid = pid;
+        worker.exit_code = code;
+        let verified = pid != 0 && fault == 0 && code == worker.expected_exit;
+        self.entity_call(proto::OP_TASK_REPORT, task, pid as u64, verified as u64)
+            .map_err(|e| format!("Task {task} report rejected ({e})"))?;
+        if !verified {
+            return Err(format!("Task {task}: pid={pid} exit={code} fault={fault}"));
+        }
+        self.agents[index].tasks_done += 1;
+        Ok(())
+    }
+
     fn do_spawn_agents_and_run_meeting(&mut self) {
         if !self.meeting_approved {
-            self.set_toast(false, String::from("Approve meeting proposal first (governance gate)"));
+            self.set_toast(false, String::from("Approve this run first"));
+            return;
+        }
+        self.meeting_approved = false;
+        if self.init_ep == 0 || self.entity_ep == 0 {
+            self.set_toast(false, String::from("Init or entity service unavailable"));
+            return;
+        }
+        // Register this coordinator once. Workers have their actual child PIDs.
+        if self.entity_call(proto::OP_ENTITY_REGISTER, 0x564c_454e_53, 0, 0).is_err() {
+            self.set_toast(false, String::from("Coordinator registration failed"));
             return;
         }
         for i in 0..self.agents.len() {
-            let hash = self.agents[i].entity_hash;
-            let _ = self.entity_call(proto::OP_ENTITY_REGISTER, hash, 0, 0);
-            let _ = self.entity_call(proto::OP_AGENT_SPAWN, hash, (i + 1) as u64, 0);
-            if self.init_ep != 0 {
-                let mut req = IpcMsg::from_bytes(INIT_OP_RUN_ELF, self.agents[i].bin_path.as_bytes());
-                req.tag = INIT_OP_RUN_ELF;
-                let mut rep = IpcMsg::empty();
-                if ipc_call(self.init_ep, &req, &mut rep) == E_OK && rep.tag == 0 && rep.len >= 8 {
-                    self.agents[i].last_pid = u32::from_le_bytes([rep.data[0], rep.data[1], rep.data[2], rep.data[3]]);
-                    self.agents[i].exit_code = i32::from_le_bytes([rep.data[4], rep.data[5], rep.data[6], rep.data[7]]);
-                    self.agents[i].tasks_done += 1;
-                }
+            if let Err(error) = self.run_worker(i) {
+                self.set_toast(false, error);
+                return;
             }
-            let _ = self.entity_call(proto::OP_TASK_DELEGATE, hash, 0x777, (i + 1) as u64);
-            let _ = self.entity_call(proto::OP_TASK_REPORT, hash, 0x777, 1);
         }
+        let receipt = format!("vlens ok {}/{} {}/{}",
+            self.agents[0].last_pid, self.agents[0].exit_code,
+            self.agents[1].last_pid, self.agents[1].exit_code);
+        if self.log_ep == 0 || syslog(self.log_ep, LOG_LEVEL_INFO, &receipt) != E_OK {
+            self.set_toast(false, String::from("Workers finished; audit write failed"));
+            return;
+        }
+        print(&receipt);
+        print("\n");
         self.meeting_tasks += 1;
-        if self.log_ep != 0 {
-            let _ = syslog(self.log_ep, LOG_LEVEL_INFO, "[vlens] multi_agent_task_closed");
-        }
-        if self.vtx_ep != 0 && vtx_auth(self.vtx_ep, b"gui-node", b"vtx-gui-test-tok").is_ok() {
-            let idem = format!("vl-{}", self.meeting_tasks);
-            let _ = vtx_consume(self.vtx_ep, b"VTX_TEST_QUOTA", 5, idem.as_bytes());
-        }
-        self.set_toast(true, format!("Executed independent EL0 Agent PIDs {} & {} + V-Audit + VTX", self.agents[0].last_pid, self.agents[1].last_pid));
+        let idem = format!("vl-{}-{}", getpid(), self.req_id);
+        let charged = self.vtx_ep != 0
+            && vtx_auth(self.vtx_ep, b"gui-node", b"vtx-gui-test-tok").is_ok()
+            && vtx_consume(self.vtx_ep, b"VTX_TEST_QUOTA", 5, idem.as_bytes()).is_ok();
+        let ledger = if charged { "5 test units recorded" } else { "test quota unavailable" };
+        self.set_toast(true, format!("2 verified workers; audit saved; {ledger}"));
     }
 
     fn handle_click(&mut self, nw: &mut NativeWindow, x: i32, y: i32) {
@@ -355,7 +395,7 @@ impl VlensGui {
         c.fill_rect(0, 41, cw, 1, t.border);
         draw_icon(&mut c, UiIcon::Video, 12, 14, t.accent2);
         draw_text_utf8(&mut c, font, 34, 13, 180, "V-Lens Horizon", t.fg);
-        draw_badge(&mut c, font, 168, 11, "EL0 Agents + Media", t.surface2, t.border, t.accent);
+        draw_badge(&mut c, font, 168, 11, "EL0 Workers + Media", t.surface2, t.border, t.accent);
         draw_button(&mut c, font, Rect::new(cw - 84, 8, 72, 26), "Close", t.surface2, t.bad, t.bad);
 
         let tabs = [("Agents & Meeting", 180), ("Native Media", 170), ("Privacy & Audit", 170)];
@@ -376,7 +416,7 @@ impl VlensGui {
                     &mut c,
                     font,
                     Rect::new(206, 100, 220, 30),
-                    "Run Multi-Agent EL0 Loop",
+                    "Run native workers",
                     t.accent,
                     t.accent,
                     t.on_accent,
@@ -387,14 +427,14 @@ impl VlensGui {
                     16,
                     142,
                     cw - 16,
-                    "Architecture: Each agent runs in its own EL0 process & entity slot (never single-model roleplay).",
+                    "Two native workers verify scheduling and isolation. Model sessions are separate.",
                     t.muted,
                 );
 
                 let mut y = 172;
                 for ag in &self.agents {
                     c.fill_card(16, y, cw - 32, 74, t.surface, t.border);
-                    draw_text_utf8(&mut c, font, 28, y + 10, cw - 28, &format!("Agent: {}  (Binary: {})", ag.name, ag.bin_path), t.fg);
+                    draw_text_utf8(&mut c, font, 28, y + 10, cw - 28, &format!("Worker: {}  (Binary: {})", ag.name, ag.bin_path), t.fg);
                     draw_text_utf8(
                         &mut c,
                         font,
@@ -406,7 +446,7 @@ impl VlensGui {
                     );
                     y += 86;
                 }
-                draw_text_utf8(&mut c, font, 16, y + 8, cw - 16, "Meeting Closed Loops (Approval -> Task -> V-Audit -> VTX):", t.muted);
+                draw_text_utf8(&mut c, font, 16, y + 8, cw - 16, "Approved worker runs with audit receipts:", t.muted);
                 draw_u64_utf8(&mut c, font, 16, y + 30, cw, self.meeting_tasks as u64, t.ok);
             }
             VlensTab::Media => {
@@ -467,7 +507,7 @@ impl VlensGui {
                         }
                     }
                 } else {
-                    draw_text_utf8(&mut c, font, 32, 324, 340, "Click 'Capture Screen' for live RGB565 feed", t.muted);
+                    draw_text_utf8(&mut c, font, 32, 324, 340, "Capture a desktop frame", t.muted);
                 }
             }
             VlensTab::Audit => {

@@ -764,6 +764,26 @@ pub fn net_sock_cancel(net_ep: u32, handle: u64) -> i64 {
     }
 }
 
+/// Returns this caller's socket slots (including TCP teardown) and pending waiters.
+pub fn net_caller_usage(net_ep: u32) -> Result<(u32, u32), i64> {
+    let req = IpcMsg::from_bytes(NET_OP_CALLER_USAGE, &[]);
+    let mut reply = IpcMsg::empty();
+    let rc = ipc_call(net_ep, &req, &mut reply);
+    if rc < 0 {
+        return Err(rc);
+    }
+    if reply.tag != 0 {
+        return Err(reply.tag as i64);
+    }
+    if reply.len != 8 {
+        return Err(E_IO);
+    }
+    Ok((
+        u32::from_le_bytes(reply.data[..4].try_into().unwrap()),
+        u32::from_le_bytes(reply.data[4..8].try_into().unwrap()),
+    ))
+}
+
 pub fn net_daemon_stats(net_ep: u32) -> Result<NetDaemonStats, i64> {
     let mut req = IpcMsg::empty();
     req.tag = NET_OP_SOCK_STATS;
@@ -1065,7 +1085,8 @@ pub fn syslog(log_ep: u32, level: u8, text: &str) -> i64 {
     msg.data[1..1 + n].copy_from_slice(&b[..n]);
     msg.len = (1 + n) as u32;
     let mut rep = IpcMsg::empty();
-    ipc_call(log_ep, &msg, &mut rep)
+    let rc = ipc_call(log_ep, &msg, &mut rep);
+    if rc == E_OK { rep.tag as i64 } else { rc }
 }
 
 // ---- V-Mail client helpers over Nexus IPC + V-SHM ----
@@ -1299,6 +1320,10 @@ pub fn vmail_get_sk_wrap(
 }
 
 pub fn vmail_send_envelope(vmail_ep: u32, envelope: &[u8]) -> Result<u32, i64> {
+    vmail_commit_envelope(vmail_ep, envelope, None)
+}
+
+pub fn vmail_commit_envelope(vmail_ep: u32, envelope: &[u8], draft: Option<(u32, [u8; 16])>) -> Result<u32, i64> {
     if envelope.len() < VmailEnvelopeHeader::SIZE || envelope.len() > VMAIL_MAX_ENVELOPE_LEN {
         return Err(E_INVAL);
     }
@@ -1326,9 +1351,16 @@ pub fn vmail_send_envelope(vmail_ep: u32, envelope: &[u8]) -> Result<u32, i64> {
     let ro_u32 = ro_cap as u32;
 
     let mut req = IpcMsg::empty();
-    req.tag = VMAIL_OP_SEND_SHM;
     req.cap = ro_u32;
-    req.len = 4;
+    if let Some((id, nonce)) = draft {
+        req.tag = VMAIL_OP_COMMIT_DRAFT;
+        req.len = 24;
+        req.data[4..8].copy_from_slice(&id.to_le_bytes());
+        req.data[8..24].copy_from_slice(&nonce);
+    } else {
+        req.tag = VMAIL_OP_SEND_SHM;
+        req.len = 4;
+    }
     req.data[0..4].copy_from_slice(&(envelope.len() as u32).to_le_bytes());
     let mut rep = IpcMsg::empty();
     let rc = ipc_call(vmail_ep, &req, &mut rep);
@@ -2131,27 +2163,27 @@ pub fn unix_to_utc(unix_secs: u64) -> (i64, u32, u32, u32, u32, u32) {
 
 // ---- Native Window Manager Client Helpers ("veltrix.wm") ----
 
+pub mod window_buffer;
+
 pub struct WmWindow {
     pub wm_ep: u32,
     pub win_id: u32,
     pub width: u32,
     pub height: u32,
-    pub shm_cap: u32,
-    pub buf_va: usize,
+    shm_cap: u32,
+    buf_va: usize,
+    mapped_pixels: usize,
     pub pixel_format: u32,
 }
 
 impl WmWindow {
     pub fn create(title: &str, width: u32, height: u32) -> Result<Self, i64> {
+        let bytes = window_buffer::byte_len(width, height).ok_or(E_INVAL)?;
         let ep_rc = svc_lookup(WM_SVC_NAME);
         if ep_rc <= 0 {
             return Err(E_NOTFOUND);
         }
         let wm_ep = ep_rc as u32;
-        let bytes = (width as usize)
-            .checked_mul(height as usize)
-            .and_then(|p| p.checked_mul(4))
-            .ok_or(E_INVAL)?;
         let shm_rc = shm_create(bytes);
         if shm_rc <= 0 {
             let _ = cap_close(wm_ep);
@@ -2192,7 +2224,7 @@ impl WmWindow {
             let _ = shm_unmap(va as usize);
             let _ = cap_close(shm_cap);
             let _ = cap_close(wm_ep);
-            return Err(if rc != E_OK { rc } else { rep.tag as i64 });
+            return Err(if rc != E_OK { rc } else if rep.tag != 0 { rep.tag as i64 } else { E_IO });
         }
         let win_id = u32::from_le_bytes([rep.data[0], rep.data[1], rep.data[2], rep.data[3]]);
         let fmt = u32::from_le_bytes([rep.data[4], rep.data[5], rep.data[6], rep.data[7]]);
@@ -2203,18 +2235,16 @@ impl WmWindow {
             height,
             shm_cap,
             buf_va: va as usize,
+            mapped_pixels: bytes / core::mem::size_of::<u32>(),
             pixel_format: fmt,
         })
     }
 
     #[inline(always)]
     pub fn pixels_mut(&mut self) -> &mut [u32] {
-        unsafe {
-            core::slice::from_raw_parts_mut(
-                self.buf_va as *mut u32,
-                (self.width as usize) * (self.height as usize),
-            )
-        }
+        // The mapping address and its validated capacity are owned together.
+        // Window dimensions may change independently of the mapped buffer.
+        unsafe { core::slice::from_raw_parts_mut(self.buf_va as *mut u32, self.mapped_pixels) }
     }
 
     pub fn present(&self) -> i64 {
@@ -2270,6 +2300,30 @@ fn copy_field(dst: &mut [u8], src: &[u8]) -> u32 {
     let n = src.len().min(dst.len());
     dst[..n].copy_from_slice(&src[..n]);
     n as u32
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct VtxCpuSample {
+    pub pid: u32,
+    pub active_cores: u32,
+    pub smp_enabled: bool,
+    pub run_ticks: u64,
+}
+
+/// Scheduler ticks attributed to the calling process by SYSINFO_PROC.
+pub fn vtx_caller_cpu(ep: u32) -> Result<VtxCpuSample, i64> {
+    let req = IpcMsg::from_bytes(VTX_OP_CALLER_CPU, &[]);
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(ep, &req, &mut rep);
+    if rc != E_OK { return Err(rc); }
+    if rep.tag != 0 { return Err(rep.tag as i64); }
+    if rep.len != 20 { return Err(E_IO); }
+    Ok(VtxCpuSample {
+        pid: u32::from_le_bytes(rep.data[..4].try_into().unwrap()),
+        active_cores: u32::from_le_bytes(rep.data[4..8].try_into().unwrap()),
+        smp_enabled: u32::from_le_bytes(rep.data[8..12].try_into().unwrap()) != 0,
+        run_ticks: u64::from_le_bytes(rep.data[12..20].try_into().unwrap()),
+    })
 }
 
 pub fn vtx_status(vtx_ep: u32) -> Result<VtxServiceStatus, i64> {

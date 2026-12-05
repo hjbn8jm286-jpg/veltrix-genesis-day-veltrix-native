@@ -21,3 +21,6 @@
 # SDK template build artifacts
 sdk/templates/*/target/
 sdk/templates/*/Cargo.lock
+
+/crates/vos_olm_interop/target/
+__pycache__/

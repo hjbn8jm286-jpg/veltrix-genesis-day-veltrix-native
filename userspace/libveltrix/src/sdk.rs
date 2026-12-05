@@ -93,8 +93,8 @@ pub const SDK_CATALOG: &[SdkModuleMeta] = &[
     SdkModuleMeta {
         name: "Native Media SDK",
         service: "veltrix.media",
-        maturity: SdkMaturity::Native,
-        summary: "VirtIO-Sound PCM TX/RX, compositor RGB565 Screen Capture & UDP media (camera_hw=0)",
+        maturity: SdkMaturity::Experimental,
+        summary: "VirtIO-Sound PCM, compositor RGB565 frames, bounded UDP preview; camera_hw=0",
     },
     SdkModuleMeta {
         name: "AURUM IV Olm",
@@ -115,6 +115,19 @@ pub mod vid {
     pub fn pid() -> u32 {
         getpid()
     }
+    /// Kernel-registered owner, refreshed after service restarts.
+    pub fn service_owner(name: &[u8]) -> Option<u32> {
+        for slot in 0..48 {
+            let mut info = SvcInfo::empty();
+            if sysinfo_service(slot, &mut info) == E_OK && info.used != 0
+                && info.name.get(..info.name_len as usize) == Some(name)
+            {
+                return Some(info.owner_pid);
+            }
+        }
+        None
+    }
+
     pub fn version(out: &mut VersionInfo) -> i64 {
         sysinfo_version(out)
     }
@@ -134,8 +147,58 @@ pub mod vipc {
     }
 }
 
+/// Typed view of the existing window manager event queue. Poll on the GUI thread.
+pub mod vevent {
+    use super::*;
+    use crate::ui::NativeWindow;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Event {
+        Key { code: i32, pressed: bool, scan_code: u32, modifiers: u32 },
+        PointerDown { x: i32, y: i32, button: u32 },
+        PointerUp { x: i32, y: i32, button: u32 },
+        PointerMove { x: i32, y: i32 },
+        Scroll { x: i32, y: i32, delta_y: i32 },
+        Resize { width: i32, height: i32 },
+        Focus(bool),
+        ThemeChanged { dark: bool },
+        CloseRequested,
+        Unknown { kind: u32, a: i32, b: i32, c: u32, d: u32 },
+    }
+
+    impl From<(u32, i32, i32, u32, u32)> for Event {
+        fn from((kind, a, b, c, d): (u32, i32, i32, u32, u32)) -> Self {
+            match kind {
+                WM_EVT_KEY => Self::Key { code: a, pressed: b != 0, scan_code: c, modifiers: d },
+                WM_EVT_MOUSE_DOWN => Self::PointerDown { x: a, y: b, button: c },
+                WM_EVT_MOUSE_UP => Self::PointerUp { x: a, y: b, button: c },
+                WM_EVT_MOUSE_MOVE => Self::PointerMove { x: a, y: b },
+                WM_EVT_MOUSE_WHEEL => Self::Scroll { x: c as i32, y: b, delta_y: a },
+                WM_EVT_RESIZE => Self::Resize { width: a, height: b },
+                WM_EVT_FOCUS => Self::Focus(a != 0),
+                WM_EVT_THEME_CHANGED => Self::ThemeChanged { dark: a != 0 },
+                WM_EVT_CLOSE_REQ => Self::CloseRequested,
+                _ => Self::Unknown { kind, a, b, c, d },
+            }
+        }
+    }
+
+    pub fn poll(window: &mut NativeWindow) -> Option<Event> {
+        window.poll_event_managed().map(Event::from)
+    }
+}
+
 pub mod vpermission {
     use super::*;
+    /// Map a capability only if the complete requested frame fits.
+    pub fn map_buffer(cap: u32, required_bytes: usize, flags: u32) -> i64 {
+        let mut info = ShmInfo::empty();
+        let rc = shm_info(cap, &mut info);
+        if rc != E_OK { return rc; }
+        if required_bytes == 0 || required_bytes as u64 > info.size_bytes { return E_INVAL; }
+        shm_map(cap, 0, flags)
+    }
+
     pub fn grant_read_only_shm(shm_cap: u32) -> Result<u32, i64> {
         let rc = cap_derive(shm_cap, RIGHT_SHM_READ | RIGHT_GRANT);
         if rc > 0 { Ok(rc as u32) } else { Err(rc) }

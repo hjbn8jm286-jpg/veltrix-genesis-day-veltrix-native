@@ -26,9 +26,7 @@ struct VtxGuiState {
     authed: bool,
     budget_limit: u64,
     metered_spent: u64,
-    last_meter_cost: u64,
-    ai_units_last: u64,
-    task_units_last: u64,
+    cpu: Option<VtxCpuSample>,
     op_seq: u64,
     msg: [u8; 72],
     msg_len: usize,
@@ -50,9 +48,7 @@ impl VtxGuiState {
             authed: false,
             budget_limit: 5000,
             metered_spent: 0,
-            last_meter_cost: 0,
-            ai_units_last: 0,
-            task_units_last: 0,
+            cpu: None,
             op_seq: 1,
             msg: [0; 72],
             msg_len: 0,
@@ -75,6 +71,7 @@ impl VtxGuiState {
         let _ = sysinfo_mem(&mut self.mem);
         let _ = sysinfo_kernel_stats(&mut self.kstats);
         if self.vtx_ep != 0 {
+            self.cpu = vtx_caller_cpu(self.vtx_ep).ok();
             if let Ok(s) = vtx_status(self.vtx_ep) {
                 self.st = s;
             }
@@ -92,35 +89,12 @@ impl VtxGuiState {
         self.dirty = true;
     }
 
-    fn do_meter_sync(&mut self) {
-        if self.vtx_ep == 0 {
-            return;
-        }
-        let _ = vtx_budget_set(self.vtx_ep, b"gui-node", self.budget_limit);
-        let used_k = (self.mem.total_pages.saturating_sub(self.mem.free_pages) * self.mem.page_size) / 1024;
-        let cpu_u = (self.kstats.ipc_calls % 5000).max(50);
-        let disk_k = (self.st.snapshot_gen * 16).min(65535);
-        let mut net_k = 0u64;
-        let nep = svc_lookup("veltrix.net");
-        if nep > 0 {
-            if let Ok(ns) = net_daemon_stats(nep as u32) {
-                net_k = ((ns.tx_frames.saturating_add(ns.rx_frames)) as u64).min(65535);
-            }
-            let _ = cap_close(nep as u32);
-        }
-        let task_u = (self.mem.active_procs as u16).max(1);
-        let ai_u = ((self.st.audit_seq % 8) as u16).max(1);
-        self.ai_units_last = ai_u as u64;
-        self.task_units_last = task_u as u64;
-        match vtx_meter_sync_ex(self.vtx_ep, b"gui-node", cpu_u, used_k, disk_k, net_k, ai_u, task_u) {
-            Ok(r) => {
-                self.last_meter_cost = r.amount;
-                self.metered_spent = r.total;
-                self.set_msg(true, "Synced CPU/Mem/Disk/Net/AI/Task telemetry to VTX");
-            }
-            Err(_) => self.set_msg(false, "Resource budget exceeded (VTX_ERR_INSUFFICIENT)"),
-        }
+    fn sample_cpu(&mut self) {
         self.refresh();
+        match self.cpu {
+            Some(_) => self.set_msg(true, "This app: scheduler CPU ticks. Other per-app usage unavailable."),
+            None => self.set_msg(false, "Caller CPU counters unavailable"),
+        }
     }
 
     fn next_idem(&mut self, tag: &str) -> ([u8; 24], usize) {
@@ -233,7 +207,7 @@ impl VtxGuiState {
             } else if x >= 32 + bw * 2 && x <= 32 + bw * 3 {
                 self.do_consume();
             } else if x >= 40 + bw * 3 && x <= 40 + bw * 4 {
-                self.do_meter_sync();
+                self.sample_cpu();
             } else if x >= 48 + bw * 4 && x <= cw - 16 {
                 self.do_verify();
             }
@@ -288,8 +262,14 @@ impl VtxGuiState {
         draw_text_utf8(&mut c, font, 28, 220, 165, "IPC Calls   :", t.muted);
         draw_u64_utf8(&mut c, font, 170, 220, 16 + card_w - 10, self.kstats.ipc_calls, t.accent2);
 
-        draw_text_utf8(&mut c, font, 28, 246, 165, "Uptime ms   :", t.muted);
-        draw_u64_utf8(&mut c, font, 170, 246, 16 + card_w - 10, uptime_ms(), t.ok);
+        draw_text_utf8(&mut c, font, 28, 246, 165, "App CPU ticks:", t.muted);
+        if let Some(sample) = self.cpu {
+            draw_u64_utf8(&mut c, font, 170, 246, 16 + card_w - 10, sample.run_ticks, t.ok);
+        } else {
+            draw_text_utf8(&mut c, font, 170, 246, 16 + card_w - 10, "Unavailable", t.muted);
+        }
+        draw_text_utf8(&mut c, font, 28, 272, 165, "System uptime:", t.muted);
+        draw_u64_utf8(&mut c, font, 170, 272, 16 + card_w - 10, uptime_ms(), t.fg);
 
         // Right: Double-entry Ledger Card
         let rx = 28 + card_w;
@@ -306,7 +286,7 @@ impl VtxGuiState {
         draw_text_utf8(&mut c, font, rx + 12, 194, rx + 125, "Quota Bal:", t.muted);
         draw_u64_utf8(&mut c, font, rx + 130, 194, rx + card_w - 10, self.avail, t.ok);
 
-        draw_text_utf8(&mut c, font, rx + 12, 220, rx + 125, "Metered  :", t.muted);
+        draw_text_utf8(&mut c, font, rx + 12, 220, rx + 125, "Test spent:", t.muted);
         draw_u64_utf8(&mut c, font, rx + 130, 220, rx + card_w - 10, self.metered_spent, t.accent2);
 
         draw_text_utf8(&mut c, font, rx + 12, 246, rx + 125, "BudgetCap:", t.muted);
@@ -330,7 +310,7 @@ impl VtxGuiState {
         draw_button(&mut c, font, Rect::new(16, ay, bw, 34), "Init Test", t.surface2, t.accent, t.fg);
         draw_button(&mut c, font, Rect::new(24 + bw, ay, bw, 34), "Mint +100", t.surface2, t.ok, t.ok);
         draw_button(&mut c, font, Rect::new(32 + bw * 2, ay, bw, 34), "Consume -10", t.surface2, t.warn, t.warn);
-        draw_button(&mut c, font, Rect::new(40 + bw * 3, ay, bw, 34), "Sync Meter", t.accent, t.accent, t.on_accent);
+        draw_button(&mut c, font, Rect::new(40 + bw * 3, ay, bw, 34), "Sample CPU", t.accent, t.accent, t.on_accent);
         draw_button(&mut c, font, Rect::new(48 + bw * 4, ay, cw - 64 - bw * 4, 34), "Verify", t.surface2, t.gold, t.gold);
 
         // Bottom Status Bar
@@ -362,10 +342,11 @@ pub extern "C" fn _start() -> ! {
     st.refresh();
 
     while nw.running {
-        while let Some((kind, a, b, _c, _d)) = nw.poll_event_managed() {
-            match kind {
-                WM_EVT_RESIZE | WM_EVT_THEME_CHANGED => st.dirty = true,
-                WM_EVT_MOUSE_DOWN => st.handle_click(&mut nw, a, b),
+        use libveltrix::sdk::vevent::{poll, Event};
+        while let Some(event) = poll(&mut nw) {
+            match event {
+                Event::Resize { .. } | Event::ThemeChanged { .. } => st.dirty = true,
+                Event::PointerDown { x, y, .. } => st.handle_click(&mut nw, x, y),
                 _ => {}
             }
         }
