@@ -51,7 +51,11 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --qmp)
-      QMP_SOCK="$2"
+      QMP_SOCK="${2:-}"
+      if [[ -z "$QMP_SOCK" || -e "$QMP_SOCK" || -L "$QMP_SOCK" ]]; then
+        echo "ERROR: --qmp requires a new socket path." >&2
+        exit 2
+      fi
       shift 2
       ;;
     -h|--help)
@@ -197,7 +201,6 @@ fi
 
 QMP_ARGS=()
 if [[ -n "$QMP_SOCK" ]]; then
-  rm -f "$QMP_SOCK"
   QMP_ARGS=(-qmp "unix:$QMP_SOCK,server,nowait")
 fi
 
