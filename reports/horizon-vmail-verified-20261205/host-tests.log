@@ -1,0 +1,21 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.05s
+     Running tests/vmail_draft.rs (/tmp/vos-horizon-book-cargo.QH8yNP/debug/build/veltrix-federation-sdk/8bb13ad000288588/out/vmail_draft-8bb13ad000288588)
+
+running 3 tests
+test owner_only_including_legacy_envelopes_addressed_to_someone_else ... ok
+test local_seal_authenticates_draft_flags_before_persisting ... ok
+test hpke_draft_keeps_addressee_and_text_encrypted_for_writer ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/vmail_gui_attachment.rs (/tmp/vos-horizon-book-cargo.QH8yNP/debug/build/veltrix-federation-sdk/236f50ef2729d6c0/out/vmail_gui_attachment-236f50ef2729d6c0)
+
+running 5 tests
+test attachment::tests::over_limit_rejected_without_partial_marker ... ok
+test attachment::tests::malformed_data_never_returns_partial_file ... ok
+test attachment::tests::legacy_and_empty_file ... ok
+test attachment::tests::complete_payload_including_after_192_bytes_roundtrips ... ok
+test whole_binary_file_survives_native_treaty_hpke_and_gui_open ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

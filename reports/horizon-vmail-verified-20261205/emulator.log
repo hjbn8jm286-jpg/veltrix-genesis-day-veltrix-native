@@ -1,0 +1,6 @@
+[Veltrix OS 0.3.0 — HORIZON] Booting native-qemu...
+  QEMU:   /Users/dangzihao/Veltrix-Native-tools/cellar/qemu/11.1.3/bin/qemu-system-aarch64 (HVF (Apple Silicon hardware virtualization))
+  Kernel: /private/tmp/vos-draft-9wbkcs_a/esp/EFI/BOOT/BOOTAA64.EFI
+  BootFS: /private/tmp/vos-horizon-book-cargo.QH8yNP/draft-gui-final.img (RO)
+  DataFS: /private/tmp/vos-draft-9wbkcs_a/data.img (RW persistent)
+qemu-system-aarch64: terminating on signal 15 from pid 20833 (<unknown process>)

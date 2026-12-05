@@ -1,0 +1,12 @@
+test tests::rejects_bad_magic ... ok
+test tests::rejects_device_va_segment ... ok
+test tests::rejects_entry_outside_exec_segment ... ok
+test tests::rejects_filesz_gt_memsz ... ok
+test tests::rejects_kernel_va_segment ... ok
+test tests::rejects_overlapping_segments ... ok
+test tests::rejects_truncated_segment_and_filesz_gt_memsz ... ok
+test tests::rejects_wrong_arch_x86_64 ... ok
+test tests::rejects_wx_segment ... ok
+test tests::valid_rx_elf_parses ... ok
+test tests::fuzz_50000_adversarial_inputs_no_panic_strict_invariants ... ok
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s

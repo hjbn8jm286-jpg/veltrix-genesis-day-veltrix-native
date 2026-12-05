@@ -1,0 +1,24 @@
+{
+  "catalog": "OSV",
+  "locks": [
+    "Cargo.lock",
+    "userspace/Cargo.lock",
+    "crates/vos_olm_interop/Cargo.lock"
+  ],
+  "registry_packages": 182,
+  "queried": 182,
+  "advisories": {
+    "proc-macro-error2@2.0.1": [
+      "RUSTSEC-2026-0173"
+    ]
+  },
+  "status": "completed",
+  "as_of": "2026-12-05",
+  "advisory_details": {
+    "RUSTSEC-2026-0173": {
+      "classification": "informational: unmaintained",
+      "direct_lock_parent": "hax-lib-macros",
+      "advisory": "https://rustsec.org/advisories/RUSTSEC-2026-0173.html"
+    }
+  }
+}

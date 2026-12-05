@@ -1,0 +1,9 @@
+
+running 4 tests
+test civitas_tests::test_calendar_anniversary_feb29_timezone_and_rollback ... ok
+test civitas_tests::test_calendar_anniversary_ordinary_and_leap_year ... ok
+test clock_tests::rollback_after_anniversary_prevents_compilation ... ok
+test clock_tests::invalid_rtc_and_missing_legacy_bind_fail_closed ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

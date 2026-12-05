@@ -1,0 +1,12 @@
+PASS Node B registers Bob Identity
+PASS Node B Vault stores Bob X25519 pk
+PASS Node A Treaty bootstrap
+PASS Node B Treaty bootstrap
+PASS Bilateral Treaty active
+PASS Register alpha.veltrix.test mail domain
+PASS Register beta.veltrix.test mail domain
+PASS Create alice@alpha.veltrix.test
+PASS Create bob@beta.veltrix.test (Federation bound)
+PASS Create carol@beta.veltrix.test (standard email only)
+TimeoutError: [VM1] timeout waiting for '[awakening] Interactive Veltrix OS Alpha ready'; tail:
+[horizon] HORIZON_OS_READY

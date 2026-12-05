@@ -1,0 +1,41 @@
+serial_sha256=c5eed786178247982d59d54ddbaaf75026733fd44eb03d4d6f4fb298b841172b
+[nexus] PASS userspace_services_registered
+[nexus] PASS capability_access_control
+[nexus] PASS ipc_discovery_and_fault_isolation
+[nexus] PASS service_recovery_and_kernel_write_isolation
+[nexus] PASS nexus_teardown_zero_leak
+[nexus] NEXUS_ALL_PASS
+[nexus] NEXUS_READY
+[user:vmailfuzz] PASS unauth_random_ipc_fuzz
+[user:vmailfuzz] PASS malformed_register_auth_rejected
+[user:vmailfuzz] PASS login_bruteforce_throttled
+[user:vmailfuzz] PASS authenticated_random_ipc_fuzz
+[user:vmailfuzz] PASS envelope_mutation_fuzz accepted_unrepaired_pad_only=1 accepted_repaired_sane=122
+[user:vmailfuzz] PASS targeted_malformed_headers
+[user:vmailfuzz] PASS per_sender_quota_enforced
+[user:vmailfuzz] PASS cross_mailbox_isolation_and_small_buffers
+[user:vmailfuzz] PASS vfs_acl_path_variants requests=1600
+[user:vmailfuzz] ALL_PASS
+[horizon] PASS heap_coalesce_and_slab_reclaim reclaimed=43 coalesces=53
+[horizon] PASS vmm_dynamic_l3_reclaim_and_exhaustion pt_alloc_total=3594 pt_reclaimed=126
+[horizon] PASS elf_page_scattered_load
+[horizon] PASS svc_crash_auto_recovery (svc_kv restarted)
+[horizon] PASS smp_audit active_cores=1 smp_enabled=0 (honest UP)
+[horizon] PASS horizon_stability_zero_leak fault_cleanups=21 cap_denies=219 shm_created=1526 shm_reclaimed=1526
+[horizon] HORIZON_STABILITY_READY
+[net:nf] PASS rng
+[net:nf] PASS caps
+[net:nf] PASS udp_mtu
+[net:nf] PASS stale_handle
+[net:nf] PASS tcp_loopback
+[net:nf] PASS quota
+[net:nf] PASS reclaim
+[net:nf] PASS nic_reset
+[net:nf] PASS nic_reset_recovery
+[net:nf] PASS vshm_perm_bounds
+[net:nf] PASS vshm_tcp_12k
+[net:nf] PASS tcp_full_fsm
+[net:nf] PASS
+[awakening] PASS awakening_alpha_teardown_zero_leak pmm_free=129090 leaked=0
+[awakening] AWAKENING_ALL_PASS
+[awakening] AWAKENING_READY

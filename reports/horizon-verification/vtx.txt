@@ -1,0 +1,6 @@
+test static_audit_zero_floating_point_in_core_settlement_sources ... ok
+test fault_recovery_restart_corrupt_snapshot_wal_replay_torn_tail_and_audit_tamper ... ok
+test unit_full_lifecycle_three_accounts_double_entry_and_conservation ... ok
+test security_unauthorized_mint_forbidden_assets_cross_spend_and_overflow ... ok
+test concurrency_no_negative_balance_no_double_spend_and_exact_conservation ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.94s

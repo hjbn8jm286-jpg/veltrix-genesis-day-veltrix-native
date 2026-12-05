@@ -1,0 +1,9 @@
+[PASS] boot + svc_pkg online + v_shell ready
+[PASS] sys init / check / backup / verify
+[PASS] tampered VPK rejected by Ed25519/SHA256 verification
+[PASS] signed v1 pulled over HTTP & executed (runs=1)
+[PASS] signed v2 upgrade & appdata preserved (runs=2)
+[PASS] rollback v2->v1 verified with appdata preserved (runs=3)
+[PASS] system snapshot restore after config corruption
+[PASS] warm reboot persistence verified (v=1 runs=4)
+ALL PHASE 3 TESTS PASSED!

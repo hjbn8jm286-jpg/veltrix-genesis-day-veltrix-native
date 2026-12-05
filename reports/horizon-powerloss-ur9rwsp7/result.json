@@ -1,0 +1,64 @@
+{
+  "suite": "horizon-vfsw-synced-and-inflight-crash-restore/2",
+  "boots": [
+    {
+      "name": "write-sync-crash",
+      "qemu_pid": 23224,
+      "commands": [
+        {
+          "cmd": "write /data/powercheck.txt HORIZON_970adaa6868f3a236df387a57118",
+          "expected_line": "wrote 36 bytes to /data/powercheck.txt",
+          "observed": true
+        },
+        {
+          "cmd": "sync",
+          "expected_line": "sync ok",
+          "observed": true
+        }
+      ],
+      "qemu_exit": -9
+    },
+    {
+      "name": "cold-recover",
+      "qemu_pid": 23411,
+      "commands": [
+        {
+          "cmd": "cat /data/powercheck.txt",
+          "expected_line": "HORIZON_970adaa6868f3a236df387a57118",
+          "observed": true
+        }
+      ],
+      "qemu_exit": -9
+    },
+    {
+      "name": "boot-restored-copy",
+      "qemu_pid": 23504,
+      "commands": [
+        {
+          "cmd": "cat /data/powercheck.txt",
+          "expected_line": "HORIZON_970adaa6868f3a236df387a57118",
+          "observed": true
+        }
+      ],
+      "qemu_exit": -9
+    }
+  ],
+  "pass": true,
+  "started_utc": "2026-12-05T05:04:45Z",
+  "bootfs_sha256": "39a14df1681c3dd12a309e6692f318ed2f9700744b44fee26b17e3ef8c1e6a4d",
+  "bootaa64_sha256": "d7be9e2c79b2a48d1f5892d4e788ee93b6b93641533bdd90fff8cf6b0e88e01e",
+  "marker": "HORIZON_970adaa6868f3a236df387a57118",
+  "inflight": {
+    "event": "pwritev",
+    "backend": "blkdebug",
+    "acknowledged": false,
+    "exit": -9
+  },
+  "backup": {
+    "format": "horizon-vfsw-backup/1",
+    "bytes": 16777216,
+    "sha256": "3ef7d19fd5eeaf4404503d45bd6cff3225c66c07a8175bc4eba80fbb09db8eeb"
+  },
+  "tamper_rejected": "Backup digest or length mismatch",
+  "overwrite_rejected": "Restore destination must be a new .img file"
+}

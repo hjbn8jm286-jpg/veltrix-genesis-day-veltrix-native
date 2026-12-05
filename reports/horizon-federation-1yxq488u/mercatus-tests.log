@@ -1,0 +1,7 @@
+test_cross_node_treaty_dispatch_revocation_and_aurum_iv_firewall (test_mercatus_federation.TestMercatusFederation.test_cross_node_treaty_dispatch_revocation_and_aurum_iv_firewall) ... ok
+test_passport_ed25519_issue_verify_replay_revoke_rotate_and_no_secrets (test_mercatus_federation.TestMercatusFederation.test_passport_ed25519_issue_verify_replay_revoke_rotate_and_no_secrets) ... ok
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.002s
+
+OK

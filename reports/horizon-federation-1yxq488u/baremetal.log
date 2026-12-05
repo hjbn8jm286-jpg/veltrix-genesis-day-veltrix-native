@@ -1,0 +1,113 @@
+    Checking typenum v1.20.1
+    Checking cmov v0.5.4
+    Checking cpufeatures v0.3.1
+    Checking rand_core v0.10.1
+    Checking cfg-if v1.0.5
+   Compiling libc v0.2.191
+    Checking cpubits v0.1.1
+    Checking subtle v2.6.1
+   Compiling libcrux-intrinsics v0.0.10
+    Checking zeroize v1.9.2
+   Compiling curve25519-dalek v5.1.0
+    Checking libcrux-secrets v0.0.8
+   Compiling libcrux-sha3 v0.0.12
+    Checking signature v3.0.0
+    Checking log v0.4.35
+    Checking libcrux-platform v0.0.4
+    Checking rand v0.10.4
+    Checking ed25519 v3.0.0
+    Checking veltrix-abi v0.0.5 (/Users/dangzihao/Veltrix-Horizon-Continue/Veltrix-Native/crates/abi)
+    Checking base64ct v1.8.3
+    Checking ctutils v0.4.8
+    Checking libcrux-traits v0.0.10
+    Checking hpke-rs-crypto v0.8.0
+    Checking hpke-rs v0.8.1
+    Checking hybrid-array v0.4.15
+    Checking crypto-common v0.2.2
+    Checking block-buffer v0.12.1
+    Checking inout v0.2.6
+    Checking digest v0.11.3
+    Checking cipher v0.5.2
+    Checking universal-hash v0.6.1
+    Checking aead v0.6.1
+    Checking polyval v0.7.3
+    Checking poly1305 v0.9.1
+    Checking hmac v0.13.0
+    Checking sha2 v0.11.3
+    Checking ghash v0.6.0
+    Checking aes v0.9.4
+    Checking chacha20 v0.10.2
+    Checking ctr v0.10.1
+    Checking hkdf v0.13.0
+    Checking chacha20poly1305 v0.11.0
+    Checking aes-gcm v0.11.1
+    Checking x25519-dalek v3.0.0
+    Checking ed25519-dalek v3.0.0
+    Checking veltrix-federation-sdk v0.0.5 (/Users/dangzihao/Veltrix-Horizon-Continue/Veltrix-Native/crates/federation-sdk)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.67s
+    Checking zeroize v1.9.2
+    Checking digest v0.11.3
+    Checking sha2 v0.11.3
+    Checking curve25519-dalek v5.1.0
+    Checking ed25519-dalek v3.0.0
+    Checking veltrix-federation-sdk v0.0.5 (/Users/dangzihao/Veltrix-Horizon-Continue/Veltrix-Native/crates/federation-sdk)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.46s
+    Checking subtle v2.6.1
+    Checking const-oid v0.10.3
+   Compiling autocfg v1.5.1
+    Checking base16ct v1.0.0
+    Checking untrusted v0.9.0
+   Compiling rustls v0.23.48
+    Checking foldhash v0.1.5
+    Checking rustls-pki-types v1.16.0
+    Checking veltrix-abi v0.0.5 (/Users/dangzihao/Veltrix-Horizon-Continue/Veltrix-Native/crates/abi)
+   Compiling veltrix-tls v0.0.5 (/Users/dangzihao/Veltrix-Horizon-Continue/Veltrix-Native/crates/tls)
+    Checking once_cell v1.21.4
+    Checking hybrid-array v0.4.15
+    Checking ctutils v0.4.8
+    Checking der v0.8.3
+    Checking ff v0.14.0
+    Checking hashbrown v0.15.5
+    Checking group v0.14.0
+    Checking libveltrix v0.0.5 (/Users/dangzihao/Veltrix-Horizon-Continue/Veltrix-Native/userspace/libveltrix)
+    Checking hpke-rs v0.8.1
+    Checking rustls-webpki v0.103.17
+   Compiling num-traits v0.2.19
+    Checking crypto-common v0.2.2
+    Checking block-buffer v0.12.1
+    Checking inout v0.2.6
+    Checking spki v0.8.1
+    Checking sec1 v0.8.1
+    Checking pkcs8 v0.11.0
+    Checking digest v0.11.3
+    Checking universal-hash v0.6.1
+    Checking cipher v0.5.2
+    Checking aead v0.6.1
+    Checking crypto-bigint v0.7.11
+    Checking polyval v0.7.3
+    Checking poly1305 v0.9.1
+    Checking hmac v0.13.0
+    Checking signature v3.0.0
+    Checking sha2 v0.11.3
+    Checking curve25519-dalek v5.1.0
+    Checking ghash v0.6.0
+    Checking ctr v0.10.1
+    Checking aes v0.9.4
+    Checking chacha20 v0.10.2
+    Checking ed25519 v3.0.0
+    Checking hkdf v0.13.0
+    Checking chacha20poly1305 v0.11.0
+    Checking aes-gcm v0.11.1
+    Checking x25519-dalek v3.0.0
+    Checking ed25519-dalek v3.0.0
+    Checking veltrix-federation-sdk v0.0.5 (/Users/dangzihao/Veltrix-Horizon-Continue/Veltrix-Native/crates/federation-sdk)
+    Checking elliptic-curve v0.14.3
+    Checking primefield v0.14.0
+    Checking rfc6979 v0.6.0
+    Checking wnaf v0.14.1
+    Checking ecdsa v0.17.0
+    Checking primeorder v0.14.0
+    Checking p256 v0.14.0
+    Checking libveltrix-tls v0.0.5 (/Users/dangzihao/Veltrix-Horizon-Continue/Veltrix-Native/userspace/libveltrix_tls)
+    Checking libveltrix-fed v0.0.5 (/Users/dangzihao/Veltrix-Horizon-Continue/Veltrix-Native/userspace/libveltrix_fed)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.35s

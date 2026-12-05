@@ -1,0 +1,4 @@
+Optional diagnostic added; verified all 61 original entries have identical paths, flags and payloads
+Diagnostic bootfs sha256=30cc6d3022d73c7f124c37d9f3b896b006c7a88cc7b6437323a993c15d77abcc
+PASS qemu_el0_with_rng (with_rng=True)
+PASS qemu_el0_no_rng_failclosed (with_rng=False)

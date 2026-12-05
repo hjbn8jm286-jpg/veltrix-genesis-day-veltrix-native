@@ -1,0 +1,25 @@
+{
+  "passed": true,
+  "bootfs_sha256": "72b6672fbd2eb4bbae9405d494b07bf15238efa422fa0bc7f64ce2913faf9714",
+  "kernel_sha256": "0879c3e5a587ef1285978f4a52b8e95bc50ba1b421e55ec3bdbe42aa928fe983",
+  "screens": [
+    "author-after-login.png",
+    "author-draft-after-send.png",
+    "delivered-list.png",
+    "delivered-open.png",
+    "login-readerFalse.png",
+    "login-readerTrue.png",
+    "login-writerFalse.png",
+    "login-writerTrue.png",
+    "recipient-drafts.png",
+    "recipient-inbox.png",
+    "reopened.png",
+    "resaved.png",
+    "saved.png",
+    "sent.png",
+    "user-readerFalse.png",
+    "user-readerTrue.png",
+    "user-writerFalse.png",
+    "user-writerTrue.png"
+  ]
+}

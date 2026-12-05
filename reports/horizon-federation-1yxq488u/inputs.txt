@@ -1,0 +1,22 @@
+work=/tmp/hzfed-2gjn3czu
+Native=edab21de68cb2ad244f6d96d8a027ee04967dcca
+Federation=90d0031893b92e1d5b102a0b7a16680aa6b2e938
+cdf9cfe192cef84925ccc47b1df646df8c44f5d67183b0093844c159bc3f6154  esp/EFI/BOOT/BOOTAA64.EFI
+214921572c55e146f2d7b436dc94605217a802cee0d994d53d636a441d6ba649  scripts/test_phase61_federation_e2e.py
+a1a71474cd818632b8e660b1f88e05de477f042745d3c749f62067a6d7b287bf  target/disks/bootfs.img
+78825361940db6849c231468abb46429e771496d71d91022981510de8b7a9b7d  vmail_gui_attachment.rs
+02acce54181dd1bcb9e038439a6b2ee20e6a50f87d538eaa030f4a6add62b6c3  vmail_attachment.rs
+5a102fab0ec781257e27b98aa8e75844c639e5ab0190d7725f6f162f8acf4884  hpke_interop
+b17c1eb83215ccd280fb2a37ab12688e4fff2702c2288a049a5a3b505f13b714  vault-sidecar
+1e8ce8b078b184b3f28d7448d7d6b36f653b4a9e7987b01aff6fffa4e01f0928  nats-server
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+Python 3.13.18
+OpenSSL 3.5.10 1 Dec 2026 (Library: OpenSSL 3.5.10 1 Dec 2026)
+12282ba60fe0d02301083fb18926c6f5097bd401f7bdd46b19c1a906c67e7b17  scripts/test_phase7_global_mail_e2e.py
+MERCATUS tracked base da8faedc983d673bb8d16b9f4153e42c3036efef
+cd0673a731c76b1cfcd1a72d6f9d3dd9b4f8bdbcc9e52e08be973bd765cca571  MERCATUS-worktree/identity/veltrix_identity/agent_passport.py
+5727a3e6c4c95d05e61702e2bb7ff86e6823c849885293a2984332886d5d6bce  MERCATUS-worktree/treaty/veltrix_treaty/mercatus_federation.py
+6735a943bbe797e891594233ea0545d44d1c2f45126bdf79e86a6eb80fc84bde  MERCATUS-worktree/tests/test_mercatus_federation.py
+Tested Phase 7 readiness fix: b92557d5aff93f682515ac40f5a562784eb515fb35915689302765ed3a826764  scripts/test_phase7_global_mail_e2e.py
+Completed 2026-12-05T13:03:59.097363+08:00

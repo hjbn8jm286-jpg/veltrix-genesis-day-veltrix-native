@@ -1,0 +1,124 @@
+{
+  "aikido-result": {
+    "status": "scanned",
+    "scanned_files": 7,
+    "issues": [
+      {
+        "issue_file": "userspace/apps/src/svc_net_nf.rs",
+        "issue_start_line": 299,
+        "issue_rule_id": "AIK_Rust-unsafe-size-operations",
+        "issue_severity": 45
+      }
+    ]
+  },
+  "aikido-rescan": {
+    "status": "scanned",
+    "scanned_files": 16,
+    "issues": [
+      {
+        "issue_file": "scripts/test_horizon_e2e.py",
+        "issue_start_line": 157,
+        "issue_rule_id": "AIK_py_LFI",
+        "issue_severity": 1
+      },
+      {
+        "issue_file": "userspace/libveltrix/src/lib.rs",
+        "issue_start_line": 2235,
+        "issue_rule_id": "AIK_Rust-unsafe-bounds",
+        "issue_severity": 40
+      }
+    ]
+  },
+  "aikido-integrated": {
+    "status": "error",
+    "reason": "Scan failed: A timeout occured trying to connect to Aikido. Are there any mechanisms that could interfere with the connection (firewall, VPN,...)?"
+  },
+  "aikido-net": {
+    "status": "error",
+    "reason": "Scan failed: A timeout occured trying to connect to Aikido. Are there any mechanisms that could interfere with the connection (firewall, VPN,...)?"
+  },
+  "aikido-window": {
+    "status": "error",
+    "reason": "Scan failed: A timeout occured trying to connect to Aikido. Are there any mechanisms that could interfere with the connection (firewall, VPN,...)?"
+  },
+  "aikido-ledger": {
+    "status": "error",
+    "reason": "Scan failed: A timeout occured trying to connect to Aikido. Are there any mechanisms that could interfere with the connection (firewall, VPN,...)?"
+  },
+  "aikido-after-fixes": {
+    "status": "scanned",
+    "scanned_files": 7,
+    "issues": [
+      {
+        "issue_file": "scripts/test_horizon_e2e.py",
+        "issue_start_line": 161,
+        "issue_rule_id": "AIK_py_LFI",
+        "issue_severity": 1
+      },
+      {
+        "issue_file": "userspace/apps/src/u_vmail_gui.rs",
+        "issue_start_line": 419,
+        "issue_rule_id": "AIK_Rust-unsafe-bounds",
+        "issue_severity": 40
+      },
+      {
+        "issue_file": "userspace/apps/src/u_vmail_gui.rs",
+        "issue_start_line": 658,
+        "issue_rule_id": "AIK_Rust-unsafe-bounds",
+        "issue_severity": 40
+      },
+      {
+        "issue_file": "userspace/apps/src/v_desktop.rs",
+        "issue_start_line": 791,
+        "issue_rule_id": "AIK_Rust-unsafe-bounds",
+        "issue_severity": 40
+      },
+      {
+        "issue_file": "userspace/apps/src/v_desktop.rs",
+        "issue_start_line": 860,
+        "issue_rule_id": "AIK_Rust-unsafe-bounds",
+        "issue_severity": 40
+      },
+      {
+        "issue_file": "userspace/apps/src/v_desktop.rs",
+        "issue_start_line": 1131,
+        "issue_rule_id": "AIK_Rust-unsafe-bounds",
+        "issue_severity": 40
+      },
+      {
+        "issue_file": "userspace/apps/src/v_desktop.rs",
+        "issue_start_line": 1161,
+        "issue_rule_id": "AIK_Rust-unsafe-bounds",
+        "issue_severity": 40
+      },
+      {
+        "issue_file": "userspace/apps/src/v_desktop.rs",
+        "issue_start_line": 1242,
+        "issue_rule_id": "AIK_Rust-unsafe-bounds",
+        "issue_severity": 40
+      },
+      {
+        "issue_file": "userspace/apps/src/v_desktop.rs",
+        "issue_start_line": 1246,
+        "issue_rule_id": "AIK_Rust-unsafe-bounds",
+        "issue_severity": 40
+      },
+      {
+        "issue_file": "userspace/apps/src/v_desktop.rs",
+        "issue_start_line": 2128,
+        "issue_rule_id": "AIK_Rust-unsafe-bounds",
+        "issue_severity": 40
+      },
+      {
+        "issue_file": "userspace/apps/src/v_desktop.rs",
+        "issue_start_line": 2475,
+        "issue_rule_id": "AIK_Rust-unsafe-bounds",
+        "issue_severity": 40
+      }
+    ]
+  },
+  "aikido-copy-bounds": {
+    "status": "error",
+    "reason": "Scan failed: A timeout occured trying to connect to Aikido. Are there any mechanisms that could interfere with the connection (firewall, VPN,...)?"
+  }
+}

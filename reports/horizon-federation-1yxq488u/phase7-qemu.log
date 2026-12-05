@@ -1,0 +1,37 @@
+PASS Node B registers Bob Identity
+PASS Node B Vault stores Bob X25519 pk
+PASS Node A Treaty bootstrap
+PASS Node B Treaty bootstrap
+PASS Bilateral Treaty active
+PASS Register alpha.veltrix.test mail domain
+PASS Register beta.veltrix.test mail domain
+PASS Create alice@alpha.veltrix.test
+PASS Create bob@beta.veltrix.test (Federation bound)
+PASS Create carol@beta.veltrix.test (standard email only)
+PASS VM1 reaches v_shell + svc_federation online
+PASS VM1 net cfg applied (out='net cfg 10.0.2.15 10.0.2.2 255.255.255.0\r\n[net] cfg applied\r\nveltrix> '
+PASS vmail fed config verifies TLS 1.3 gateway
+PASS vmail fed bind succeeds with VOS EL0 keys
+PASS vmail mail bind succeeds with password check + Vault pubkey
+PASS Route to carol@beta.veltrix.test selects STANDARD TLS
+PASS Route to bob@beta.veltrix.test selects FEDERATION HPKE E2EE
+PASS vmail mail send-mls returns honest E_NOSYS
+PASS VOS sends Standard Email cleanly
+PASS Carol receives VOS email via imaplib STARTTLS with SPF/DKIM/DMARC=pass
+PASS JMAP /.well-known/jmap session discovery succeeds ({'capabilities': {'urn:ietf:params:jmap:core': {'maxSizeUpload': 10485760, 'maxConcurrentUpload': 4, 'maxSizeRequest': 10485760, 'maxConcurrentRequests': 8, 'maxCallsInRequest': 16, 'maxObjectsInGet': 500, 'maxObjectsInSet': 500, 'collationAlgorithms': ['i;ascii-casemap', 'i;unicode-casemap']}, 'urn:ietf:params:jmap:mail': {'maxMailboxesPerEmail': 1, 'maxMailboxDepth': 10, 'maxSizeMailboxName': 128, 'maxSizeAttachmentsPerEmail': 10485760, 'emailQuerySortOptions': ['receivedAt', 'from', 'subject', 'size'], 'mayCreateTopLevelMailbox': True}, 'urn:ietf:params:jmap:submission': {'maxDelayedSend': 0, 'submissionExtensions': {}}, 'urn:veltrix:params:jmap:federation': {'identityId': None, 'routingPolicy': 'auto', 'supportedSecurityLevels': ['STANDARD TLS', 'FEDERATION HPKE E2EE'], 'mlsStatus': 'UNAVAILABLE (E_NOSYS)'}}, 'accounts': {'macc-72083385-5851-4c6d-827f-fb0313e1229e': {'name': 'carol@beta.veltrix.test', 'isPersonal': True, 'isReadOnly': False, 'accountCapabilities': {'urn:ietf:params:jmap:core': {}, 'urn:ietf:params:jmap:mail': {}, 'urn:ietf:params:jmap:submission': {}, 'urn:veltrix:params:jmap:federation': {}}}}, 'primaryAccounts': {'urn:ietf:params:jmap:core': 'macc-72083385-5851-4c6d-827f-fb0313e1229e', 'urn:ietf:params:jmap:mail': 'macc-72083385-5851-4c6d-827f-fb0313e1229e', 'urn:ietf:params:jmap:submission': 'macc-72083385-5851-4c6d-827f-fb0313e1229e', 'urn:veltrix:params:jmap:federation': 'macc-72083385-5851-4c6d-827f-fb0313e1229e'}, 'username': 'carol@beta.veltrix.test', 'apiUrl': '/v1/mail/jmap', 'downloadUrl': '/v1/mail/jmap/download/{accountId}/{blobId}/{name}', 'uploadUrl': '/v1/mail/jmap/upload/{accountId}', 'eventSourceUrl': '/v1/mail/jmap/eventsource', 'state': 'm3'})
+PASS JMAP Email/query+get finds VOS email for Carol ({'methodResponses': [['Email/query', {'accountId': 'macc-72083385-5851-4c6d-827f-fb0313e1229e', 'queryState': 'm3', 'canCalculateChanges': False, 'position': 0, 'ids': ['mmsg-2ba4dfea-a206-4621-a31b-a18e3463a57b'], 'total': 1}, 'q0'], ['Email/get', {'accountId': 'macc-72083385-5851-4c6d-827f-fb0313e1229e', 'state': 'm3', 'list': [{'id': 'mmsg-2ba4dfea-a206-4621-a31b-a18e3463a57b', 'blobId': 'blob-6b1550535d5735cd567c-0fa83dfe', 'threadId': 'thr-a96e2160-7346-4ed0-9771-939a3e282e7a', 'mailboxIds': {'mbox-f8a323bc-30ac-4a2b-9fac-776ab7a6955b': True}, 'keywords': {'$seen': True}, 'size': 1148, 'receivedAt': '2026-12-05T05:02:05.663645+00:00', 'messageId': ['<179644692561.21411.17398563516469192468@alpha.veltrix.test>'], 'from': [{'email': 'alice@alpha.veltrix.test'}], 'to': [{'email': 'carol@beta.veltrix.test'}], 'cc': [], 'subject': 'GlobalStdSubj', 'preview': 'VOS_GLOBAL_STD_SMTP_9101', 'hasAttachment': False, 'attachments': [], 'bodyValues': {'text': {'value': 'VOS_GLOBAL_STD_SMTP_9101\r\n'}}, 'textBody': [{'partId': 'text', 'type': 'text/plain'}], 'veltrixSecurityLevel': 'STANDARD TLS', 'veltrixTransport': 'smtps/starttls', 'veltrixAuthResults': {'spf': {'result': 'pass', 'explanation': 'sender SPF authorized', 'domain': 'alpha.veltrix.test'}, 'dkim': {'result': 'pass', 'domain': 'alpha.veltrix.test', 'selector': 'v1', 'algorithm': 'rsa-sha256'}, 'dmarc': {'result': 'pass', 'policy': 'quarantine', 'adkim': 'r', 'aspf': 'r', 'dkim_aligned': True, 'spf_aligned': True}, 'authentication_results_header': 'Authentication-Results: mail.beta.veltrix.test; spf=pass smtp.helo=mail.alpha.veltrix.test smtp.mailfrom=alice@alpha.veltrix.test; dkim=pass header.d=alpha.veltrix.test header.s=v1; dmarc=pass header.from=alpha.veltrix.test'}, 'veltrixHpkeEnvelope': None}], 'notFound': []}, 'g0']], 'sessionState': 'm3', 'createdIds': {}})
+PASS VOS sends FEDERATION HPKE E2EE mail across Treaty
+PASS Zero HPKE plaintext in Node A / Node B SQLite DBs (leaks=[])
+PASS Bob unified INBOX has HPKE E2EE mail
+PASS Bob vault-sidecar decrypts VOS HPKE mail
+PASS Node A receives Carol external SMTP STARTTLS email
+PASS Bob sends HPKE reply via /v1/mail/send
+PASS VOS unified inbox shows [STANDARD TLS] + [FEDERATION HPKE E2EE] decrypted
+PASS VOS FTS5 mail search finds Carol email
+PASS Extracted HPKE msg_id from VOS inbox
+PASS VOS read standard email shows Security: [STANDARD TLS] & spf/dkim/dmarc=pass
+PASS VOS read HPKE email decrypts locally & labels [FEDERATION HPKE E2EE]
+PASS svc_federation stats shows bound mail & zero mail password persistence
+PASS Zero SHM leak in VOS
+PASS dmesg audit contains vmail_global_bound without secrets
+ALL PHASE 7 VOS GLOBAL MAIL E2E CHECKS PASSED (36/36)
