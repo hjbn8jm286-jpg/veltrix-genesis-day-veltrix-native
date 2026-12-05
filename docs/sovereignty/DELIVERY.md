@@ -79,7 +79,7 @@ Still not passed, and not counted as passed:
 
 - Service-crash recovery. The shell cannot kill a managed service, so that fault was not induced.
 - PID reuse, concurrent domain edits, and install power-loss.
-- A two-hour run of a final unified image. `scripts/soak_sovereignty.py` exercises the current sovereignty image only. It is not a release image and does not include the uncommitted MERCATUS tree.
+- A two-hour run of a final unified image. The current sovereignty image answered `echo` and `domain list` for 118 samples across 7178 seconds (`reports/sovereignty-soak.txt`, SHA-256 `f0658c360a46e5f7168ba9b1eff92e9d867db7f75e130f57c510fe8c58131cb7`). QEMU host RSS started near 768 MiB and later fell to about 34 MiB while the guest kept answering. Guest memory counters were not sampled. This image does not include the uncommitted MERCATUS tree.
 - iOS, Android, and Windows federation SDKs.
 - `production_clearance` stays false. Status stays `native-component`. No version tag was created.
 
