@@ -83,13 +83,13 @@ Ran on the next image:
 - Two `u_domain_racer` processes spent the same parent budget of 1. One returned `RACE_OK`, the other `RACE_NOSPC`, and the parent kept one child (`7cc98635defd98242830837e521d1a3d`).
 - Pid 22 was given to the next process after its holder exited. That process's domain create was denied, so the holder's grant did not survive. Federation now drops grants for dead pids at the start of every call.
 - Signed package upgrade was cut after disk write 374, while the journal and the new resource were on the virtual disk. The next cold boot restored the previous release and the user file. Inode exhaustion and a 153600-byte-free sector exhaustion also kept the old package. Evidence `reports/sovereignty-power-loss.txt`, SHA-256 `4353848451947ef7969f8000a160f3b5c044ce6b491160dec8c4d8905711dd6d`.
+- The image that contains `/bin/u_vtx_mercatus` answered `echo soak-alive` and `domain list` for 118 samples across 7171 seconds. Every sample was alive. QEMU host RSS started at 719824 KiB and later stayed near 11 MiB. Guest memory counters were not sampled. Evidence `reports/sovereignty-soak-unified.txt`, SHA-256 `1a63a6304ac32740ce3aa9b5b6ffe7b7ef43382e19ba35da089ced8707cde669`. The earlier 7178-second log remains the previous image. `production_clearance=false` and `live_market=0`.
 
 Still not passed, and not counted as passed:
 
 - Windows 11 in Parallels is running and reports `10.211.55.3`, with guest tools installed. TCP/22 is closed. `prlctl exec` is refused on this edition (`available only in Parallels Desktop for Mac Pro or Business Edition`), so the catalog check did not run inside Windows.
 - `macos-vm` `192.168.64.2` still does not accept SSH. The VirtualBuddy guests were not started.
 - iOS, Android, and Windows federation SDKs. The iOS simulator and Android emulator ran the catalog rule only.
-- A finished two-hour run of the image that contains `/bin/u_vtx_mercatus`. The earlier 118-sample, 7178-second log (`reports/sovereignty-soak.txt`, SHA-256 `f0658c360a46e5f7168ba9b1eff92e9d867db7f75e130f57c510fe8c58131cb7`) is the previous image and does not include that binary. A new soak of the Mercatus image is running and is not counted until it finishes.
 - `production_clearance` stays false. Status stays `native-component`. No version tag was created.
 
 ## Reproduce
