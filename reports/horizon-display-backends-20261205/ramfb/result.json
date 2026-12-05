@@ -1,0 +1,16 @@
+{
+  "device": "ramfb",
+  "requested": "1280x720",
+  "desktop": "1024x768",
+  "qemu_surface": "1024x768",
+  "requested_desktop_observed": false,
+  "bootfs_sha256": "39a14df1681c3dd12a309e6692f318ed2f9700744b44fee26b17e3ef8c1e6a4d",
+  "kernel_sha256": "d7be9e2c79b2a48d1f5892d4e788ee93b6b93641533bdd90fff8cf6b0e88e01e",
+  "display_log": [
+    "[gop] available=640x480",
+    "[gop] available=800x600",
+    "[gop] available=1024x768",
+    "[gop] preferred mode unavailable; using firmware fallback",
+    "[gop] res=1024x768 stride=1024 fmt=2 pa=0x000000005c7a0000 size=3145728"
+  ]
+}

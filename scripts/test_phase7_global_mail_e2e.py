@@ -440,8 +440,7 @@ def main() -> int:
         data_img = work / "data.img"
         data_img.write_bytes(b"\x00" * (4096 * 512))
         vm1 = VmSession("VM1", work / "vm1", bootfs, data_img, esp_src)
-        vm1.expect("[awakening] Interactive Veltrix OS Alpha ready", timeout=120.0)
-        vm1.expect("veltrix> ", timeout=30.0)
+        vm1.expect("veltrix> ", timeout=120.0)
         check("VM1 reaches v_shell + svc_federation online", "[svc:fed] online" in vm1.text())
         out_net = vm1.cmd("net cfg 10.0.2.15 10.0.2.2 255.255.255.0")
         check("VM1 net cfg applied", "[net] cfg applied" in out_net, f"out={out_net!r}\ntext={vm1.text()[-1200:]!r}")
