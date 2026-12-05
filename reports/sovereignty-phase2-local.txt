@@ -1,0 +1,11 @@
+QEMU local phase-2 proofs
+aurum_unbind=UNBOUND_OK
+post_unbind_send=permission denied
+personal_export_after_unbind=kept
+remote_aurum=permission denied
+vtx_live_market=0
+vtx_budget=test credit exhausted; not a supplier balance
+domain_depth=ninth level err=-15
+domain_budget=second child no space
+external_bridge=not run
+production_clearance=false

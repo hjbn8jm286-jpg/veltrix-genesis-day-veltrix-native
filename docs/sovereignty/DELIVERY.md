@@ -54,6 +54,30 @@ Chapter 70 is partial. The wire cut, reboot, remote secret denial, and host cycl
 - No central decrypt. Parent governance still does not return the child secret.
 - AURUM opcodes 40..47 are untouched. Domain opcodes are 48..56. `FED_CAP_ALL` does not include `FED_CAP_DOMAIN_CREATE`.
 
+## Phase 2 local proofs (2026-12-05, still not a release)
+
+`reports/sovereignty-phase2-local.txt`, SHA-256 `23e3f963f6dfa4914cd44fd613fe6d62b1d7903869fe86b8baab7e7329dc7af7`.
+
+Passed on the existing image, without rebuilding the domain or AURUM services:
+
+- One side unbound. The retired binding no longer sends. `aurum export` still contained the personal memory. `production_clearance=false`.
+- The other node’s `aurum dump` stayed permission denied.
+- `vtx status` reported `live_market=0`. A test budget of 1 accepted the first meter charge and rejected the next one as insufficient. That balance is a local test credit, not a supplier balance.
+- A ninth domain level returned `err=-15`. A second child that did not fit the parent budget returned no space.
+
+Not run, and not counted as passed:
+
+- Real Bridge tunnel. Ubuntu Desktop 26.04 is running under UTM, and SSH host `ubuntu` is configured at `10.211.55.5`, but the live SSH session was not approved. No file was read, no gate was closed, and no old credential was replayed.
+- Windows and the other fleet nodes.
+- Merge of the uncommitted MERCATUS ABI. That tree now changes 19 files, including `crates/abi/src/lib.rs`, and defines bot, hire, budget, and passport operations at 20..31. This branch still uses meter and budget at 17..19. The dirty tree was not overwritten and was not copied in.
+- Three separate bots, a V-Lens meeting, and a meeting Bridge.
+- Native Federation or Bridge settings UI.
+- Service-crash recovery, Bridge abort, credential replay, concurrent budget races, and PID reuse.
+- Full HORIZON end-to-end regression, 720p/1080p rerun, and the two-hour final-image run. There is no new unified image yet, so an intermediate run would not satisfy that gate.
+- macOS, Linux, Windows, iOS, and Android federation SDKs.
+
+The release gate in the phase-2 order is not met. No version tag was created.
+
 ## Reproduce
 
-`scripts/accept-sovereignty.sh` rebuilds the horizon image and runs the three QEMU proofs.
+`scripts/accept-sovereignty.sh` rebuilds the horizon image and runs the QEMU proofs, including the local phase-2 script.

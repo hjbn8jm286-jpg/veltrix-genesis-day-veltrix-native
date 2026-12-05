@@ -7,4 +7,5 @@ env -u CARGO_TARGET_DIR scripts/build.sh --features horizon
 env -u CARGO_TARGET_DIR python3 scripts/test_sovereignty_domain.py
 env -u CARGO_TARGET_DIR python3 scripts/test_sovereignty_nodes.py
 env -u CARGO_TARGET_DIR python3 scripts/test_sovereignty_aurum.py
+env -u CARGO_TARGET_DIR python3 scripts/test_sovereignty_phase2_local.py
 echo "[accept] OK"
