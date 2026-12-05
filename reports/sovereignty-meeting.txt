@@ -1,0 +1,12 @@
+three-process meeting
+meeting=3aae9fdb7bcc
+linux_pid=39501
+plugin_pid=39502
+model_pid=39503
+linux=BRIDGE_READ_OK
+plugin_sha256=db5969dca1f44de46d19276884b3efbd5ca4ed1fa2e1efa2dbcca51d88e4729e
+model=MODEL_ACK
+budgets=test credits, one action each, live_market=0
+bridge_closed=credential removed
+replay=CREDENTIAL_REJECTED
+result=PASS

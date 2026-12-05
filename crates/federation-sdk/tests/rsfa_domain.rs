@@ -2,6 +2,65 @@ use veltrix_federation_sdk::domain::{
     DomainError, DomainRegistry, Lifecycle, Visibility,
 };
 
+#[test]
+fn catalog_fixture_for_guest() {
+    let mut domains = reg();
+    let public_id = domains
+        .create(
+            "bridge-owner",
+            true,
+            None,
+            "bridge-gate",
+            Visibility::Public,
+            Lifecycle::Persistent,
+            10,
+            "gate-secret",
+            false,
+        )
+        .unwrap();
+    let private_id = domains
+        .create(
+            "bridge-owner",
+            true,
+            Some(&public_id),
+            "bridge-private",
+            Visibility::Private,
+            Lifecycle::Temporary,
+            1,
+            "hidden-secret",
+            false,
+        )
+        .unwrap();
+    let catalog = domains.public_catalog();
+    assert!(catalog.contains(&public_id));
+    assert!(!catalog.contains(&private_id));
+    assert!(!catalog.contains("hidden-secret"));
+    println!("CATALOG_BEGIN");
+    println!("{catalog}");
+    println!("CATALOG_END");
+    println!("PRIVATE={private_id}");
+}
+
+#[test]
+fn bridge_domain_for_gate() {
+    let mut domains = reg();
+    let id = domains
+        .create(
+            "bridge-owner",
+            true,
+            None,
+            "bridge-gate",
+            Visibility::Public,
+            Lifecycle::Persistent,
+            10,
+            "gate-secret",
+            false,
+        )
+        .unwrap();
+    assert_eq!(domains.parent_of(&id), None);
+    println!("BRIDGE_DOMAIN={id}");
+}
+
 fn reg() -> DomainRegistry {
     DomainRegistry::new()
 }

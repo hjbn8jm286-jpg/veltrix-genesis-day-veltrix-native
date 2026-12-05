@@ -136,6 +136,7 @@ def build_bootfs(root: Path, out_img: Path) -> None:
         "v_desktop",
         "u_vmail_gui",
         "u_vtx_gui",
+        "u_fed_gui",
         "svc_pkg",
         "u_pkg_gui",
         "u_installer",

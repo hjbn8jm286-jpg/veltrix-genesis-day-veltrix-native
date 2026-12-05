@@ -1,0 +1,8 @@
+native federation window
+domain=4d89d14edca7e812e69f55f6f34b5533
+service=veltrix.federation
+call=FED_OP_DOMAIN_DISCOVER
+diagnostics=folded
+production_clearance=false
+screenshot=reports/sovereignty-fed-gui.png
+result=PASS

@@ -163,7 +163,7 @@ def fresh_disk(name):
     return p
 
 
-def spawn_vm(tag, data_img, net_port=None, mac="52:54:00:dd:00:01", with_sound=True, *, qmp=None, block_debug=False):
+def spawn_vm(tag, data_img, net_port=None, mac="52:54:00:dd:00:01", with_sound=True, *, qmp=None, block_debug=False, display=False):
     vars_fd = os.path.join(WORK, f"vars-{tag}.fd")
     esp = os.path.join(WORK, f"esp-{tag}")
     shutil.copy(VARS, vars_fd)
@@ -181,7 +181,7 @@ def spawn_vm(tag, data_img, net_port=None, mac="52:54:00:dd:00:01", with_sound=T
         "512M",
         "-smp",
         "2",
-        "-nographic",
+        *(["-display", "none", "-device", "ramfb"] if display else ["-nographic"]),
         "-serial",
         "stdio",
         "-monitor",

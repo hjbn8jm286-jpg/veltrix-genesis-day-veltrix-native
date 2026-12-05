@@ -1,0 +1,23 @@
+real SSH bridge gate
+outer=ubuntu@192.168.64.3
+guest_name=ubuntu-desktop
+domain=bdff9014dfb4b8743faebe7f8dde1e7a
+credential_sha256=348ebbdad419583d2406866cbe4f6ca37ae94fca0d60259f0a8292cf8be98c4a
+opened_unix=1796475121
+jail=/tmp/vos-bridge-accept
+home_not_read=1
+windows_ssh=not_listening
+macos_vm_ssh=not_listening
+parallels_ubuntu_10.211.55.5=timeout
+read=true
+readonly_write_rejected=true
+unauthorized_directory_rejected=true
+unauthorized_command_rejected=true
+master_was_up=true
+master_closed=true
+old_credential_rejected=true
+write_stderr=bash: line 1: /tmp/vos-bridge-accept/readonly.txt: Permission denied
+dir_stderr=ls: cannot open directory '/root': Permission denied
+cmd_stderr=sudo: interactive authentication is required
+close_rc=0
+result=PASS

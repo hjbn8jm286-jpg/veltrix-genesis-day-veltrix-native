@@ -1,0 +1,12 @@
+public catalog interop
+host=macos aarch64 rust DomainRegistry
+guest=ubuntu-desktop 192.168.64.3 python3
+catalog=bdff9014dfb4b8743faebe7f8dde1e7a|bridge-gate
+private_omitted=026c907762593a2ba0b8053fd94678ed
+secret_in_catalog=false
+macos=CATALOG_OK rows=1
+linux=CATALOG_OK rows=1
+ios=not run
+android=not run
+windows=not run
+result=PASS

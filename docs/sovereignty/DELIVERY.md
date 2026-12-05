@@ -65,18 +65,23 @@ Passed on the existing image, without rebuilding the domain or AURUM services:
 - `vtx status` reported `live_market=0`. A test budget of 1 accepted the first meter charge and rejected the next one as insufficient. That balance is a local test credit, not a supplier balance.
 - A ninth domain level returned `err=-15`. A second child that did not fit the parent budget returned no space.
 
-Not run, and not counted as passed:
+Ran after that local proof:
 
-- Real Bridge tunnel. Ubuntu Desktop 26.04 is running under UTM, and SSH host `ubuntu` is configured at `10.211.55.5`, but the live SSH session was not approved. No file was read, no gate was closed, and no old credential was replayed.
-- Windows and the other fleet nodes.
-- Merge of the uncommitted MERCATUS ABI. That tree now changes 19 files, including `crates/abi/src/lib.rs`, and defines bot, hire, budget, and passport operations at 20..31. This branch still uses meter and budget at 17..19. The dirty tree was not overwritten and was not copied in.
-- Three separate bots, a V-Lens meeting, and a meeting Bridge.
-- Native Federation or Bridge settings UI.
-- Service-crash recovery, Bridge abort, credential replay, concurrent budget races, and PID reuse.
-- Full HORIZON end-to-end regression, 720p/1080p rerun, and the two-hour final-image run. There is no new unified image yet, so an intermediate run would not satisfy that gate.
-- macOS, Linux, Windows, iOS, and Android federation SDKs.
+- Live Bridge gate to UTM Ubuntu Desktop at `ubuntu@192.168.64.3` (`ubuntu-desktop`). The SSH config host `ubuntu` (`10.211.55.5`) timed out and was not used. Windows `10.211.55.3` and `macos-vm` `192.168.64.2` did not accept SSH. The gate read `/tmp/vos-bridge-accept/readable.txt`, and the guest rejected a write to the mode-444 file, `ls /root`, and `sudo -n true`. Closing the master and deleting the short-lived credential made the old credential replay return `CREDENTIAL_REJECTED`. Evidence `reports/sovereignty-bridge.txt`, SHA-256 `de7847c1af7155daf2d289c419673357ac11347711693cf8bf4883a3e2540497`. The inner endpoint is the host `DomainRegistry`; VOS has no SSH client, so this is not an in-guest socket.
+- Three separate processes, meeting `3aae9fdb7bcc`: Linux pid 39501 read the authorized file, plugin pid 39502 hashed those bytes, and Ollama `gpt-oss-20b:latest` pid 39503 returned `MODEL_ACK` from its own HTTP request. The credential was then removed. Evidence `reports/sovereignty-meeting.txt`, SHA-256 `0d4cbcf85778ced32a9f05527f40af6e2176cc509a093ca014faae1b79108925`. Budgets are test credits. `live_market=0`.
+- MERCATUS `vtx_suite` passed 6/6 in `~/Veltrix-Mercatus/Veltrix-Native`, including concurrent conservation and WAL recovery. Those opcodes were not copied. Their 17..19 collide with this branch's meter, budget, and resource operations. The dirty tree was not edited or committed.
+- Native Federation window `/bin/u_fed_gui` calls `FED_OP_DOMAIN_DISCOVER` and showed public domain `4d89d14edca7e812e69f55f6f34b5533|bridgegate`. Diagnostics start folded. `production_clearance=false`. Screenshot `reports/sovereignty-fed-gui.png`, SHA-256 `9806f9714ae3be9eefae84d861b92040802f1c8392a7390b96d8112a7bdeca18`.
+- The same public-catalog fixture passed on macOS and on the Ubuntu guest. The private id was absent. Evidence `reports/sovereignty-catalog-interop.txt`, SHA-256 `c21522fd579c9bdaef24628e34b609af4297efd156217de6f77b829c5f4a717e`. iOS, Android, and Windows SDKs were not run.
+- HORIZON end-to-end regression on this image: 32 passed, 0 failed. Report `reports/horizon-e2e-20261205-210200.txt`, SHA-256 `d6ab423d0e5d930abca48836945f7ba60c6f59472e576a3df60eb93289999ca9`.
+- Framebuffer check: 1280x720 and 1920x1080 matched the request. `9999x9999` fell back to 1024x768. `reports/sovereignty-display/verified.json`, SHA-256 `7f0d15d6cd1ca891e09d69c3f89b1e3d2020c2b9786c4a5f172615fa3db5ec8a`.
 
-The release gate in the phase-2 order is not met. No version tag was created.
+Still not passed, and not counted as passed:
+
+- Service-crash recovery. The shell cannot kill a managed service, so that fault was not induced.
+- PID reuse, concurrent domain edits, and install power-loss.
+- A two-hour run of a final unified image. `scripts/soak_sovereignty.py` exercises the current sovereignty image only. It is not a release image and does not include the uncommitted MERCATUS tree.
+- iOS, Android, and Windows federation SDKs.
+- `production_clearance` stays false. Status stays `native-component`. No version tag was created.
 
 ## Reproduce
 

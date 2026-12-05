@@ -1,0 +1,23 @@
+{
+  "modes": [
+    {
+      "requested": "1280x720",
+      "observed": "1280x720",
+      "fallback": false
+    },
+    {
+      "requested": "1920x1080",
+      "observed": "1920x1080",
+      "fallback": false
+    },
+    {
+      "requested": "9999x9999",
+      "observed": "1024x768",
+      "fallback": true
+    }
+  ],
+  "inputs": {
+    "bootfs.img": "bae182ada0fcc93a10d5e2d4ddeaf6f9a4c5587af8f011e82d6fcbf9f2fee38a",
+    "BOOTAA64.EFI": "f6511b83593afb65f4d4754132725fbc1ea837d33615add10ea7e17f50816020"
+  }
+}

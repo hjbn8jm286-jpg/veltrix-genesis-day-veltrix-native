@@ -226,6 +226,10 @@ name = "u_vtx_gui"
 path = "src/u_vtx_gui.rs"
 
 [[bin]]
+name = "u_fed_gui"
+path = "src/u_fed_gui.rs"
+
+[[bin]]
 name = "u_pkg_gui"
 path = "src/u_pkg_gui.rs"
 

@@ -358,6 +358,7 @@ fn cmd_app(vfs_ep: u32, init_ep: u32, arg: &[u8]) {
             print("  calc        /bin/u_ext_calc            [native-live] External EL0 Calculator\n");
             print("  vlens       /bin/u_vlens_gui           V-Lens native meeting and media window\n  vlens-probe /bin/u_vlens_entity_probe  V-Lens Entity IPC diagnostics\n");
             print("  fed         /bin/u_fed_agent           [native-live] Federation capability probe\n");
+            print("  bridge      /bin/u_fed_gui             [component] Federation and Bridge control\n");
             print("  vtx-test    /bin/u_vtx_test            [native-live] VTX Ledger integrity suite\n");
             let mut idx = 0u32;
             let mut nbuf = [0u8; 40];
@@ -389,6 +390,7 @@ fn cmd_app(vfs_ep: u32, init_ep: u32, arg: &[u8]) {
                 b"vlens" | b"u_vlens_gui" => ("/bin/u_vlens_gui", true),
                 b"vlens-probe" | b"u_vlens_entity_probe" => ("/bin/u_vlens_entity_probe", false),
                 b"fed" | b"u_fed_agent" => ("/bin/u_fed_agent", false),
+                b"bridge" | b"u_fed_gui" => ("/bin/u_fed_gui", true),
                 b"vtx-test" | b"u_vtx_test" => ("/bin/u_vtx_test", false),
                 _ => {
                     let s = core::str::from_utf8(name_b).unwrap_or("");
@@ -405,6 +407,20 @@ fn cmd_app(vfs_ep: u32, init_ep: u32, arg: &[u8]) {
                 let mut rep = IpcMsg::empty();
                 if ipc_call(init_ep, &req, &mut rep) == E_OK && rep.tag == 0 && rep.len >= 4 {
                     let pid = u32::from_le_bytes([rep.data[0], rep.data[1], rep.data[2], rep.data[3]]);
+                    if path == "/bin/u_fed_gui" {
+                        if let Some(fed_ep) = wait_for_service(FED_SVC_NAME, 2000) {
+                            let granted = fed_grant_app(
+                                fed_ep,
+                                pid,
+                                FED_CAP_ALL | FED_CAP_DOMAIN_CREATE,
+                                0,
+                            );
+                            print("[app] bridge grant=");
+                            print_i64(granted);
+                            print("\n");
+                            let _ = cap_close(fed_ep);
+                        }
+                    }
                     print("[app] launched ");
                     print(path);
                     print(" pid=");
