@@ -25,6 +25,12 @@ foundation = ["nexus"]
 awakening = ["foundation"]
 # Genesis Day 0.2.0: Native graphical desktop compositor + GUI Terminal + native flagship apps + serial recovery.
 genesis_day = ["awakening", "interactive"]
+# Horizon 0.3.0: Mature native OS, dynamic kernel memory, CJK/AA UI toolkit, native AURUM IV/V-Mail/V-Fed/V-Lens/VTX, VPK packages.
+horizon = ["genesis_day"]
+# Automated non-interactive Horizon 0.3.0 kernel stability + stress + soak verification.
+horizon_test = ["awakening"]
+# VTX Genesis 0.0.1 full on-target QEMU ARM64 acceptance suite.
+vtx_accept = ["foundation"]
 # Long-running 1-hour comprehensive stability stress loop (runs after FOUNDATION_READY).
 stability_1h = ["foundation"]
 # Interactive shell mode: skips auto-exit and leaves live V-Shell running on serial console.

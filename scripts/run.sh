@@ -18,7 +18,7 @@ if [[ ! -f "$BOOTFS" ]]; then
 fi
 if [[ ! -f "$DATAFS" ]]; then
   mkdir -p "$(dirname "$DATAFS")"
-  dd if=/dev/zero of="$DATAFS" bs=512 count=4096 status=none
+  dd if=/dev/zero of="$DATAFS" bs=512 count=32768 status=none
 fi
 
 WORKDIR="${VELTRIX_QEMU_WORKDIR:-$ROOT/target/qemu-run}"
@@ -33,6 +33,17 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
   if "$VELTRIX_QEMU" -accel help 2>/dev/null | grep -q hvf; then
     ACCEL=(-accel hvf)
   fi
+fi
+
+SOUND_ARGS=()
+if [[ "${VELTRIX_NO_SOUND:-0}" != "1" ]] && "$VELTRIX_QEMU" -device help 2>/dev/null | grep -q "virtio-sound-device"; then
+  AUD_BACKEND="${VELTRIX_AUDIO_BACKEND:-none}"
+  SOUND_ARGS=(-audiodev "${AUD_BACKEND},id=snd0" -device "virtio-sound-device,audiodev=snd0")
+fi
+
+RNG_ARGS=()
+if [[ "${VELTRIX_NO_RNG:-0}" != "1" ]] && [[ " $* " != *"virtio-rng"* ]]; then
+  RNG_ARGS=(-object rng-random,filename=/dev/urandom,id=rng0 -device virtio-rng-device,rng=rng0)
 fi
 
 exec "$VELTRIX_QEMU" \
@@ -50,4 +61,6 @@ exec "$VELTRIX_QEMU" \
   -device virtio-blk-device,drive=bootdisk \
   -drive if=none,id=datadisk,format=raw,file="$DATAFS" \
   -device virtio-blk-device,drive=datadisk \
+  "${SOUND_ARGS[@]}" \
+  "${RNG_ARGS[@]}" \
   "$@"

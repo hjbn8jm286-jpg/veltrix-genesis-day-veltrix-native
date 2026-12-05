@@ -1,0 +1,18 @@
+[package]
+name = "vos-olm"
+version = "0.3.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Veltrix OS #![no_std] Matrix Olm v3 (3DH + Double Ratchet + AES-256-CBC + HMAC-SHA256) wire-compatible with vodozemac"
+
+[dependencies]
+aes = { version = "0.9.4", default-features = false, features = ["zeroize"] }
+base64ct = { version = "1.8.3", default-features = false, features = ["alloc"] }
+cbc = { version = "0.2.1", default-features = false, features = ["alloc", "block-padding", "zeroize"] }
+ed25519-dalek = { version = "3.0.0", default-features = false, features = ["zeroize"] }
+hkdf = { version = "0.13.0", default-features = false }
+hmac = { version = "0.13.0", default-features = false, features = ["zeroize"] }
+sha2 = { version = "0.11.3", default-features = false }
+signature = { version = "3.0.0", default-features = false }
+x25519-dalek = { version = "3.0.0", default-features = false, features = ["static_secrets", "zeroize"] }
+zeroize = { version = "1.9.2", default-features = false }

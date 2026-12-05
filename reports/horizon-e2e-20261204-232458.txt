@@ -1,0 +1,1390 @@
+VELTRIX OS 0.3.0 HORIZON E2E REPORT (20261204-232458)
+Metrics: {'cold_boot_ms': 9333, 'fed_discover_ms': 392, 'olm_dual_vm_send_poll_ms': 1068, 'vfs_write_sync_ms': 514, 'warm_reboot_avg_ms': 8153, 'shell_roundtrip_10x_ms': 795}
+
+PASS Dual-VM Boot 1: VM-A & VM-B Horizon v_shell ready (boot_ms=9333)
+PASS Horizon 0.3.0 version banner verified
+PASS Federation self node IDs generated (vos-9f24019e <-> vos-160a8df8)
+PASS Dual-VM Ed25519 node discovery A->B & B->A (disc_ms=392)
+PASS Federation node revoke denies RPC & re-trust restores (vmail fed call vos-160a8df8 ping
+vmail: fed call failed: permission denied / not logged in
+veltrix>)
+PASS Federation cross-node RPC (echo + vtx_status) & private isolation (aurum/vault E_PERM)
+PASS AURUM IV Native Olm v3 init & prekey bundles
+PASS AURUM IV 1:1 unique bind & second-bind rejection (E_BUSY)
+PASS AURUM IV bilateral safety numbers match identically (8D55BDDA-2449D9EA-750E9423-AFF9C95C)
+PASS Dual-VM AURUM IV Olm v3 chat A->B encrypted & decrypted in EL0 (olm_ms=1068)
+PASS Dual-VM AURUM IV Olm v3 Private Letter B->A reply decrypted in EL0
+PASS Strict AURUM vs Public V-Mail & V-FS /data/aurum owner-PID ACL isolation
+PASS AURUM IV Memory, 1-yr Book Gate, Export & production_clearance=false
+PASS AURUM IV queues sealed Olm ciphertext offline when wire severed
+PASS V-Lens Native Media (VirtIO-Sound TX/RX, frame submit, camera_hw=0, AURUM priv gate)
+PASS VTX Native Resource Metering (integer budget/meter/resources/verify, live_market=0)
+PASS System virtual disk backup & CRC32 verify
+PASS Cold Reboot 2: VM-A & VM-B recover v_shell
+PASS Cold Reboot 2: AURUM IV V-Vault encrypted identity/binding/ratchet recovered
+PASS Cold Reboot 2: offline queued AURUM Olm msg flushed & decrypted on peer
+PASS Cold Reboot 2: VTX resource ledger persisted across reboot
+PASS L2 Wire Confidentiality: 0 plaintext AURUM chats/letters on network wire (wire_bytes=5225)
+PASS Cold Reboot 3: VM-A ready for 3x PSCI warm reboot cycle
+PASS Warm PSCI Reboot #1/3 clean recovery (ms=6815)
+PASS Warm PSCI Reboot #2/3 clean recovery (ms=8331)
+PASS Warm PSCI Reboot #3/3 clean recovery (ms=9314)
+PASS Post-reboot Virtual Disk sys restore & VFSW integrity check
+PASS Sustained stability & multi-service sanity after 3x cold + 3x warm reboots
+PASS Global Audit: 0 KERNEL PANIC / 0 FATAL across all Horizon E2E boots
+
+=== boot1_a ===
+UEFI firmware (version edk2-stable202408-prebuilt.qemu.org built at 16:28:50 on Sep 12 2024)
+ArmTrngLib could not be correctly initialized.
+Error: Image at 0005FDB6000 start failed: 00000001
+Error: Image at 0005FD6D000 start failed: Not Found
+Error: Image at 0005FCBA000 start failed: Unsupported
+Error: Image at 0005FC3F000 start failed: Not Found
+Error: Image at 0005FB65000 start failed: Aborted
+Tpm2SubmitCommand - Tcg2 - Not Found
+Tpm2GetCapabilityPcrs fail!
+Tpm2SubmitCommand - Tcg2 - Not Found
+[2J[01;01H[=3h[2J[01;01H[2J[01;01H[=3h[2J[01;01HBdsDxe: failed to load Boot0001 "UEFI Misc Device" from VenHw(837DCA9E-E874-4D82-B29A-23FE0E23D1E2,003C000A00000000): Not Found
+BdsDxe: failed to load Boot0002 "UEFI Misc Device 2" from VenHw(837DCA9E-E874-4D82-B29A-23FE0E23D1E2,003E000A00000000): Not Found
+BdsDxe: loading Boot0003 "UEFI Misc Device 3" from PciRoot(0x0)/Pci(0x1,0x0)
+ConvertPages: failed to find range 140000000 - 140076FFF
+BdsDxe: starting Boot0003 "UEFI Misc Device 3" from PciRoot(0x0)/Pci(0x1,0x0)
+========================================
+ Veltrix Kernel 0.3.0 (Horizon)
+ Arch: aarch64 | Boot: UEFI->EL1 | Design: microkernel
+========================================
+Hello, World. I am Veltrix.
+========================================
+ Veltrix Kernel 0.3.0 (Horizon)
+ Arch: aarch64 | Boot: UEFI->EL1 | Design: microkernel
+========================================
+Hello, World. I am Veltrix.
+[boot] UART online
+[gop] no UEFI GraphicsOutput protocol (headless)
+[pulse] collecting memory map + ExitBootServices
+[pulse] boot services exited
+[boot] panic handler armed
+[boot] HAL early_init complete
+[mmap] ty=7 pa=0x0000000040000000 pages=16384
+[mmap] ty=4 pa=0x0000000044000000 pages=32
+[mmap] ty=7 pa=0x0000000044020000 pages=13894
+[mmap] ty=4 pa=0x0000000047666000 pages=33
+[mmap] ty=3 pa=0x0000000047687000 pages=69
+[mmap] ty=4 pa=0x00000000476cc000 pages=2078
+[mmap] ty=3 pa=0x0000000047eea000 pages=8
+[mmap] ty=4 pa=0x0000000047ef2000 pages=257
+[mmap] ty=3 pa=0x0000000047ff3000 pages=7
+[mmap] ty=4 pa=0x0000000047ffa000 pages=6
+[mmap] ty=7 pa=0x0000000048000000 pages=83705
+[mmap] ty=1 pa=0x000000005c6f9000 pages=119
+[pulse] ram_start=0x0000000040000000 ram_end=0x0000000060000000 nreg=20
+[pmm] pages=130816 free=129285
+[exc] VBAR_EL1 installed
+[vmm] building tables
+[vmm] map devices (GIC+UART+VirtIO-MMIO)
+[vmm] map ram blocks
+[vmm] enabling MMU
+[vmm] MMU on
+[heap] coalescing slabs initialized pages=32
+[test] === Pulse selftests ===
+[test] BRK...
+[exc] SYNC ec=60 far=0x0000000000000000
+[test] BRK returned
+[test] PASS exception BRK
+[test] PASS pmm double-free detected
+[test] PASS pmm alloc/free
+[test] PASS pmm burst alloc/free n=64
+[test] PASS pmm exhaustion drained=129168
+[exc] SYNC ec=37 far=0x0000000100000000
+[test] PASS vmm data abort
+[test] PASS heap alloc/free
+[diag] post-selftest uptime_ms=0 ticks=0 timer_irq=0 irq_total=0 pmm_free=129168/130816 heap_alloc=1 heap_free=1
+[test] SELFTEST_DONE
+[sched] initialized (pid=0 kernel, tid=0 kboot)
+[nexus] IPC + Capabilities + V-SHM + ServiceRegistry initialized
+[gic] GICv3 init CPU0, timer PPI 27 enabled
+[timer] CNTFRQ=24000000 hz period=240000
+[virtio-blk] dev=0 mmio=0x0a003e00 irq=79 ver=2 sectors=40960 ro=1
+[virtio-blk] dev=1 mmio=0x0a003c00 irq=78 ver=2 sectors=32768 ro=0
+[foundation] VirtIO block devices ready count=2
+[virtio-net] dev=0 mmio=0x0a003800 irq=76 mac=52:54:00:dd:00:01
+[awakening] VirtIO network ready=1
+[virtio-input] no VirtIO-MMIO input devices attached
+[virtio-snd] online mmio=0x0a003600 irq=75 streams=2 rate=48000
+[display] VirtIO input devices=0 sound=1 rtc_unix=1796397907
+[virtio-rng] dev=0 mmio=0x0a003a00 irq=77 ver=2
+[rng] CSPRNG online hw_sources=0x0x0000000000000002 (arm64_rndr=0 virtio_rng=1)
+[pulse] IRQs enabled — timer should fire
+[boot] Genesis milestone: independent start OK
+[pulse] PULSE_READY
+[awakening] === Awakening 0.1.0 (Veltrix OS Alpha) Suite ===
+[svc:vfs] mounted VFS0 bootfs entries=61
+[svc:vfs] formatted fresh VFSW data volume sectors=32768
+[svc:vfs] online pid=1
+[v_init] starting pid=2
+[v_init] started svc_kv from /bin/svc_kv pid=3
+[svc:kv] online pid=3
+[v_init] started svc_echo from /bin/svc_echo pid=4
+[svc:echo] online pid=4
+[v_init] started svc_vmail from /bin/svc_vmail pid=5
+[svc:vmail] online pid=5 boxes=0 msgs=0 mode=LOCAL_SEALED+TREATY_HPKE net=tls_peer
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=6
+[ext:crash] intentional fault pid=6
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=6 proc=svc_crash_demo ec=36
+[v_init] restarting svc_crash_demo faulted=1 attempt=1/3
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=7
+[ext:crash] intentional fault pid=7
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=7 proc=svc_crash_demo ec=36
+[v_init] restarting svc_crash_demo faulted=1 attempt=2/3
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=8
+[ext:crash] intentional fault pid=8
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=8 proc=svc_crash_demo ec=36
+[v_init] restarting svc_crash_demo faulted=1 attempt=3/3
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=9
+[ext:crash] intentional fault pid=9
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=9 proc=svc_crash_demo ec=36
+[v_init] RESTART_CAPPED svc_crash_demo (limit=3 reached — halting restart loop)
+[v_init] started svc_vlens_entity from /bin/svc_vlens_entity pid=10
+[v_init] started svc_federation from /bin/svc_federation pid=11
+[v_init] started svc_vtx from /bin/svc_vtx pid=12
+[v_init] started svc_pkg from /bin/svc_pkg pid=13
+[svc:vtx] online env=VTX-TEST-ISOLATED live_market=false mode=FRESH_GENESIS gen=1 accounts=1 txs=0 audit=1 pid=12
+[v_init] started svc_aurum from /bin/svc_aurum pid=14
+[svc_aurum] starting EL0 service pid=14
+[svc:log] online pid=15
+[svc:pkg] online (VPK1 Ed25519+SHA256 package manager ready)
+[svc:fed] online (TLS1.3 + RFC9180 HPKE E2EE + UDP Node Discovery/RPC; MLS=E_NOSYS)
+[svc:net] online pid=16 ip=10.0.2.15 gw=10.0.2.2 nonblock=1
+[svc:net] PASS drop_bad_checksum
+[v_init] started svc_media from /bin/svc_media pid=17
+[svc_aurum] online (Olm-v3 3DH+DoubleRatchet, /data/aurum ACL, clearance=false)
+[svc_media] starting pid=17
+[svc_media] online (VirtIO-Sound + ScreenCapture RGB565 + UDP media; camera_hw=0)
+[v_init] online (external services booted, restart policy active)
+[svc:vmail-net] online tls13=1 port=7525
+[genesis] no GOP framebuffer; running serial recovery V-Shell
+[genesis] GENESIS_DAY_READY
+[horizon] HORIZON_OS_READY
+[v_shell] Veltrix Shell ready (pid=19). Type 'help' for commands.
+veltrix> version
+Veltrix OS 0.3.0 (Horizon) arch=aarch64 pid=19
+veltrix> net cfg 10.9.0.1 10.9.0.254 255.255.255.0
+[net] cfg applied
+veltrix> vmail fed nodes
+SELF|vos-9f24019e|vos.local|ed=nyQBnipfXSgZ|hpke=Ntjs2S-pHbxG|sealed_outbox=0|sealed_inbox=0
+veltrix> vmail fed discover 10.9.0.2
+NODE|vos-160a8df8|vos.local|10.9.0.2:18777|verified=1|ed=FgqN-PWmqiX1|hpke=u1fcfXLOUhxQ
+veltrix> vmail fed trust revoke vos-160a8df8
+NODE_REVOKED|vos-160a8df8
+veltrix> vmail fed call vos-160a8df8 ping
+vmail: fed call failed: permission denied / not logged in
+veltrix> vmail fed trust trust vos-160a8df8
+NODE_TRUSTED|vos-160a8df8
+veltrix> vmail fed call vos-160a8df8 echo HorizonFedRPC
+REMOTE_OK|ECHO|vos-160a8df8|HorizonFedRPC
+veltrix> vmail fed call vos-160a8df8 vtx_status
+REMOTE_OK|VTX|accounts=1|txs=0|live_market=0
+veltrix> vmail fed call vos-160a8df8 aurum dump
+vmail: fed call failed: permission denied / not logged in
+veltrix> vmail fed call vos-160a8df8 vault dump
+vmail: fed call failed: permission denied / not logged in
+veltrix> vmail fed forward aurum://hijack vos-160a8df8 chat leak
+vmail: fed forward failed: permission denied / not logged in
+veltrix> aurum init vid:alice|Alice
+ID_OK|vid:alice|Alice|iZMWjS0XdOOdDBBYEolnbVLdcZ7RQZwuXxbHZ9DzXbc|fuZqvLeqxzi4BBHhWnm6Zz5ZKzKgFnKsm9A3-42P1Xo|oecfi3_VT5PgCkcc8HsVSuqFt74di-9C7xBEYWjGUS8
+veltrix> aurum prekey
+PREKEY_OK|vid:alice|iZMWjS0XdOOdDBBYEolnbVLdcZ7RQZwuXxbHZ9DzXbc|fuZqvLeqxzi4BBHhWnm6Zz5ZKzKgFnKsm9A3-42P1Xo|oecfi3_VT5PgCkcc8HsVSuqFt74di-9C7xBEYWjGUS8|5lEqi_1j8vK7L5mELXaRKxxKd14IdhDpwuCt6BgnmRR_aqvW6lnqQz7stxVTPjDOvRJ7BifrEwbuNn-QmFj0Cg
+veltrix> aurum bind vid:bob|Bob|huy1ZwYZ4G9Fop8klFDrhBs8AJ0eKEv7cYG63Q5Eios|kjec0roDzYYgc62K07pxwXYQb4OBOcOBdvph3mijgm0|iU_zneYGUMIAp-4uOi6dL6sGXom9N7fg07XPdEoL5U4|horizon030aurumdomain01
+BOUND_OK|aurum://horizon030aurumdomain01|8D55BDDA-2449D9EA-750E9423-AFF9C95C|Alice@aurum-horizon030au.private|Bob@aurum-horizon030au.private
+veltrix> aurum bind vid:evil|Eve|huy1ZwYZ4G9Fop8klFDrhBs8AJ0eKEv7cYG63Q5Eios|kjec0roDzYYgc62K07pxwXYQb4OBOcOBdvph3mijgm0|iU_zneYGUMIAp-4uOi6dL6sGXom9N7fg07XPdEoL5U4|evildom
+vmail: aurum failed: err=-14
+veltrix> aurum fed-send vos-160a8df8|chat|AurumChatPlaintext_2026_991X
+FED_SENT|FORWARDED|node=vos-160a8df8|domain=aurum://horizon030aurumdomain01|kind=chat|crypto=Olm-v3+Fed
+veltrix> aurum fed-poll
+FED_POLL_OK|opened=1|inbox=2
+veltrix> aurum letters
+[letter#1 PEER] AurumLetterPlaintext_2026_882Y
+
+veltrix> vmail register pub_alice
+new password: 
+confirm: 
+vmail: mailbox registered: pub_alice (use 'vmail login pub_alice')
+veltrix> vmail login pub_alice
+password: [svc:vmail-net] listening tls13=1 port=7525
+
+vmail: logged in as pub_alice
+veltrix> vmail send pub_alice PublicMailSubj
+body (end with a line containing only '.', max 2048 bytes):
+Public domain body
+.
+shared passphrase (told to recipient out-of-band): 
+confirm: 
+vmail: sent id=1 to pub_alice (LOCAL_SEALED, same-machine delivery only; not sent over any network)
+veltrix> vmail search AurumLetterPlaintext_2026_882Y
+shared passphrase (text search decrypts each message locally): 
+ID     FROM        SUBJECT
+0 match(es); 0 message(s) not readable with this passphrase (case-sensitive search)
+veltrix> vmail list
+ID     SECURITY    FROM                      T_MS        SEALED_BYTES
+1      LOCAL       pub_alice   24034   35
+veltrix> cat /data/aurum/vault.bin
+cat: not found: /data/aurum/vault.bin
+veltrix> aurum mem HorizonFirstSnow|FirstSnowHorizonMemory_2026
+MEM_OK|id=1|count=1
+veltrix> aurum mems
+[MEM#1] HorizonFirstSnow :: FirstSnowHorizonMemory_2026
+
+veltrix> aurum book
+BOOK|status=LOCKED_1YR_GATE|unlocked=false|elapsed_secs=7|remaining_secs=31535993|personal_export_allowed=true|memories=1|letters=1
+veltrix> aurum compile
+vmail: aurum failed: permission denied / not logged in
+veltrix> aurum export
+=== AURUM IV PERSONAL DATA EXPORT ===
+v_id=vid:alice
+name=Alice
+bound=true
+domain=aurum://horizon030aurumdomain01
+production_clearance=false
+--- CHAT & PRIVATE LETTERS ---
+[chat#1 OUT] vid:alice: AurumChatPlaintext_2026_991X
+[letter#1 IN] vid:bob: AurumLetterPlaintext_2026_882Y
+--- MEMORIES ---
+[MEM#1] HorizonFirstSnow :: FirstSnowHorizonMemory_2026
+
+veltrix> aurum diag
+AURUM_HORIZON_DIAG
+runtime=vos-el0-native-component
+service=veltrix.aurum
+pid=14
+initialized=true
+v_id=vid:alice
+bound=true
+domain=aurum://horizon030aurumdomain01
+vmail_private_self=Alice@aurum-horizon030au.private
+safety_number=8D55BDDA-2449D9EA-750E9423-AFF9C95C
+crypto_el0=Matrix-Olm-v3-3DH-DoubleRatchet-AES256CBC-HMACSHA256+Ed25519
+olm_crate=vos-olm-0.3.0-no_std
+olm_session_id=P8DhOV/Gn5105wVW3+Jkj1Vxem/ngus77l3DaLP3SIk
+olm_otk_pool=8
+olm_ratchet_tx=1
+olm_ratchet_rx=1
+rng_source=VirtIO-RNG-failclosed
+vfs_namespace=/data/aurum/vault.bin(kernel-owner-pid-acl)
+vault_cipher=AES-256-CBC-PKCS7+HMAC-SHA256-EtM
+vault_persisted_writes=6
+net_tx=0
+net_rx=0
+auth_denies=1
+retired_domains=0
+production_clearance=false
+veltrix> aurum fed-send vos-160a8df8|chat|AurumOfflineRecover_2026_773Z
+FED_SENT|QUEUED|offline_pending=1|node=vos-160a8df8|crypto=Olm-v3+Fed
+veltrix> media status
+media: sound_hw=1 rate=48000 ch=2 wm=0 aurum_private=0 denies=0 tx_bytes=0 rx_bytes=0 frames=0 camera_hw=0
+veltrix> media perm 1
+media: perm updated
+veltrix> media tone 440 40
+media: tone played ok bytes=7680
+veltrix> media mic
+media: mic rx_bytes=1024 rms=0
+veltrix> media submit
+media: frame submitted seq=1 bytes=28800
+veltrix> media perm 1 1
+media: perm updated
+veltrix> media status
+media: sound_hw=1 rate=48000 ch=2 wm=0 aurum_private=1 denies=0 tx_bytes=7680 rx_bytes=1024 frames=1 camera_hw=0
+veltrix> media perm 0 1
+media: perm updated
+veltrix> app launch vlens
+[vlens-entity-probe] PASS hello/caps/register/unimplemented-fail-closed/stop-denied
+[v_shell] ran /bin/u_vlens_entity_probe pid=20 exit=0 faulted=0
+veltrix> vtx status
+vtx: version=0.0.1 env=VTX-TEST-ISOLATED live_market=0 accounts=1 assets=0 wallets=0 txs=0 audit_seq=1 snap_gen=1
+veltrix> vtx budget sdk_demo 5000
+vtx: budget set acct=sdk_demo limit=5000 avail=5000 spent=0
+veltrix> vtx meter sdk_demo 120 256 64 128 2 1
+vtx: meter acct=sdk_demo cost=25 spent=25 avail=4975 ai=2 task=1
+veltrix> vtx resources sdk_demo
+vtx: resources acct=sdk_demo limit=5000 spent=25 avail=4975 cpu=120 mem_k=256 disk_k=64 net_k=128 ai=2
+veltrix> vtx verify
+vtx: VERIFY OK txs=0 circ=0 reconciled=1 audit_records=1 tail=569a43800a077448
+veltrix> sys init
+[sys] virtual disk /data layout initialized
+veltrix> sys backup
+[sys] snapshot saved OK
+veltrix> sys verify
+[sys] snapshot CRC32 VERIFIED bytes=76
+veltrix> write /data/bench_tmp.txt BENCH_PAYLOAD_2026
+wrote 18 bytes to /data/bench_tmp.txt
+veltrix> sync
+sync ok
+veltrix> 
+
+=== boot1_b ===
+UEFI firmware (version edk2-stable202408-prebuilt.qemu.org built at 16:28:50 on Sep 12 2024)
+ArmTrngLib could not be correctly initialized.
+Error: Image at 0005FDB6000 start failed: 00000001
+Error: Image at 0005FD6D000 start failed: Not Found
+Error: Image at 0005FCBA000 start failed: Unsupported
+Error: Image at 0005FC3F000 start failed: Not Found
+Error: Image at 0005FB65000 start failed: Aborted
+Tpm2SubmitCommand - Tcg2 - Not Found
+Tpm2GetCapabilityPcrs fail!
+Tpm2SubmitCommand - Tcg2 - Not Found
+[2J[01;01H[=3h[2J[01;01H[2J[01;01H[=3h[2J[01;01HBdsDxe: failed to load Boot0001 "UEFI Misc Device" from VenHw(837DCA9E-E874-4D82-B29A-23FE0E23D1E2,003C000A00000000): Not Found
+BdsDxe: failed to load Boot0002 "UEFI Misc Device 2" from VenHw(837DCA9E-E874-4D82-B29A-23FE0E23D1E2,003E000A00000000): Not Found
+BdsDxe: loading Boot0003 "UEFI Misc Device 3" from PciRoot(0x0)/Pci(0x1,0x0)
+ConvertPages: failed to find range 140000000 - 140076FFF
+BdsDxe: starting Boot0003 "UEFI Misc Device 3" from PciRoot(0x0)/Pci(0x1,0x0)
+========================================
+ Veltrix Kernel 0.3.0 (Horizon)
+ Arch: aarch64 | Boot: UEFI->EL1 | Design: microkernel
+========================================
+Hello, World. I am Veltrix.
+========================================
+ Veltrix Kernel 0.3.0 (Horizon)
+ Arch: aarch64 | Boot: UEFI->EL1 | Design: microkernel
+========================================
+Hello, World. I am Veltrix.
+[boot] UART online
+[gop] no UEFI GraphicsOutput protocol (headless)
+[pulse] collecting memory map + ExitBootServices
+[pulse] boot services exited
+[boot] panic handler armed
+[boot] HAL early_init complete
+[mmap] ty=7 pa=0x0000000040000000 pages=16384
+[mmap] ty=4 pa=0x0000000044000000 pages=32
+[mmap] ty=7 pa=0x0000000044020000 pages=13894
+[mmap] ty=4 pa=0x0000000047666000 pages=33
+[mmap] ty=3 pa=0x0000000047687000 pages=69
+[mmap] ty=4 pa=0x00000000476cc000 pages=2078
+[mmap] ty=3 pa=0x0000000047eea000 pages=8
+[mmap] ty=4 pa=0x0000000047ef2000 pages=257
+[mmap] ty=3 pa=0x0000000047ff3000 pages=7
+[mmap] ty=4 pa=0x0000000047ffa000 pages=6
+[mmap] ty=7 pa=0x0000000048000000 pages=83705
+[mmap] ty=1 pa=0x000000005c6f9000 pages=119
+[pulse] ram_start=0x0000000040000000 ram_end=0x0000000060000000 nreg=20
+[pmm] pages=130816 free=129285
+[exc] VBAR_EL1 installed
+[vmm] building tables
+[vmm] map devices (GIC+UART+VirtIO-MMIO)
+[vmm] map ram blocks
+[vmm] enabling MMU
+[vmm] MMU on
+[heap] coalescing slabs initialized pages=32
+[test] === Pulse selftests ===
+[test] BRK...
+[exc] SYNC ec=60 far=0x0000000000000000
+[test] BRK returned
+[test] PASS exception BRK
+[test] PASS pmm double-free detected
+[test] PASS pmm alloc/free
+[test] PASS pmm burst alloc/free n=64
+[test] PASS pmm exhaustion drained=129168
+[exc] SYNC ec=37 far=0x0000000100000000
+[test] PASS vmm data abort
+[test] PASS heap alloc/free
+[diag] post-selftest uptime_ms=0 ticks=0 timer_irq=0 irq_total=0 pmm_free=129168/130816 heap_alloc=1 heap_free=1
+[test] SELFTEST_DONE
+[sched] initialized (pid=0 kernel, tid=0 kboot)
+[nexus] IPC + Capabilities + V-SHM + ServiceRegistry initialized
+[gic] GICv3 init CPU0, timer PPI 27 enabled
+[timer] CNTFRQ=24000000 hz period=240000
+[virtio-blk] dev=0 mmio=0x0a003e00 irq=79 ver=2 sectors=40960 ro=1
+[virtio-blk] dev=1 mmio=0x0a003c00 irq=78 ver=2 sectors=32768 ro=0
+[foundation] VirtIO block devices ready count=2
+[virtio-net] dev=0 mmio=0x0a003800 irq=76 mac=52:54:00:dd:00:02
+[awakening] VirtIO network ready=1
+[virtio-input] no VirtIO-MMIO input devices attached
+[virtio-snd] online mmio=0x0a003600 irq=75 streams=2 rate=48000
+[display] VirtIO input devices=0 sound=1 rtc_unix=1796397907
+[virtio-rng] dev=0 mmio=0x0a003a00 irq=77 ver=2
+[rng] CSPRNG online hw_sources=0x0x0000000000000002 (arm64_rndr=0 virtio_rng=1)
+[pulse] IRQs enabled — timer should fire
+[boot] Genesis milestone: independent start OK
+[pulse] PULSE_READY
+[awakening] === Awakening 0.1.0 (Veltrix OS Alpha) Suite ===
+[svc:vfs] mounted VFS0 bootfs entries=61
+[svc:vfs] formatted fresh VFSW data volume sectors=32768
+[svc:vfs] online pid=1
+[v_init] starting pid=2
+[v_init] started svc_kv from /bin/svc_kv pid=3
+[svc:kv] online pid=3
+[v_init] started svc_echo from /bin/svc_echo pid=4
+[svc:echo] online pid=4
+[v_init] started svc_vmail from /bin/svc_vmail pid=5
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=6
+[ext:crash] intentional fault pid=6
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=6 proc=svc_crash_demo ec=36
+[svc:vmail] online pid=5 boxes=0 msgs=0 mode=LOCAL_SEALED+TREATY_HPKE net=tls_peer
+[v_init] restarting svc_crash_demo faulted=1 attempt=1/3
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=7
+[ext:crash] intentional fault pid=7
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=7 proc=svc_crash_demo ec=36
+[v_init] restarting svc_crash_demo faulted=1 attempt=2/3
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=8
+[ext:crash] intentional fault pid=8
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=8 proc=svc_crash_demo ec=36
+[v_init] restarting svc_crash_demo faulted=1 attempt=3/3
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=9
+[ext:crash] intentional fault pid=9
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=9 proc=svc_crash_demo ec=36
+[v_init] RESTART_CAPPED svc_crash_demo (limit=3 reached — halting restart loop)
+[v_init] started svc_vlens_entity from /bin/svc_vlens_entity pid=10
+[v_init] started svc_federation from /bin/svc_federation pid=11
+[v_init] started svc_vtx from /bin/svc_vtx pid=12
+[v_init] started svc_pkg from /bin/svc_pkg pid=13
+[svc:vtx] online env=VTX-TEST-ISOLATED live_market=false mode=FRESH_GENESIS gen=1 accounts=1 txs=0 audit=1 pid=12
+[v_init] started svc_aurum from /bin/svc_aurum pid=14
+[svc_aurum] starting EL0 service pid=14
+[svc:log] online pid=15
+[svc:pkg] online (VPK1 Ed25519+SHA256 package manager ready)
+[svc:net] online pid=16 ip=10.0.2.15 gw=10.0.2.2 nonblock=1
+[svc:net] PASS drop_bad_checksum
+[svc:fed] online (TLS1.3 + RFC9180 HPKE E2EE + UDP Node Discovery/RPC; MLS=E_NOSYS)
+[v_init] started svc_media from /bin/svc_media pid=17
+[svc_media] starting pid=17
+[svc_media] online (VirtIO-Sound + ScreenCapture RGB565 + UDP media; camera_hw=0)
+[v_init] online (external services booted, restart policy active)
+[svc_aurum] online (Olm-v3 3DH+DoubleRatchet, /data/aurum ACL, clearance=false)
+[svc:vmail-net] online tls13=1 port=7525
+[genesis] no GOP framebuffer; running serial recovery V-Shell
+[genesis] GENESIS_DAY_READY
+[horizon] HORIZON_OS_READY
+[v_shell] Veltrix Shell ready (pid=19). Type 'help' for commands.
+veltrix> net cfg 10.9.0.2 10.9.0.254 255.255.255.0
+[net] cfg applied
+veltrix> vmail fed nodes
+SELF|vos-160a8df8|vos.local|ed=FgqN-PWmqiX1|hpke=u1fcfXLOUhxQ|sealed_outbox=0|sealed_inbox=0
+veltrix> vmail fed discover 10.9.0.1
+NODE|vos-9f24019e|vos.local|10.9.0.1:18777|verified=1|ed=nyQBnipfXSgZ|hpke=Ntjs2S-pHbxG
+veltrix> aurum init vid:bob|Bob
+ID_OK|vid:bob|Bob|huy1ZwYZ4G9Fop8klFDrhBs8AJ0eKEv7cYG63Q5Eios|kjec0roDzYYgc62K07pxwXYQb4OBOcOBdvph3mijgm0|iU_zneYGUMIAp-4uOi6dL6sGXom9N7fg07XPdEoL5U4
+veltrix> aurum prekey
+PREKEY_OK|vid:bob|huy1ZwYZ4G9Fop8klFDrhBs8AJ0eKEv7cYG63Q5Eios|kjec0roDzYYgc62K07pxwXYQb4OBOcOBdvph3mijgm0|iU_zneYGUMIAp-4uOi6dL6sGXom9N7fg07XPdEoL5U4|4q8oKXG53rAVzFdi-KHD6fPSMRQWf_6mmJ5H_uG3qLKFGhOqHUSzMI2vSoIYKvCmXIVkxpEsbPefdnV_rWGtDQ
+veltrix> aurum bind vid:alice|Alice|iZMWjS0XdOOdDBBYEolnbVLdcZ7RQZwuXxbHZ9DzXbc|fuZqvLeqxzi4BBHhWnm6Zz5ZKzKgFnKsm9A3-42P1Xo|oecfi3_VT5PgCkcc8HsVSuqFt74di-9C7xBEYWjGUS8|horizon030aurumdomain01
+BOUND_OK|aurum://horizon030aurumdomain01|8D55BDDA-2449D9EA-750E9423-AFF9C95C|Bob@aurum-horizon030au.private|Alice@aurum-horizon030au.private
+veltrix> aurum fed-poll
+FED_POLL_OK|opened=1|inbox=1
+veltrix> aurum chats
+[chat#1 PEER] AurumChatPlaintext_2026_991X
+
+veltrix> aurum fed-send vos-9f24019e|letter|AurumLetterPlaintext_2026_882Y
+FED_SENT|FORWARDED|node=vos-9f24019e|domain=aurum://horizon030aurumdomain01|kind=letter|crypto=Olm-v3+Fed
+veltrix> 
+
+=== boot2_a ===
+UEFI firmware (version edk2-stable202408-prebuilt.qemu.org built at 16:28:50 on Sep 12 2024)
+ArmTrngLib could not be correctly initialized.
+Error: Image at 0005FDB6000 start failed: 00000001
+Error: Image at 0005FD6D000 start failed: Not Found
+Error: Image at 0005FCBA000 start failed: Unsupported
+Error: Image at 0005FC3F000 start failed: Not Found
+Error: Image at 0005FB65000 start failed: Aborted
+Tpm2SubmitCommand - Tcg2 - Not Found
+Tpm2GetCapabilityPcrs fail!
+Tpm2SubmitCommand - Tcg2 - Not Found
+[2J[01;01H[=3h[2J[01;01H[2J[01;01H[=3h[2J[01;01HBdsDxe: failed to load Boot0001 "UEFI Misc Device" from VenHw(837DCA9E-E874-4D82-B29A-23FE0E23D1E2,003C000A00000000): Not Found
+BdsDxe: failed to load Boot0002 "UEFI Misc Device 2" from VenHw(837DCA9E-E874-4D82-B29A-23FE0E23D1E2,003E000A00000000): Not Found
+BdsDxe: loading Boot0003 "UEFI Misc Device 3" from PciRoot(0x0)/Pci(0x1,0x0)
+ConvertPages: failed to find range 140000000 - 140076FFF
+BdsDxe: starting Boot0003 "UEFI Misc Device 3" from PciRoot(0x0)/Pci(0x1,0x0)
+========================================
+ Veltrix Kernel 0.3.0 (Horizon)
+ Arch: aarch64 | Boot: UEFI->EL1 | Design: microkernel
+========================================
+Hello, World. I am Veltrix.
+========================================
+ Veltrix Kernel 0.3.0 (Horizon)
+ Arch: aarch64 | Boot: UEFI->EL1 | Design: microkernel
+========================================
+Hello, World. I am Veltrix.
+[boot] UART online
+[gop] no UEFI GraphicsOutput protocol (headless)
+[pulse] collecting memory map + ExitBootServices
+[pulse] boot services exited
+[boot] panic handler armed
+[boot] HAL early_init complete
+[mmap] ty=7 pa=0x0000000040000000 pages=16384
+[mmap] ty=4 pa=0x0000000044000000 pages=32
+[mmap] ty=7 pa=0x0000000044020000 pages=13894
+[mmap] ty=4 pa=0x0000000047666000 pages=33
+[mmap] ty=3 pa=0x0000000047687000 pages=69
+[mmap] ty=4 pa=0x00000000476cc000 pages=2078
+[mmap] ty=3 pa=0x0000000047eea000 pages=8
+[mmap] ty=4 pa=0x0000000047ef2000 pages=257
+[mmap] ty=3 pa=0x0000000047ff3000 pages=7
+[mmap] ty=4 pa=0x0000000047ffa000 pages=6
+[mmap] ty=7 pa=0x0000000048000000 pages=83705
+[mmap] ty=1 pa=0x000000005c6f9000 pages=119
+[pulse] ram_start=0x0000000040000000 ram_end=0x0000000060000000 nreg=20
+[pmm] pages=130816 free=129285
+[exc] VBAR_EL1 installed
+[vmm] building tables
+[vmm] map devices (GIC+UART+VirtIO-MMIO)
+[vmm] map ram blocks
+[vmm] enabling MMU
+[vmm] MMU on
+[heap] coalescing slabs initialized pages=32
+[test] === Pulse selftests ===
+[test] BRK...
+[exc] SYNC ec=60 far=0x0000000000000000
+[test] BRK returned
+[test] PASS exception BRK
+[test] PASS pmm double-free detected
+[test] PASS pmm alloc/free
+[test] PASS pmm burst alloc/free n=64
+[test] PASS pmm exhaustion drained=129168
+[exc] SYNC ec=37 far=0x0000000100000000
+[test] PASS vmm data abort
+[test] PASS heap alloc/free
+[diag] post-selftest uptime_ms=0 ticks=0 timer_irq=0 irq_total=0 pmm_free=129168/130816 heap_alloc=1 heap_free=1
+[test] SELFTEST_DONE
+[sched] initialized (pid=0 kernel, tid=0 kboot)
+[nexus] IPC + Capabilities + V-SHM + ServiceRegistry initialized
+[gic] GICv3 init CPU0, timer PPI 27 enabled
+[timer] CNTFRQ=24000000 hz period=240000
+[virtio-blk] dev=0 mmio=0x0a003e00 irq=79 ver=2 sectors=40960 ro=1
+[virtio-blk] dev=1 mmio=0x0a003c00 irq=78 ver=2 sectors=32768 ro=0
+[foundation] VirtIO block devices ready count=2
+[virtio-net] dev=0 mmio=0x0a003800 irq=76 mac=52:54:00:dd:00:01
+[awakening] VirtIO network ready=1
+[virtio-input] no VirtIO-MMIO input devices attached
+[virtio-snd] online mmio=0x0a003600 irq=75 streams=2 rate=48000
+[display] VirtIO input devices=0 sound=1 rtc_unix=1796397936
+[virtio-rng] dev=0 mmio=0x0a003a00 irq=77 ver=2
+[rng] CSPRNG online hw_sources=0x0x0000000000000002 (arm64_rndr=0 virtio_rng=1)
+[pulse] IRQs enabled — timer should fire
+[boot] Genesis milestone: independent start OK
+[pulse] PULSE_READY
+[awakening] === Awakening 0.1.0 (Veltrix OS Alpha) Suite ===
+[svc:vfs] mounted VFS0 bootfs entries=61
+[svc:vfs] mounted VFSW data volume gen=90 entries=22
+[svc:vfs] online pid=1
+[v_init] starting pid=2
+[v_init] started svc_kv from /bin/svc_kv pid=3
+[svc:kv] online pid=3
+[v_init] started svc_echo from /bin/svc_echo pid=4
+[svc:echo] online pid=4
+[v_init] started svc_vmail from /bin/svc_vmail pid=5
+[svc:vmail] online pid=5 boxes=1 msgs=1 mode=LOCAL_SEALED+TREATY_HPKE net=tls_peer
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=6
+[ext:crash] intentional fault pid=6
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=6 proc=svc_crash_demo ec=36
+[v_init] restarting svc_crash_demo faulted=1 attempt=1/3
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=7
+[ext:crash] intentional fault pid=7
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=7 proc=svc_crash_demo ec=36
+[v_init] restarting svc_crash_demo faulted=1 attempt=2/3
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=8
+[ext:crash] intentional fault pid=8
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=8 proc=svc_crash_demo ec=36
+[v_init] restarting svc_crash_demo faulted=1 attempt=3/3
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=9
+[ext:crash] intentional fault pid=9
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=9 proc=svc_crash_demo ec=36
+[v_init] RESTART_CAPPED svc_crash_demo (limit=3 reached — halting restart loop)
+[v_init] started svc_vlens_entity from /bin/svc_vlens_entity pid=10
+[v_init] started svc_federation from /bin/svc_federation pid=11
+[v_init] started svc_vtx from /bin/svc_vtx pid=12
+[svc:vtx] online env=VTX-TEST-ISOLATED live_market=false mode=RECOVERED gen=1 accounts=1 txs=0 audit=1 pid=12
+[v_init] started svc_pkg from /bin/svc_pkg pid=13
+[v_init] started svc_aurum from /bin/svc_aurum pid=14
+[svc_aurum] starting EL0 service pid=14
+[svc:log] online pid=15
+[svc:fed] online (TLS1.3 + RFC9180 HPKE E2EE + UDP Node Discovery/RPC; MLS=E_NOSYS)
+[svc:pkg] online (VPK1 Ed25519+SHA256 package manager ready)
+[svc:net] online pid=16 ip=10.0.2.15 gw=10.0.2.2 nonblock=1
+[svc:net] PASS drop_bad_checksum
+[svc_aurum] online (Olm-v3 3DH+DoubleRatchet, /data/aurum ACL, clearance=false)
+[v_init] started svc_media from /bin/svc_media pid=17
+[svc_media] starting pid=17
+[svc_media] online (VirtIO-Sound + ScreenCapture RGB565 + UDP media; camera_hw=0)
+[v_init] online (external services booted, restart policy active)
+[svc:vmail-net] online tls13=1 port=7525
+[genesis] no GOP framebuffer; running serial recovery V-Shell
+[genesis] GENESIS_DAY_READY
+[horizon] HORIZON_OS_READY
+[v_shell] Veltrix Shell ready (pid=19). Type 'help' for commands.
+veltrix> net cfg 10.9.0.1 10.9.0.254 255.255.255.0
+[net] cfg applied
+veltrix> aurum status
+aurum: init=1 bound=1 msgs=2 letters=1 mems=1 ratchet_tx=2 ratchet_rx=1 otks=8 denies=0 prod_clearance=0
+veltrix> vmail fed flush
+FLUSH|sent=0|pending=0|rejected=0|sealed_sent=1|sealed_pending=0
+veltrix> vtx resources sdk_demo
+vtx: resources acct=sdk_demo limit=5000 spent=25 avail=4975 cpu=120 mem_k=256 disk_k=64 net_k=128 ai=2
+veltrix> 
+
+=== boot2_b ===
+UEFI firmware (version edk2-stable202408-prebuilt.qemu.org built at 16:28:50 on Sep 12 2024)
+ArmTrngLib could not be correctly initialized.
+Error: Image at 0005FDB6000 start failed: 00000001
+Error: Image at 0005FD6D000 start failed: Not Found
+Error: Image at 0005FCBA000 start failed: Unsupported
+Error: Image at 0005FC3F000 start failed: Not Found
+Error: Image at 0005FB65000 start failed: Aborted
+Tpm2SubmitCommand - Tcg2 - Not Found
+Tpm2GetCapabilityPcrs fail!
+Tpm2SubmitCommand - Tcg2 - Not Found
+[2J[01;01H[=3h[2J[01;01H[2J[01;01H[=3h[2J[01;01HBdsDxe: failed to load Boot0001 "UEFI Misc Device" from VenHw(837DCA9E-E874-4D82-B29A-23FE0E23D1E2,003C000A00000000): Not Found
+BdsDxe: failed to load Boot0002 "UEFI Misc Device 2" from VenHw(837DCA9E-E874-4D82-B29A-23FE0E23D1E2,003E000A00000000): Not Found
+BdsDxe: loading Boot0003 "UEFI Misc Device 3" from PciRoot(0x0)/Pci(0x1,0x0)
+ConvertPages: failed to find range 140000000 - 140076FFF
+BdsDxe: starting Boot0003 "UEFI Misc Device 3" from PciRoot(0x0)/Pci(0x1,0x0)
+========================================
+ Veltrix Kernel 0.3.0 (Horizon)
+ Arch: aarch64 | Boot: UEFI->EL1 | Design: microkernel
+========================================
+Hello, World. I am Veltrix.
+========================================
+ Veltrix Kernel 0.3.0 (Horizon)
+ Arch: aarch64 | Boot: UEFI->EL1 | Design: microkernel
+========================================
+Hello, World. I am Veltrix.
+[boot] UART online
+[gop] no UEFI GraphicsOutput protocol (headless)
+[pulse] collecting memory map + ExitBootServices
+[pulse] boot services exited
+[boot] panic handler armed
+[boot] HAL early_init complete
+[mmap] ty=7 pa=0x0000000040000000 pages=16384
+[mmap] ty=4 pa=0x0000000044000000 pages=32
+[mmap] ty=7 pa=0x0000000044020000 pages=13894
+[mmap] ty=4 pa=0x0000000047666000 pages=33
+[mmap] ty=3 pa=0x0000000047687000 pages=69
+[mmap] ty=4 pa=0x00000000476cc000 pages=2078
+[mmap] ty=3 pa=0x0000000047eea000 pages=8
+[mmap] ty=4 pa=0x0000000047ef2000 pages=257
+[mmap] ty=3 pa=0x0000000047ff3000 pages=7
+[mmap] ty=4 pa=0x0000000047ffa000 pages=6
+[mmap] ty=7 pa=0x0000000048000000 pages=83705
+[mmap] ty=1 pa=0x000000005c6f9000 pages=119
+[pulse] ram_start=0x0000000040000000 ram_end=0x0000000060000000 nreg=20
+[pmm] pages=130816 free=129285
+[exc] VBAR_EL1 installed
+[vmm] building tables
+[vmm] map devices (GIC+UART+VirtIO-MMIO)
+[vmm] map ram blocks
+[vmm] enabling MMU
+[vmm] MMU on
+[heap] coalescing slabs initialized pages=32
+[test] === Pulse selftests ===
+[test] BRK...
+[exc] SYNC ec=60 far=0x0000000000000000
+[test] BRK returned
+[test] PASS exception BRK
+[test] PASS pmm double-free detected
+[test] PASS pmm alloc/free
+[test] PASS pmm burst alloc/free n=64
+[test] PASS pmm exhaustion drained=129168
+[exc] SYNC ec=37 far=0x0000000100000000
+[test] PASS vmm data abort
+[test] PASS heap alloc/free
+[diag] post-selftest uptime_ms=0 ticks=0 timer_irq=0 irq_total=0 pmm_free=129168/130816 heap_alloc=1 heap_free=1
+[test] SELFTEST_DONE
+[sched] initialized (pid=0 kernel, tid=0 kboot)
+[nexus] IPC + Capabilities + V-SHM + ServiceRegistry initialized
+[gic] GICv3 init CPU0, timer PPI 27 enabled
+[timer] CNTFRQ=24000000 hz period=240000
+[virtio-blk] dev=0 mmio=0x0a003e00 irq=79 ver=2 sectors=40960 ro=1
+[virtio-blk] dev=1 mmio=0x0a003c00 irq=78 ver=2 sectors=32768 ro=0
+[foundation] VirtIO block devices ready count=2
+[virtio-net] dev=0 mmio=0x0a003800 irq=76 mac=52:54:00:dd:00:02
+[awakening] VirtIO network ready=1
+[virtio-input] no VirtIO-MMIO input devices attached
+[virtio-snd] online mmio=0x0a003600 irq=75 streams=2 rate=48000
+[display] VirtIO input devices=0 sound=1 rtc_unix=1796397937
+[virtio-rng] dev=0 mmio=0x0a003a00 irq=77 ver=2
+[rng] CSPRNG online hw_sources=0x0x0000000000000002 (arm64_rndr=0 virtio_rng=1)
+[pulse] IRQs enabled — timer should fire
+[boot] Genesis milestone: independent start OK
+[pulse] PULSE_READY
+[awakening] === Awakening 0.1.0 (Veltrix OS Alpha) Suite ===
+[svc:vfs] mounted VFS0 bootfs entries=61
+[svc:vfs] mounted VFSW data volume gen=49 entries=13
+[svc:vfs] online pid=1
+[v_init] starting pid=2
+[v_init] started svc_kv from /bin/svc_kv pid=3
+[svc:kv] online pid=3
+[v_init] started svc_echo from /bin/svc_echo pid=4
+[svc:echo] online pid=4
+[v_init] started svc_vmail from /bin/svc_vmail pid=5
+[svc:vmail] online pid=5 boxes=0 msgs=0 mode=LOCAL_SEALED+TREATY_HPKE net=tls_peer
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=6
+[ext:crash] intentional fault pid=6
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=6 proc=svc_crash_demo ec=36
+[v_init] restarting svc_crash_demo faulted=1 attempt=1/3
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=7
+[ext:crash] intentional fault pid=7
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=7 proc=svc_crash_demo ec=36
+[v_init] restarting svc_crash_demo faulted=1 attempt=2/3
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=8
+[ext:crash] intentional fault pid=8
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=8 proc=svc_crash_demo ec=36
+[v_init] restarting svc_crash_demo faulted=1 attempt=3/3
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=9
+[ext:crash] intentional fault pid=9
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=9 proc=svc_crash_demo ec=36
+[v_init] RESTART_CAPPED svc_crash_demo (limit=3 reached — halting restart loop)
+[v_init] started svc_vlens_entity from /bin/svc_vlens_entity pid=10
+[v_init] started svc_federation from /bin/svc_federation pid=11
+[v_init] started svc_vtx from /bin/svc_vtx pid=12
+[svc:vtx] online env=VTX-TEST-ISOLATED live_market=false mode=RECOVERED gen=1 accounts=1 txs=0 audit=1 pid=12
+[v_init] started svc_pkg from /bin/svc_pkg pid=13
+[v_init] started svc_aurum from /bin/svc_aurum pid=14
+[svc_aurum] starting EL0 service pid=14
+[svc:log] online pid=15
+[svc:pkg] online (VPK1 Ed25519+SHA256 package manager ready)
+[svc:fed] online (TLS1.3 + RFC9180 HPKE E2EE + UDP Node Discovery/RPC; MLS=E_NOSYS)
+[svc:net] online pid=16 ip=10.0.2.15 gw=10.0.2.2 nonblock=1
+[svc:net] PASS drop_bad_checksum
+[svc_aurum] online (Olm-v3 3DH+DoubleRatchet, /data/aurum ACL, clearance=false)
+[v_init] started svc_media from /bin/svc_media pid=17
+[svc_media] starting pid=17
+[svc_media] online (VirtIO-Sound + ScreenCapture RGB565 + UDP media; camera_hw=0)
+[v_init] online (external services booted, restart policy active)
+[svc:vmail-net] online tls13=1 port=7525
+[genesis] no GOP framebuffer; running serial recovery V-Shell
+[genesis] GENESIS_DAY_READY
+[horizon] HORIZON_OS_READY
+[v_shell] Veltrix Shell ready (pid=19). Type 'help' for commands.
+veltrix> net cfg 10.9.0.2 10.9.0.254 255.255.255.0
+[net] cfg applied
+veltrix> aurum status
+aurum: init=1 bound=1 msgs=1 letters=1 mems=0 ratchet_tx=1 ratchet_rx=1 otks=7 denies=0 prod_clearance=0
+veltrix> vmail fed nodes
+SELF|vos-160a8df8|vos.local|ed=FgqN-PWmqiX1|hpke=u1fcfXLOUhxQ|sealed_outbox=0|sealed_inbox=0
+NODE|vos-9f24019e|vos.local|10.9.0.1:18777|verified=1
+veltrix> aurum fed-poll
+FED_POLL_OK|opened=1|inbox=3
+veltrix> aurum chats
+[chat#1 PEER] AurumChatPlaintext_2026_991X
+[chat#2 PEER] AurumOfflineRecover_2026_773Z
+
+veltrix> 
+
+=== boot3_a ===
+UEFI firmware (version edk2-stable202408-prebuilt.qemu.org built at 16:28:50 on Sep 12 2024)
+ArmTrngLib could not be correctly initialized.
+Error: Image at 0005FDB6000 start failed: 00000001
+Error: Image at 0005FD6D000 start failed: Not Found
+Error: Image at 0005FCBA000 start failed: Unsupported
+Error: Image at 0005FC3F000 start failed: Not Found
+Error: Image at 0005FB65000 start failed: Aborted
+Tpm2SubmitCommand - Tcg2 - Not Found
+Tpm2GetCapabilityPcrs fail!
+Tpm2SubmitCommand - Tcg2 - Not Found
+[2J[01;01H[=3h[2J[01;01H[2J[01;01H[=3h[2J[01;01HBdsDxe: failed to load Boot0001 "UEFI Misc Device" from VenHw(837DCA9E-E874-4D82-B29A-23FE0E23D1E2,003C000A00000000): Not Found
+BdsDxe: failed to load Boot0002 "UEFI Misc Device 2" from VenHw(837DCA9E-E874-4D82-B29A-23FE0E23D1E2,003E000A00000000): Not Found
+BdsDxe: loading Boot0003 "UEFI Misc Device 3" from PciRoot(0x0)/Pci(0x1,0x0)
+ConvertPages: failed to find range 140000000 - 140076FFF
+BdsDxe: starting Boot0003 "UEFI Misc Device 3" from PciRoot(0x0)/Pci(0x1,0x0)
+========================================
+ Veltrix Kernel 0.3.0 (Horizon)
+ Arch: aarch64 | Boot: UEFI->EL1 | Design: microkernel
+========================================
+Hello, World. I am Veltrix.
+========================================
+ Veltrix Kernel 0.3.0 (Horizon)
+ Arch: aarch64 | Boot: UEFI->EL1 | Design: microkernel
+========================================
+Hello, World. I am Veltrix.
+[boot] UART online
+[gop] no UEFI GraphicsOutput protocol (headless)
+[pulse] collecting memory map + ExitBootServices
+[pulse] boot services exited
+[boot] panic handler armed
+[boot] HAL early_init complete
+[mmap] ty=7 pa=0x0000000040000000 pages=16384
+[mmap] ty=4 pa=0x0000000044000000 pages=32
+[mmap] ty=7 pa=0x0000000044020000 pages=13894
+[mmap] ty=4 pa=0x0000000047666000 pages=33
+[mmap] ty=3 pa=0x0000000047687000 pages=69
+[mmap] ty=4 pa=0x00000000476cc000 pages=2078
+[mmap] ty=3 pa=0x0000000047eea000 pages=8
+[mmap] ty=4 pa=0x0000000047ef2000 pages=257
+[mmap] ty=3 pa=0x0000000047ff3000 pages=7
+[mmap] ty=4 pa=0x0000000047ffa000 pages=6
+[mmap] ty=7 pa=0x0000000048000000 pages=83705
+[mmap] ty=1 pa=0x000000005c6f9000 pages=119
+[pulse] ram_start=0x0000000040000000 ram_end=0x0000000060000000 nreg=20
+[pmm] pages=130816 free=129285
+[exc] VBAR_EL1 installed
+[vmm] building tables
+[vmm] map devices (GIC+UART+VirtIO-MMIO)
+[vmm] map ram blocks
+[vmm] enabling MMU
+[vmm] MMU on
+[heap] coalescing slabs initialized pages=32
+[test] === Pulse selftests ===
+[test] BRK...
+[exc] SYNC ec=60 far=0x0000000000000000
+[test] BRK returned
+[test] PASS exception BRK
+[test] PASS pmm double-free detected
+[test] PASS pmm alloc/free
+[test] PASS pmm burst alloc/free n=64
+[test] PASS pmm exhaustion drained=129168
+[exc] SYNC ec=37 far=0x0000000100000000
+[test] PASS vmm data abort
+[test] PASS heap alloc/free
+[diag] post-selftest uptime_ms=0 ticks=0 timer_irq=0 irq_total=0 pmm_free=129168/130816 heap_alloc=1 heap_free=1
+[test] SELFTEST_DONE
+[sched] initialized (pid=0 kernel, tid=0 kboot)
+[nexus] IPC + Capabilities + V-SHM + ServiceRegistry initialized
+[gic] GICv3 init CPU0, timer PPI 27 enabled
+[timer] CNTFRQ=24000000 hz period=240000
+[virtio-blk] dev=0 mmio=0x0a003e00 irq=79 ver=2 sectors=40960 ro=1
+[virtio-blk] dev=1 mmio=0x0a003c00 irq=78 ver=2 sectors=32768 ro=0
+[foundation] VirtIO block devices ready count=2
+[virtio-net] dev=0 mmio=0x0a003800 irq=76 mac=52:54:00:dd:00:01
+[awakening] VirtIO network ready=1
+[virtio-input] no VirtIO-MMIO input devices attached
+[virtio-snd] online mmio=0x0a003600 irq=75 streams=2 rate=48000
+[display] VirtIO input devices=0 sound=1 rtc_unix=1796397947
+[virtio-rng] dev=0 mmio=0x0a003a00 irq=77 ver=2
+[rng] CSPRNG online hw_sources=0x0x0000000000000002 (arm64_rndr=0 virtio_rng=1)
+[pulse] IRQs enabled — timer should fire
+[boot] Genesis milestone: independent start OK
+[pulse] PULSE_READY
+[awakening] === Awakening 0.1.0 (Veltrix OS Alpha) Suite ===
+[svc:vfs] mounted VFS0 bootfs entries=61
+[svc:vfs] mounted VFSW data volume gen=98 entries=22
+[svc:vfs] online pid=1
+[v_init] starting pid=2
+[v_init] started svc_kv from /bin/svc_kv pid=3
+[svc:kv] online pid=3
+[v_init] started svc_echo from /bin/svc_echo pid=4
+[svc:echo] online pid=4
+[v_init] started svc_vmail from /bin/svc_vmail pid=5
+[svc:vmail] online pid=5 boxes=1 msgs=1 mode=LOCAL_SEALED+TREATY_HPKE net=tls_peer
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=6
+[ext:crash] intentional fault pid=6
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=6 proc=svc_crash_demo ec=36
+[v_init] restarting svc_crash_demo faulted=1 attempt=1/3
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=7
+[ext:crash] intentional fault pid=7
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=7 proc=svc_crash_demo ec=36
+[v_init] restarting svc_crash_demo faulted=1 attempt=2/3
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=8
+[ext:crash] intentional fault pid=8
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=8 proc=svc_crash_demo ec=36
+[v_init] restarting svc_crash_demo faulted=1 attempt=3/3
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=9
+[ext:crash] intentional fault pid=9
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=9 proc=svc_crash_demo ec=36
+[v_init] RESTART_CAPPED svc_crash_demo (limit=3 reached — halting restart loop)
+[v_init] started svc_vlens_entity from /bin/svc_vlens_entity pid=10
+[v_init] started svc_federation from /bin/svc_federation pid=11
+[v_init] started svc_vtx from /bin/svc_vtx pid=12
+[svc:vtx] online env=VTX-TEST-ISOLATED live_market=false mode=RECOVERED gen=1 accounts=1 txs=0 audit=1 pid=12
+[v_init] started svc_pkg from /bin/svc_pkg pid=13
+[v_init] started svc_aurum from /bin/svc_aurum pid=15
+[svc:log] online pid=14
+[svc_aurum] starting EL0 service pid=15
+[svc:pkg] online (VPK1 Ed25519+SHA256 package manager ready)
+[svc:fed] online (TLS1.3 + RFC9180 HPKE E2EE + UDP Node Discovery/RPC; MLS=E_NOSYS)
+[svc:net] online pid=16 ip=10.0.2.15 gw=10.0.2.2 nonblock=1
+[svc:net] PASS drop_bad_checksum
+[svc_aurum] online (Olm-v3 3DH+DoubleRatchet, /data/aurum ACL, clearance=false)
+[v_init] started svc_media from /bin/svc_media pid=17
+[svc_media] starting pid=17
+[svc_media] online (VirtIO-Sound + ScreenCapture RGB565 + UDP media; camera_hw=0)
+[v_init] online (external services booted, restart policy active)
+[svc:vmail-net] online tls13=1 port=7525
+[genesis] no GOP framebuffer; running serial recovery V-Shell
+[genesis] GENESIS_DAY_READY
+[horizon] HORIZON_OS_READY
+[v_shell] Veltrix Shell ready (pid=19). Type 'help' for commands.
+veltrix> reboot
+[power] VFS synced; executing PSCI system reboot...
+[power] PSCI SYSTEM_RESET (hvc #0)
+UEFI firmware (version edk2-stable202408-prebuilt.qemu.org built at 16:28:50 on Sep 12 2024)
+ArmTrngLib could not be correctly initialized.
+Error: Image at 0005FDB6000 start failed: 00000001
+Error: Image at 0005FD6D000 start failed: Not Found
+Error: Image at 0005FCBA000 start failed: Unsupported
+Error: Image at 0005FC3F000 start failed: Not Found
+Error: Image at 0005FB65000 start failed: Aborted
+Tpm2SubmitCommand - Tcg2 - Not Found
+Tpm2GetCapabilityPcrs fail!
+Tpm2SubmitCommand - Tcg2 - Not Found
+[2J[01;01H[=3h[2J[01;01H[2J[01;01H[=3h[2J[01;01HBdsDxe: failed to load Boot0001 "UEFI Misc Device" from VenHw(837DCA9E-E874-4D82-B29A-23FE0E23D1E2,003C000A00000000): Not Found
+BdsDxe: failed to load Boot0002 "UEFI Misc Device 2" from VenHw(837DCA9E-E874-4D82-B29A-23FE0E23D1E2,003E000A00000000): Not Found
+BdsDxe: loading Boot0003 "UEFI Misc Device 3" from PciRoot(0x0)/Pci(0x1,0x0)
+ConvertPages: failed to find range 140000000 - 140076FFF
+BdsDxe: starting Boot0003 "UEFI Misc Device 3" from PciRoot(0x0)/Pci(0x1,0x0)
+========================================
+ Veltrix Kernel 0.3.0 (Horizon)
+ Arch: aarch64 | Boot: UEFI->EL1 | Design: microkernel
+========================================
+Hello, World. I am Veltrix.
+========================================
+ Veltrix Kernel 0.3.0 (Horizon)
+ Arch: aarch64 | Boot: UEFI->EL1 | Design: microkernel
+========================================
+Hello, World. I am Veltrix.
+[boot] UART online
+[gop] no UEFI GraphicsOutput protocol (headless)
+[pulse] collecting memory map + ExitBootServices
+[pulse] boot services exited
+[boot] panic handler armed
+[boot] HAL early_init complete
+[mmap] ty=7 pa=0x0000000040000000 pages=16384
+[mmap] ty=4 pa=0x0000000044000000 pages=32
+[mmap] ty=7 pa=0x0000000044020000 pages=13894
+[mmap] ty=4 pa=0x0000000047666000 pages=33
+[mmap] ty=3 pa=0x0000000047687000 pages=69
+[mmap] ty=4 pa=0x00000000476cc000 pages=2078
+[mmap] ty=3 pa=0x0000000047eea000 pages=8
+[mmap] ty=4 pa=0x0000000047ef2000 pages=257
+[mmap] ty=3 pa=0x0000000047ff3000 pages=7
+[mmap] ty=4 pa=0x0000000047ffa000 pages=6
+[mmap] ty=7 pa=0x0000000048000000 pages=83705
+[mmap] ty=1 pa=0x000000005c6f9000 pages=119
+[pulse] ram_start=0x0000000040000000 ram_end=0x0000000060000000 nreg=20
+[pmm] pages=130816 free=129285
+[exc] VBAR_EL1 installed
+[vmm] building tables
+[vmm] map devices (GIC+UART+VirtIO-MMIO)
+[vmm] map ram blocks
+[vmm] enabling MMU
+[vmm] MMU on
+[heap] coalescing slabs initialized pages=32
+[test] === Pulse selftests ===
+[test] BRK...
+[exc] SYNC ec=60 far=0x0000000000000000
+[test] BRK returned
+[test] PASS exception BRK
+[test] PASS pmm double-free detected
+[test] PASS pmm alloc/free
+[test] PASS pmm burst alloc/free n=64
+[test] PASS pmm exhaustion drained=129168
+[exc] SYNC ec=37 far=0x0000000100000000
+[test] PASS vmm data abort
+[test] PASS heap alloc/free
+[diag] post-selftest uptime_ms=0 ticks=0 timer_irq=0 irq_total=0 pmm_free=129168/130816 heap_alloc=1 heap_free=1
+[test] SELFTEST_DONE
+[sched] initialized (pid=0 kernel, tid=0 kboot)
+[nexus] IPC + Capabilities + V-SHM + ServiceRegistry initialized
+[gic] GICv3 init CPU0, timer PPI 27 enabled
+[timer] CNTFRQ=24000000 hz period=240000
+[virtio-blk] dev=0 mmio=0x0a003e00 irq=79 ver=2 sectors=40960 ro=1
+[virtio-blk] dev=1 mmio=0x0a003c00 irq=78 ver=2 sectors=32768 ro=0
+[foundation] VirtIO block devices ready count=2
+[virtio-net] dev=0 mmio=0x0a003800 irq=76 mac=52:54:00:dd:00:01
+[awakening] VirtIO network ready=1
+[virtio-input] no VirtIO-MMIO input devices attached
+[virtio-snd] online mmio=0x0a003600 irq=75 streams=2 rate=48000
+[display] VirtIO input devices=0 sound=1 rtc_unix=1796397953
+[virtio-rng] dev=0 mmio=0x0a003a00 irq=77 ver=2
+[rng] CSPRNG online hw_sources=0x0x0000000000000002 (arm64_rndr=0 virtio_rng=1)
+[pulse] IRQs enabled — timer should fire
+[boot] Genesis milestone: independent start OK
+[pulse] PULSE_READY
+[awakening] === Awakening 0.1.0 (Veltrix OS Alpha) Suite ===
+[svc:vfs] mounted VFS0 bootfs entries=61
+[svc:vfs] mounted VFSW data volume gen=107 entries=24
+[svc:vfs] online pid=1
+[v_init] starting pid=2
+[v_init] started svc_kv from /bin/svc_kv pid=3
+[svc:kv] online pid=3
+[v_init] started svc_echo from /bin/svc_echo pid=4
+[svc:echo] online pid=4
+[v_init] started svc_vmail from /bin/svc_vmail pid=5
+[svc:vmail] online pid=5 boxes=1 msgs=1 mode=LOCAL_SEALED+TREATY_HPKE net=tls_peer
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=6
+[ext:crash] intentional fault pid=6
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=6 proc=svc_crash_demo ec=36
+[v_init] restarting svc_crash_demo faulted=1 attempt=1/3
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=7
+[ext:crash] intentional fault pid=7
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=7 proc=svc_crash_demo ec=36
+[v_init] restarting svc_crash_demo faulted=1 attempt=2/3
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=8
+[ext:crash] intentional fault pid=8
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=8 proc=svc_crash_demo ec=36
+[v_init] restarting svc_crash_demo faulted=1 attempt=3/3
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=9
+[ext:crash] intentional fault pid=9
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=9 proc=svc_crash_demo ec=36
+[v_init] RESTART_CAPPED svc_crash_demo (limit=3 reached — halting restart loop)
+[v_init] started svc_vlens_entity from /bin/svc_vlens_entity pid=10
+[v_init] started svc_federation from /bin/svc_federation pid=11
+[v_init] started svc_vtx from /bin/svc_vtx pid=12
+[svc:vtx] online env=VTX-TEST-ISOLATED live_market=false mode=RECOVERED gen=1 accounts=1 txs=0 audit=1 pid=12
+[v_init] started svc_pkg from /bin/svc_pkg pid=13
+[v_init] started svc_aurum from /bin/svc_aurum pid=14
+[svc_aurum] starting EL0 service pid=14
+[svc:log] online pid=15
+[svc:pkg] online (VPK1 Ed25519+SHA256 package manager ready)
+[svc:fed] online (TLS1.3 + RFC9180 HPKE E2EE + UDP Node Discovery/RPC; MLS=E_NOSYS)
+[svc:net] online pid=16 ip=10.0.2.15 gw=10.0.2.2 nonblock=1
+[svc:net] PASS drop_bad_checksum
+[svc_aurum] online (Olm-v3 3DH+DoubleRatchet, /data/aurum ACL, clearance=false)
+[v_init] started svc_media from /bin/svc_media pid=17
+[svc_media] starting pid=17
+[svc_media] online (VirtIO-Sound + ScreenCapture RGB565 + UDP media; camera_hw=0)
+[v_init] online (external services booted, restart policy active)
+[svc:vmail-net] online tls13=1 port=7525
+[genesis] no GOP framebuffer; running serial recovery V-Shell
+[genesis] GENESIS_DAY_READY
+[horizon] HORIZON_OS_READY
+[v_shell] Veltrix Shell ready (pid=19). Type 'help' for commands.
+veltrix> reboot
+[power] VFS synced; executing PSCI system reboot...
+[power] PSCI SYSTEM_RESET (hvc #0)
+UEFI firmware (version edk2-stable202408-prebuilt.qemu.org built at 16:28:50 on Sep 12 2024)
+ArmTrngLib could not be correctly initialized.
+Error: Image at 0005FDB6000 start failed: 00000001
+Error: Image at 0005FD6D000 start failed: Not Found
+Error: Image at 0005FCBA000 start failed: Unsupported
+Error: Image at 0005FC3F000 start failed: Not Found
+Error: Image at 0005FB65000 start failed: Aborted
+Tpm2SubmitCommand - Tcg2 - Not Found
+Tpm2GetCapabilityPcrs fail!
+Tpm2SubmitCommand - Tcg2 - Not Found
+[2J[01;01H[=3h[2J[01;01H[2J[01;01H[=3h[2J[01;01HBdsDxe: failed to load Boot0001 "UEFI Misc Device" from VenHw(837DCA9E-E874-4D82-B29A-23FE0E23D1E2,003C000A00000000): Not Found
+BdsDxe: failed to load Boot0002 "UEFI Misc Device 2" from VenHw(837DCA9E-E874-4D82-B29A-23FE0E23D1E2,003E000A00000000): Not Found
+BdsDxe: loading Boot0003 "UEFI Misc Device 3" from PciRoot(0x0)/Pci(0x1,0x0)
+ConvertPages: failed to find range 140000000 - 140076FFF
+BdsDxe: starting Boot0003 "UEFI Misc Device 3" from PciRoot(0x0)/Pci(0x1,0x0)
+========================================
+ Veltrix Kernel 0.3.0 (Horizon)
+ Arch: aarch64 | Boot: UEFI->EL1 | Design: microkernel
+========================================
+Hello, World. I am Veltrix.
+========================================
+ Veltrix Kernel 0.3.0 (Horizon)
+ Arch: aarch64 | Boot: UEFI->EL1 | Design: microkernel
+========================================
+Hello, World. I am Veltrix.
+[boot] UART online
+[gop] no UEFI GraphicsOutput protocol (headless)
+[pulse] collecting memory map + ExitBootServices
+[pulse] boot services exited
+[boot] panic handler armed
+[boot] HAL early_init complete
+[mmap] ty=7 pa=0x0000000040000000 pages=16384
+[mmap] ty=4 pa=0x0000000044000000 pages=32
+[mmap] ty=7 pa=0x0000000044020000 pages=13894
+[mmap] ty=4 pa=0x0000000047666000 pages=33
+[mmap] ty=3 pa=0x0000000047687000 pages=69
+[mmap] ty=4 pa=0x00000000476cc000 pages=2078
+[mmap] ty=3 pa=0x0000000047eea000 pages=8
+[mmap] ty=4 pa=0x0000000047ef2000 pages=257
+[mmap] ty=3 pa=0x0000000047ff3000 pages=7
+[mmap] ty=4 pa=0x0000000047ffa000 pages=6
+[mmap] ty=7 pa=0x0000000048000000 pages=83705
+[mmap] ty=1 pa=0x000000005c6f9000 pages=119
+[pulse] ram_start=0x0000000040000000 ram_end=0x0000000060000000 nreg=20
+[pmm] pages=130816 free=129285
+[exc] VBAR_EL1 installed
+[vmm] building tables
+[vmm] map devices (GIC+UART+VirtIO-MMIO)
+[vmm] map ram blocks
+[vmm] enabling MMU
+[vmm] MMU on
+[heap] coalescing slabs initialized pages=32
+[test] === Pulse selftests ===
+[test] BRK...
+[exc] SYNC ec=60 far=0x0000000000000000
+[test] BRK returned
+[test] PASS exception BRK
+[test] PASS pmm double-free detected
+[test] PASS pmm alloc/free
+[test] PASS pmm burst alloc/free n=64
+[test] PASS pmm exhaustion drained=129168
+[exc] SYNC ec=37 far=0x0000000100000000
+[test] PASS vmm data abort
+[test] PASS heap alloc/free
+[diag] post-selftest uptime_ms=0 ticks=0 timer_irq=0 irq_total=0 pmm_free=129168/130816 heap_alloc=1 heap_free=1
+[test] SELFTEST_DONE
+[sched] initialized (pid=0 kernel, tid=0 kboot)
+[nexus] IPC + Capabilities + V-SHM + ServiceRegistry initialized
+[gic] GICv3 init CPU0, timer PPI 27 enabled
+[timer] CNTFRQ=24000000 hz period=240000
+[virtio-blk] dev=0 mmio=0x0a003e00 irq=79 ver=2 sectors=40960 ro=1
+[virtio-blk] dev=1 mmio=0x0a003c00 irq=78 ver=2 sectors=32768 ro=0
+[foundation] VirtIO block devices ready count=2
+[virtio-net] dev=0 mmio=0x0a003800 irq=76 mac=52:54:00:dd:00:01
+[awakening] VirtIO network ready=1
+[virtio-input] no VirtIO-MMIO input devices attached
+[virtio-snd] online mmio=0x0a003600 irq=75 streams=2 rate=48000
+[display] VirtIO input devices=0 sound=1 rtc_unix=1796397961
+[virtio-rng] dev=0 mmio=0x0a003a00 irq=77 ver=2
+[rng] CSPRNG online hw_sources=0x0x0000000000000002 (arm64_rndr=0 virtio_rng=1)
+[pulse] IRQs enabled — timer should fire
+[boot] Genesis milestone: independent start OK
+[pulse] PULSE_READY
+[awakening] === Awakening 0.1.0 (Veltrix OS Alpha) Suite ===
+[svc:vfs] mounted VFS0 bootfs entries=61
+[svc:vfs] mounted VFSW data volume gen=114 entries=24
+[svc:vfs] online pid=1
+[v_init] starting pid=2
+[v_init] started svc_kv from /bin/svc_kv pid=3
+[svc:kv] online pid=3
+[v_init] started svc_echo from /bin/svc_echo pid=4
+[svc:echo] online pid=4
+[v_init] started svc_vmail from /bin/svc_vmail pid=5
+[svc:vmail] online pid=5 boxes=1 msgs=1 mode=LOCAL_SEALED+TREATY_HPKE net=tls_peer
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=6
+[ext:crash] intentional fault pid=6
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=6 proc=svc_crash_demo ec=36
+[v_init] restarting svc_crash_demo faulted=1 attempt=1/3
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=7
+[ext:crash] intentional fault pid=7
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=7 proc=svc_crash_demo ec=36
+[v_init] restarting svc_crash_demo faulted=1 attempt=2/3
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=8
+[ext:crash] intentional fault pid=8
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=8 proc=svc_crash_demo ec=36
+[v_init] restarting svc_crash_demo faulted=1 attempt=3/3
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=9
+[ext:crash] intentional fault pid=9
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=9 proc=svc_crash_demo ec=36
+[v_init] RESTART_CAPPED svc_crash_demo (limit=3 reached — halting restart loop)
+[v_init] started svc_vlens_entity from /bin/svc_vlens_entity pid=10
+[svc:log] online pid=11
+[v_init] started svc_federation from /bin/svc_federation pid=12
+[svc:net] online pid=13 ip=10.0.2.15 gw=10.0.2.2 nonblock=1
+[svc:net] PASS drop_bad_checksum
+[v_init] started svc_vtx from /bin/svc_vtx pid=14
+[v_init] started svc_pkg from /bin/svc_pkg pid=16
+[svc:vtx] online env=VTX-TEST-ISOLATED live_market=false mode=RECOVERED gen=1 accounts=1 txs=0 audit=1 pid=14
+[v_init] started svc_aurum from /bin/svc_aurum pid=17
+[svc_aurum] starting EL0 service pid=17
+[svc:pkg] online (VPK1 Ed25519+SHA256 package manager ready)
+[svc:fed] online (TLS1.3 + RFC9180 HPKE E2EE + UDP Node Discovery/RPC; MLS=E_NOSYS)
+[svc:vmail-net] online tls13=1 port=7525
+[v_init] started svc_media from /bin/svc_media pid=18
+[svc_media] starting pid=18
+[svc_media] online (VirtIO-Sound + ScreenCapture RGB565 + UDP media; camera_hw=0)
+[v_init] online (external services booted, restart policy active)
+[svc_aurum] online (Olm-v3 3DH+DoubleRatchet, /data/aurum ACL, clearance=false)
+[genesis] no GOP framebuffer; running serial recovery V-Shell
+[genesis] GENESIS_DAY_READY
+[horizon] HORIZON_OS_READY
+[v_shell] Veltrix Shell ready (pid=19). Type 'help' for commands.
+veltrix> reboot
+[power] VFS synced; executing PSCI system reboot...
+[power] PSCI SYSTEM_RESET (hvc #0)
+UEFI firmware (version edk2-stable202408-prebuilt.qemu.org built at 16:28:50 on Sep 12 2024)
+ArmTrngLib could not be correctly initialized.
+Error: Image at 0005FDB6000 start failed: 00000001
+Error: Image at 0005FD6D000 start failed: Not Found
+Error: Image at 0005FCBA000 start failed: Unsupported
+Error: Image at 0005FC3F000 start failed: Not Found
+Error: Image at 0005FB65000 start failed: Aborted
+Tpm2SubmitCommand - Tcg2 - Not Found
+Tpm2GetCapabilityPcrs fail!
+Tpm2SubmitCommand - Tcg2 - Not Found
+[2J[01;01H[=3h[2J[01;01H[2J[01;01H[=3h[2J[01;01HBdsDxe: failed to load Boot0001 "UEFI Misc Device" from VenHw(837DCA9E-E874-4D82-B29A-23FE0E23D1E2,003C000A00000000): Not Found
+BdsDxe: failed to load Boot0002 "UEFI Misc Device 2" from VenHw(837DCA9E-E874-4D82-B29A-23FE0E23D1E2,003E000A00000000): Not Found
+BdsDxe: loading Boot0003 "UEFI Misc Device 3" from PciRoot(0x0)/Pci(0x1,0x0)
+ConvertPages: failed to find range 140000000 - 140076FFF
+BdsDxe: starting Boot0003 "UEFI Misc Device 3" from PciRoot(0x0)/Pci(0x1,0x0)
+========================================
+ Veltrix Kernel 0.3.0 (Horizon)
+ Arch: aarch64 | Boot: UEFI->EL1 | Design: microkernel
+========================================
+Hello, World. I am Veltrix.
+========================================
+ Veltrix Kernel 0.3.0 (Horizon)
+ Arch: aarch64 | Boot: UEFI->EL1 | Design: microkernel
+========================================
+Hello, World. I am Veltrix.
+[boot] UART online
+[gop] no UEFI GraphicsOutput protocol (headless)
+[pulse] collecting memory map + ExitBootServices
+[pulse] boot services exited
+[boot] panic handler armed
+[boot] HAL early_init complete
+[mmap] ty=7 pa=0x0000000040000000 pages=16384
+[mmap] ty=4 pa=0x0000000044000000 pages=32
+[mmap] ty=7 pa=0x0000000044020000 pages=13894
+[mmap] ty=4 pa=0x0000000047666000 pages=33
+[mmap] ty=3 pa=0x0000000047687000 pages=69
+[mmap] ty=4 pa=0x00000000476cc000 pages=2078
+[mmap] ty=3 pa=0x0000000047eea000 pages=8
+[mmap] ty=4 pa=0x0000000047ef2000 pages=257
+[mmap] ty=3 pa=0x0000000047ff3000 pages=7
+[mmap] ty=4 pa=0x0000000047ffa000 pages=6
+[mmap] ty=7 pa=0x0000000048000000 pages=83705
+[mmap] ty=1 pa=0x000000005c6f9000 pages=119
+[pulse] ram_start=0x0000000040000000 ram_end=0x0000000060000000 nreg=20
+[pmm] pages=130816 free=129285
+[exc] VBAR_EL1 installed
+[vmm] building tables
+[vmm] map devices (GIC+UART+VirtIO-MMIO)
+[vmm] map ram blocks
+[vmm] enabling MMU
+[vmm] MMU on
+[heap] coalescing slabs initialized pages=32
+[test] === Pulse selftests ===
+[test] BRK...
+[exc] SYNC ec=60 far=0x0000000000000000
+[test] BRK returned
+[test] PASS exception BRK
+[test] PASS pmm double-free detected
+[test] PASS pmm alloc/free
+[test] PASS pmm burst alloc/free n=64
+[test] PASS pmm exhaustion drained=129168
+[exc] SYNC ec=37 far=0x0000000100000000
+[test] PASS vmm data abort
+[test] PASS heap alloc/free
+[diag] post-selftest uptime_ms=0 ticks=0 timer_irq=0 irq_total=0 pmm_free=129168/130816 heap_alloc=1 heap_free=1
+[test] SELFTEST_DONE
+[sched] initialized (pid=0 kernel, tid=0 kboot)
+[nexus] IPC + Capabilities + V-SHM + ServiceRegistry initialized
+[gic] GICv3 init CPU0, timer PPI 27 enabled
+[timer] CNTFRQ=24000000 hz period=240000
+[virtio-blk] dev=0 mmio=0x0a003e00 irq=79 ver=2 sectors=40960 ro=1
+[virtio-blk] dev=1 mmio=0x0a003c00 irq=78 ver=2 sectors=32768 ro=0
+[foundation] VirtIO block devices ready count=2
+[virtio-net] dev=0 mmio=0x0a003800 irq=76 mac=52:54:00:dd:00:01
+[awakening] VirtIO network ready=1
+[virtio-input] no VirtIO-MMIO input devices attached
+[virtio-snd] online mmio=0x0a003600 irq=75 streams=2 rate=48000
+[display] VirtIO input devices=0 sound=1 rtc_unix=1796397970
+[virtio-rng] dev=0 mmio=0x0a003a00 irq=77 ver=2
+[rng] CSPRNG online hw_sources=0x0x0000000000000002 (arm64_rndr=0 virtio_rng=1)
+[pulse] IRQs enabled — timer should fire
+[boot] Genesis milestone: independent start OK
+[pulse] PULSE_READY
+[awakening] === Awakening 0.1.0 (Veltrix OS Alpha) Suite ===
+[svc:vfs] mounted VFS0 bootfs entries=61
+[svc:vfs] mounted VFSW data volume gen=121 entries=24
+[svc:vfs] online pid=1
+[v_init] starting pid=2
+[v_init] started svc_kv from /bin/svc_kv pid=3
+[svc:kv] online pid=3
+[v_init] started svc_echo from /bin/svc_echo pid=4
+[svc:echo] online pid=4
+[v_init] started svc_vmail from /bin/svc_vmail pid=5
+[svc:vmail] online pid=5 boxes=1 msgs=1 mode=LOCAL_SEALED+TREATY_HPKE net=tls_peer
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=6
+[ext:crash] intentional fault pid=6
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=6 proc=svc_crash_demo ec=36
+[v_init] restarting svc_crash_demo faulted=1 attempt=1/3
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=7
+[ext:crash] intentional fault pid=7
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=7 proc=svc_crash_demo ec=36
+[v_init] restarting svc_crash_demo faulted=1 attempt=2/3
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=9
+[svc:log] online pid=8
+[ext:crash] intentional fault pid=9
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=9 proc=svc_crash_demo ec=36
+[v_init] restarting svc_crash_demo faulted=1 attempt=3/3
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=10
+[ext:crash] intentional fault pid=10
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=10 proc=svc_crash_demo ec=36
+[v_init] RESTART_CAPPED svc_crash_demo (limit=3 reached — halting restart loop)
+[v_init] started svc_vlens_entity from /bin/svc_vlens_entity pid=11
+[svc:net] online pid=12 ip=10.0.2.15 gw=10.0.2.2 nonblock=1
+[svc:net] PASS drop_bad_checksum
+[v_init] started svc_federation from /bin/svc_federation pid=13
+[v_init] started svc_vtx from /bin/svc_vtx pid=14
+[v_init] started svc_pkg from /bin/svc_pkg pid=15
+[svc:vtx] online env=VTX-TEST-ISOLATED live_market=false mode=RECOVERED gen=1 accounts=1 txs=0 audit=1 pid=14
+[svc:fed] online (TLS1.3 + RFC9180 HPKE E2EE + UDP Node Discovery/RPC; MLS=E_NOSYS)
+[svc:pkg] online (VPK1 Ed25519+SHA256 package manager ready)
+[v_init] started svc_aurum from /bin/svc_aurum pid=17
+[svc_aurum] starting EL0 service pid=17
+[svc_aurum] online (Olm-v3 3DH+DoubleRatchet, /data/aurum ACL, clearance=false)
+[v_init] started svc_media from /bin/svc_media pid=18
+[svc_media] starting pid=18
+[svc_media] online (VirtIO-Sound + ScreenCapture RGB565 + UDP media; camera_hw=0)
+[v_init] online (external services booted, restart policy active)
+[svc:vmail-net] online tls13=1 port=7525
+[genesis] no GOP framebuffer; running serial recovery V-Shell
+[genesis] GENESIS_DAY_READY
+[horizon] HORIZON_OS_READY
+[v_shell] Veltrix Shell ready (pid=19). Type 'help' for commands.
+veltrix> write /data/etc/horizon.conf CORRUPTED_DATA
+wrote 14 bytes to /data/etc/horizon.conf
+veltrix> sys restore
+[sys] snapshot restored OK
+veltrix> cat /data/etc/horizon.conf
+os=veltrix-0.3.0-horizon
+disk_scope=virtio-virtual-only
+veltrix> sys check
+[sys] VFSW integrity check PASSED
+veltrix> uptime
+uptime: 32812 ms (32 s)
+veltrix> uptime
+uptime: 32882 ms (32 s)
+veltrix> uptime
+uptime: 32950 ms (32 s)
+veltrix> uptime
+uptime: 33028 ms (33 s)
+veltrix> uptime
+uptime: 33107 ms (33 s)
+veltrix> uptime
+uptime: 33182 ms (33 s)
+veltrix> uptime
+uptime: 33249 ms (33 s)
+veltrix> uptime
+uptime: 33327 ms (33 s)
+veltrix> uptime
+uptime: 33405 ms (33 s)
+veltrix> uptime
+uptime: 33490 ms (33 s)
+veltrix> mem
+PMM: total=523264 KiB used=12212 KiB free=511052 KiB (pages=127763/130816)
+SHM: objects=0 pages=0 | active procs=16 threads=16
+veltrix> service status
+SERVICE              OWNER_PID
+veltrix.vfs  pid=1
+veltrix.init  pid=2
+veltrix.kv  pid=3
+veltrix.echo  pid=4
+veltrix.vmail  pid=5
+veltrix.log  pid=8
+veltrix.vlens.entity  pid=11
+veltrix.net  pid=12
+veltrix.federation  pid=13
+veltrix.vtx  pid=14
+veltrix.pkg  pid=15
+veltrix.vmail.net  pid=16
+veltrix.aurum  pid=17
+veltrix.media  pid=18
+SUPERVISOR (v_init): spawned=13 active=9 restarts=3 capped=1
+veltrix> app launch calc
+[ext:calc] ALL_PASS kv=42 echo=external_elf_ok pid=20
+[v_shell] ran /bin/u_ext_calc pid=20 exit=0 faulted=0
+veltrix> 

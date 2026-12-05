@@ -1,13 +1,25 @@
 #![no_main]
 #![no_std]
 
-//! Veltrix Kernel — Foundation **0.0.5** (VirtIO-blk, V-FS, V-Loader, V-Init, V-SHM, V-Shell, persistence).
-//! Preserves Genesis 0.0.1 (`genesis`), Pulse 0.0.2 (`pulse`), Life 0.0.3 (`life`), and Nexus 0.0.4 (`nexus`).
+//! Veltrix Kernel — Horizon **0.3.0** / Awakening / Foundation.
+//! Preserves Genesis 0.0.1 (`genesis`), Pulse 0.0.2 (`pulse`), Life 0.0.3 (`life`),
+//! Nexus 0.0.4 (`nexus`), Foundation 0.0.5 (`foundation`), Awakening 0.1.0 (`awakening`),
+//! and Genesis Day 0.2.0 (`genesis_day`).
+
+extern crate alloc;
+
+#[cfg(feature = "pulse")]
+#[global_allocator]
+static GLOBAL_HEAP: veltrix_heap::KernelHeap = veltrix_heap::KernelHeap;
 
 #[cfg(feature = "awakening")]
 mod awakening_tests;
 #[cfg(feature = "foundation")]
 mod foundation_tests;
+#[cfg(feature = "horizon_test")]
+mod horizon_tests;
+#[cfg(feature = "vtx_accept")]
+mod vtx_tests;
 #[cfg(feature = "life")]
 mod life_tests;
 #[cfg(feature = "nexus")]
@@ -25,9 +37,14 @@ use veltrix_hal::{Platform, VirtAarch64};
 use veltrix_pmm::{PhysAllocator, Region, PAGE_SIZE};
 use veltrix_uart;
 
-#[cfg(feature = "genesis_day")]
+#[cfg(feature = "horizon")]
+const VERSION: &str = "0.3.0";
+#[cfg(feature = "horizon")]
+const CODENAME: &str = "Horizon";
+
+#[cfg(all(feature = "genesis_day", not(feature = "horizon")))]
 const VERSION: &str = "0.2.0";
-#[cfg(feature = "genesis_day")]
+#[cfg(all(feature = "genesis_day", not(feature = "horizon")))]
 const CODENAME: &str = "Genesis Day";
 
 #[cfg(all(feature = "awakening", not(feature = "genesis_day")))]
@@ -148,6 +165,16 @@ fn probe_uefi_gop() -> Option<FbDescriptor> {
             continue;
         }
         let (w, h) = mi.resolution();
+        #[cfg(feature = "horizon")]
+        let score = match (w, h) {
+            (1280, 800) => 100,
+            (1024, 768) => 96,
+            (1280, 720) => 92,
+            (800, 600) => 85,
+            (w, h) if w >= 800 && h >= 600 && w <= 1920 && h <= 1200 => 70,
+            _ => 10,
+        };
+        #[cfg(not(feature = "horizon"))]
         let score = match (w, h) {
             (1024, 768) => 100,
             (1280, 720) => 95,
@@ -374,8 +401,11 @@ fn kernel_takeover(gop_info: Option<FbDescriptor>) -> ! {
         veltrix_uart::print("\r\n");
 
         let n_input = veltrix_virtio::input::init_input();
+        let has_sound = veltrix_virtio::sound::init_sound();
         veltrix_uart::print("[display] VirtIO input devices=");
         print_u64(n_input as u64);
+        veltrix_uart::print(" sound=");
+        print_u64(has_sound as u64);
         veltrix_uart::print(" rtc_unix=");
         print_u64(veltrix_display::rtc_unix_secs());
         veltrix_uart::print("\r\n");
@@ -422,11 +452,27 @@ fn kernel_takeover(gop_info: Option<FbDescriptor>) -> ! {
         }
     }
 
-    #[cfg(all(feature = "foundation", not(feature = "interactive")))]
+    #[cfg(all(feature = "foundation", not(feature = "interactive"), not(feature = "vtx_accept")))]
     {
         let f_ok = foundation_tests::run_foundation_suite(cur_sp);
         if f_ok {
             veltrix_uart::print("[foundation] FOUNDATION_READY\r\n");
+        }
+    }
+
+    #[cfg(feature = "vtx_accept")]
+    {
+        let v_ok = vtx_tests::run_vtx_suite();
+        if v_ok {
+            veltrix_uart::print("[vtx] VTX_READY\r\n");
+        }
+    }
+
+    #[cfg(feature = "horizon_test")]
+    {
+        let h_ok = horizon_tests::run_horizon_suite();
+        if h_ok {
+            veltrix_uart::print("[horizon] HORIZON_STABILITY_READY\r\n");
         }
     }
 

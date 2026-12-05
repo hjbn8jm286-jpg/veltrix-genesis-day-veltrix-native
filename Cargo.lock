@@ -1411,6 +1411,7 @@ dependencies = [
  "veltrix-abi",
  "veltrix-display",
  "veltrix-exception",
+ "veltrix-heap",
  "veltrix-pmm",
  "veltrix-rng",
  "veltrix-sched",

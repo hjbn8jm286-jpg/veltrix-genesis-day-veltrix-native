@@ -1,0 +1,133 @@
+Veltrix Kernel Foundation 0.0.5 acceptance test
+date=2026-12-04T12:41:12Z
+qemu=/Users/dangzihao/Veltrix-Native-tools/cellar/qemu/11.1.3/bin/qemu-system-aarch64
+rounds=1
+---
+FAIL round=1 (timeout or crash)
+---- round 1 log tail ----
+vmail: list failed: permission denied / not logged in
+veltrix> vmail send sh_bob Early
+vmail: login first ('vmail login <mailbox>')
+veltrix> vmail register sh_alice
+new password: 
+confirm: 
+vmail: mailbox registered: sh_alice (use 'vmail login sh_alice')
+veltrix> vmail register sh_bob
+new password: 
+confirm: 
+vmail: mailbox registered: sh_bob (use 'vmail login sh_bob')
+veltrix> vmail register Bad!Name
+usage: vmail register <mailbox>   (1-24 chars: a-z 0-9 . _ -)
+veltrix> vmail login sh_alice
+password: 
+vmail: login failed (bad mailbox or password)
+veltrix> vmail login sh_alice
+password: 
+vmail: logged in as sh_alice
+veltrix> vmail whoami
+sh_alice
+veltrix> vmail send sh_ghost Nobody
+body (end with a line containing only '.', max 2048 bytes):
+ghost body
+.
+shared passphrase (told to recipient out-of-band): 
+confirm: 
+vmail: send failed: not found
+veltrix> vmail send sh_bob Mismatch
+body (end with a line containing only '.', max 2048 bytes):
+x
+.
+shared passphrase (told to recipient out-of-band): 
+confirm: 
+vmail: secrets do not match
+veltrix> vmail send sh_bob Quarterly plan
+body (end with a line containing only '.', max 2048 bytes):
+Meet at noon.
+Bring the sealed key.
+.
+shared passphrase (told to recipient out-of-band): 
+confirm: 
+vmail: sent id=142 to sh_bob (LOCAL_SEALED, same-machine delivery only; not sent over any network)
+veltrix> vmail logout
+vmail: logged out
+veltrix> vmail login sh_bob
+password: 
+vmail: logged in as sh_bob
+veltrix> vmail list
+ID     SECURITY    FROM                      T_MS        SEALED_BYTES
+142      LOCAL       sh_alice   10710   52
+veltrix> vmail search from:sh_alice
+ID     SECURITY    FROM                      T_MS        SEALED_BYTES
+142      LOCAL       sh_alice   10710   52
+veltrix> vmail read last
+shared passphrase: 
+vmail: cannot open: wrong passphrase or message was tampered with
+veltrix> vmail read last
+shared passphrase: 
+Security: LOCAL
+From: sh_alice
+To: sh_bob
+Subject: Quarterly plan
+
+Meet at noon.
+Bring the sealed key.
+veltrix> vmail search noon
+shared passphrase (text search decrypts each message locally): 
+ID     FROM        SUBJECT
+142      sh_alice   Quarterly plan
+1 match(es); 0 message(s) not readable with this passphrase (case-sensitive search)
+veltrix> vmail search zzqq
+shared passphrase (text search decrypts each message locally): 
+ID     FROM        SUBJECT
+0 match(es); 0 message(s) not readable with this passphrase (case-sensitive search)
+veltrix> vmail rm last
+vmail: deleted id=142
+veltrix> vmail list
+(no messages)
+veltrix> vmail logout
+vmail: logged out
+veltrix> exit
+[v_shell] exiting
+[foundation] PASS vmail_shell_interactive leaked=0
+[foundation] PASS foundation_teardown_zero_leak pmm_free=129105 ext_spawns=13
+[foundation] FOUNDATION_FAIL
+[awakening] === Awakening 0.1.0 (Veltrix OS Alpha) Suite ===
+[svc:vfs] mounted VFS0 bootfs entries=48
+[svc:vfs] mounted VFSW data volume gen=1030 entries=9
+[svc:vfs] online pid=41
+[v_init] starting pid=42
+[v_init] started svc_kv from /bin/svc_kv pid=43
+[svc:kv] online pid=43
+[v_init] started svc_echo from /bin/svc_echo pid=44
+[svc:echo] online pid=44
+[v_init] started svc_vmail from /bin/svc_vmail pid=45
+[svc:vmail] online pid=45 boxes=6 msgs=1 mode=LOCAL_SEALED+TREATY_HPKE net=tls_peer
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=46
+[ext:crash] intentional fault pid=46
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=46 proc=svc_crash_demo ec=36
+[v_init] restarting svc_crash_demo faulted=1 attempt=1/3
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=47
+[ext:crash] intentional fault pid=47
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=47 proc=svc_crash_demo ec=36
+[v_init] restarting svc_crash_demo faulted=1 attempt=2/3
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=48
+[ext:crash] intentional fault pid=48
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=48 proc=svc_crash_demo ec=36
+[v_init] restarting svc_crash_demo faulted=1 attempt=3/3
+[v_init] started svc_crash_demo from /bin/u_ext_crash pid=49
+[ext:crash] intentional fault pid=49
+[exc] EL0_FAULT ec=36 far=0x0000000000000000 elr=0x000000000040004c
+[sched] FAULT_ISOLATED pid=49 proc=svc_crash_demo ec=36
+[v_init] RESTART_CAPPED svc_crash_demo (limit=3 reached — halting restart loop)
+[v_init] started svc_vlens_entity from /bin/svc_vlens_entity pid=50
+[v_init] started svc_federation from /bin/svc_federation pid=51
+qemu-system-aarch64: terminating on signal 15 from pid 66477 (<unknown process>)
+FAIL persist_boot1
+FAIL persist_boot2
+FAIL f03_no_kernel_rebuild
+---
+boot_pass=0 boot_fail=1 total=1 persist_ok=0 ext_hotupdate_ok=0
+RESULT=FAIL

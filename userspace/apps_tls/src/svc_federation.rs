@@ -22,7 +22,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use base64ct::{Base64, Base64UrlUnpadded, Encoding};
-use ed25519_dalek::{Signer, SigningKey};
+use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use libveltrix::heap::CoalescingHeap;
 use libveltrix::*;
 use libveltrix_fed::contracts::{FederationTransport, IdentityChallenge};
@@ -95,9 +95,32 @@ struct InboxEntry {
     body: String,
 }
 
+#[derive(Clone)]
+struct TrustedNode {
+    node_id: String,
+    domain: String,
+    ip: [u8; 4],
+    udp_port: u16,
+    ed_pk_b64: String,
+    hpke_pk_b64: String,
+    verified: bool,
+    last_seen_ms: u64,
+}
+
+#[derive(Clone)]
+struct SealedOutboxItem {
+    target_node: String,
+    domain_scope: String,
+    kind: String,
+    envelope: String,
+}
+
 struct FedDaemon {
     vfs_ep: Option<u32>,
     log_ep: Option<u32>,
+    net_ep: Option<u32>,
+    udp_sock: Option<u64>,
+    net_active: bool,
 
     // Persisted gateway & identity state
     gw_ip: [u8; 4],
@@ -121,6 +144,10 @@ struct FedDaemon {
     contacts: Vec<ContactEntry>,
     outbox: Vec<OutboxEntry>,
     inbox: Vec<InboxEntry>,
+    nodes: Vec<TrustedNode>,
+    sealed_inbox: Vec<String>,
+    sealed_outbox: Vec<SealedOutboxItem>,
+    remote_replies: Vec<String>,
     next_outbox_seq: u32,
     next_inbox_id: u32,
 
@@ -149,6 +176,9 @@ impl FedDaemon {
         Self {
             vfs_ep,
             log_ep,
+            net_ep: None,
+            udp_sock: None,
+            net_active: false,
             gw_ip: [10, 0, 2, 2],
             gw_port: 18443,
             gw_sni: String::from("vos-peer.local"),
@@ -167,6 +197,10 @@ impl FedDaemon {
             contacts: Vec::new(),
             outbox: Vec::new(),
             inbox: Vec::new(),
+            nodes: Vec::new(),
+            sealed_inbox: Vec::new(),
+            sealed_outbox: Vec::new(),
+            remote_replies: Vec::new(),
             next_outbox_seq: 1,
             next_inbox_id: 1,
             grants: [AppGrant::empty(); MAX_GRANTS],
@@ -329,6 +363,35 @@ impl FedDaemon {
         self.vfs_write_file("/data/fed/inbox.bin", lines.as_bytes());
     }
 
+    fn save_nodes(&self) {
+        let mut lines = String::new();
+        for n in &self.nodes {
+            lines.push_str(&format!(
+                "{}|{}|{}.{}.{}.{}|{}|{}|{}|{}\n",
+                n.node_id,
+                n.domain,
+                n.ip[0], n.ip[1], n.ip[2], n.ip[3],
+                n.udp_port,
+                n.ed_pk_b64,
+                n.hpke_pk_b64,
+                if n.verified { 1 } else { 0 },
+            ));
+        }
+        self.vfs_write_file("/data/fed/nodes.bin", lines.as_bytes());
+    }
+
+    fn save_sealed_outbox(&self) {
+        let mut lines = String::new();
+        for o in &self.sealed_outbox {
+            let env_b64 = Base64UrlUnpadded::encode_string(o.envelope.as_bytes());
+            lines.push_str(&format!(
+                "{}|{}|{}|{}\n",
+                o.target_node, o.domain_scope, o.kind, env_b64
+            ));
+        }
+        self.vfs_write_file("/data/fed/sealed_outbox.bin", lines.as_bytes());
+    }
+
     fn load_all(&mut self) {
         if let Some(raw) = self.vfs_read_file("/data/fed/state.bin") {
             if let Ok(s) = core::str::from_utf8(&raw) {
@@ -477,6 +540,49 @@ impl FedDaemon {
                 }
             }
         }
+        if let Some(raw) = self.vfs_read_file("/data/fed/nodes.bin") {
+            if let Ok(text) = core::str::from_utf8(&raw) {
+                for line in text.lines() {
+                    let parts: Vec<&str> = line.split('|').collect();
+                    if parts.len() == 7 {
+                        if let (Some(ip), Ok(port)) = (parse_ipv4(parts[2]), parts[3].parse::<u16>()) {
+                            self.nodes.push(TrustedNode {
+                                node_id: parts[0].to_string(),
+                                domain: parts[1].to_string(),
+                                ip,
+                                udp_port: port,
+                                ed_pk_b64: parts[4].to_string(),
+                                hpke_pk_b64: parts[5].to_string(),
+                                verified: parts[6] == "1",
+                                last_seen_ms: 0,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(raw) = self.vfs_read_file("/data/fed/sealed_outbox.bin") {
+            if let Ok(text) = core::str::from_utf8(&raw) {
+                for line in text.lines() {
+                    let parts: Vec<&str> = line.split('|').collect();
+                    if parts.len() == 4 {
+                        if let Ok(eb) = Base64UrlUnpadded::decode_vec(parts[3]) {
+                            if let Ok(env) = String::from_utf8(eb) {
+                                self.sealed_outbox.push(SealedOutboxItem {
+                                    target_node: parts[0].to_string(),
+                                    domain_scope: parts[1].to_string(),
+                                    kind: parts[2].to_string(),
+                                    envelope: env,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !self.nodes.is_empty() || !self.sealed_outbox.is_empty() || self.bound {
+            self.net_active = true;
+        }
     }
 
     // ---- Per-PID Capability ACL & Dead-PID Sweep ----
@@ -485,7 +591,7 @@ impl FedDaemon {
         if pid == 0 {
             return None;
         }
-        for slot in 0..32usize {
+        for slot in 0..64usize {
             let mut pi = ProcInfo::empty();
             if sysinfo_proc(slot, &mut pi) == E_OK && pi.state == 1 && pi.pid == pid {
                 let len = pi.name.iter().position(|&b| b == 0).unwrap_or(pi.name.len());
@@ -978,8 +1084,35 @@ impl FedDaemon {
         }
     }
 
-    fn op_flush(&mut self) -> Result<String, i64> {
+    fn op_flush(&mut self, caller_proc: &str) -> Result<String, i64> {
+        let mut sealed_sent = 0u32;
+        let mut sealed_pending = 0u32;
+        let mut keep = Vec::new();
+        let old_sealed = core::mem::take(&mut self.sealed_outbox);
+        for item in old_sealed {
+            match self.send_sealed_item(&item) {
+                Ok(()) => {
+                    sealed_sent = sealed_sent.saturating_add(1);
+                    self.offline_flushed = self.offline_flushed.saturating_add(1);
+                }
+                Err(E_PERM) => {}
+                Err(_) => {
+                    sealed_pending = sealed_pending.saturating_add(1);
+                    keep.push(item);
+                }
+            }
+        }
+        self.sealed_outbox = keep;
+        if sealed_sent > 0 {
+            self.save_sealed_outbox();
+        }
+
         if !self.bound || !self.auth_ok {
+            if sealed_sent > 0 || sealed_pending > 0 || caller_proc == "svc_aurum" {
+                return Ok(format!(
+                    "FLUSH|sent=0|pending=0|rejected=0|sealed_sent={sealed_sent}|sealed_pending={sealed_pending}"
+                ));
+            }
             return Err(E_PERM);
         }
         let mut sent_now = 0u32;
@@ -1000,11 +1133,62 @@ impl FedDaemon {
         }
         self.outbox.retain(|o| o.state == 0);
         self.save_outbox();
-        Ok(format!("FLUSH|sent={sent_now}|pending={pending}|rejected={rejected}"))
+        Ok(format!(
+            "FLUSH|sent={sent_now}|pending={pending}|rejected={rejected}|sealed_sent={sealed_sent}|sealed_pending={sealed_pending}"
+        ))
     }
 
-    fn op_poll_inbox(&mut self) -> Result<String, i64> {
+    fn op_poll_inbox(&mut self, req: &str, caller_proc: &str) -> Result<String, i64> {
+        let want_aurum = req.trim() == "aurum";
+        if want_aurum && caller_proc != "svc_aurum" {
+            self.auth_denies = self.auth_denies.saturating_add(1);
+            self.audit(LOG_LEVEL_WARN, "[svc:fed] aurum_domain_poll_denied");
+            return Err(E_PERM);
+        }
+        self.pump_udp_ms(30);
+        if want_aurum {
+            let mut lines = String::new();
+            let mut keep = Vec::new();
+            for item in self.sealed_inbox.drain(..) {
+                let is_aurum = item
+                    .split('|')
+                    .nth(1)
+                    .map(|dom| dom.starts_with("aurum://"))
+                    .unwrap_or(false);
+                if is_aurum {
+                    lines.push_str(&item);
+                    lines.push('\n');
+                } else {
+                    keep.push(item);
+                }
+            }
+            self.sealed_inbox = keep;
+            return Ok(lines);
+        }
+
+        let mut pub_lines = String::new();
+        let mut pub_cnt = 0u32;
+        let mut keep = Vec::new();
+        for item in self.sealed_inbox.drain(..) {
+            let is_aurum = item
+                .split('|')
+                .nth(1)
+                .map(|dom| dom.starts_with("aurum://"))
+                .unwrap_or(false);
+            if !is_aurum {
+                pub_cnt = pub_cnt.saturating_add(1);
+                pub_lines.push_str(&item);
+                pub_lines.push('\n');
+            } else {
+                keep.push(item);
+            }
+        }
+        self.sealed_inbox = keep;
+
         if !self.bound || !self.auth_ok {
+            if pub_cnt > 0 {
+                return Ok(format!("POLL|p2p_new={pub_cnt}\n{pub_lines}"));
+            }
             return Err(E_PERM);
         }
         let tok = self.session_token.clone();
@@ -1144,11 +1328,613 @@ impl FedDaemon {
             self.save_inbox();
             self.save_state();
         }
-        Ok(format!(
-            "POLL|new={received_new}|total={}|open_fail={failed_open}|dedup={}",
+        let mut out = format!(
+            "POLL|new={received_new}|total={}|open_fail={failed_open}|dedup={}|p2p_new={pub_cnt}",
             self.inbox.len(),
             self.dedup_drops
-        ))
+        );
+        if !pub_lines.is_empty() {
+            out.push('\n');
+            out.push_str(&pub_lines);
+        }
+        Ok(out)
+    }
+
+    // ---- Horizon 0.3.0 Native Peer Discovery, Signed Routing & Cross-Node RPC ----
+
+    fn ensure_local_node_keys(&mut self) {
+        if self.ed25519_sk == [0u8; 32] {
+            let mut ed_seed = [0u8; 32];
+            if vos_fed_rng(&mut ed_seed).is_ok() {
+                self.ed25519_sk = ed_seed;
+                if let Ok((sk, pk)) = NativeHpkeEndpoint::generate_keypair(vos_fed_rng) {
+                    self.hpke_sk = sk.0;
+                    self.hpke_pk = pk.0;
+                }
+                let ed_pk = SigningKey::from_bytes(&self.ed25519_sk).verifying_key();
+                let b = ed_pk.as_bytes();
+                if self.identity_id.is_empty() {
+                    self.identity_id = format!("vos-{:02x}{:02x}{:02x}{:02x}", b[0], b[1], b[2], b[3]);
+                }
+                if self.domain_id.is_empty() {
+                    self.domain_id = String::from("vos.local");
+                }
+                self.save_state();
+            }
+        } else {
+            if self.identity_id.is_empty() {
+                let ed_pk = SigningKey::from_bytes(&self.ed25519_sk).verifying_key();
+                let b = ed_pk.as_bytes();
+                self.identity_id = format!("vos-{:02x}{:02x}{:02x}{:02x}", b[0], b[1], b[2], b[3]);
+            }
+            if self.domain_id.is_empty() {
+                self.domain_id = String::from("vos.local");
+            }
+        }
+    }
+
+    fn local_ed_pk_b64(&self) -> String {
+        let vk = SigningKey::from_bytes(&self.ed25519_sk).verifying_key();
+        Base64UrlUnpadded::encode_string(vk.as_bytes())
+    }
+
+    fn local_hpke_pk_b64(&self) -> String {
+        Base64UrlUnpadded::encode_string(&self.hpke_pk)
+    }
+
+    fn sign_frame_body(&mut self, body: &str) -> String {
+        self.ensure_local_node_keys();
+        let sk = SigningKey::from_bytes(&self.ed25519_sk);
+        let sig = sk.sign(body.as_bytes());
+        let sig_b64 = Base64UrlUnpadded::encode_string(&sig.to_bytes());
+        format!("{body}|{sig_b64}")
+    }
+
+    fn decode_b64_any(s: &str) -> Option<Vec<u8>> {
+        Base64UrlUnpadded::decode_vec(s)
+            .or_else(|_| Base64::decode_vec(s))
+            .ok()
+    }
+
+    fn verify_frame_sig(ed_pk_b64: &str, body: &str, sig_b64: &str) -> bool {
+        let Some(pkb) = Self::decode_b64_any(ed_pk_b64) else {
+            return false;
+        };
+        let Some(sigb) = Self::decode_b64_any(sig_b64) else {
+            return false;
+        };
+        let Ok(pk_arr): Result<[u8; 32], _> = pkb.try_into() else {
+            return false;
+        };
+        let Ok(sig_arr): Result<[u8; 64], _> = sigb.try_into() else {
+            return false;
+        };
+        let Ok(vk) = VerifyingKey::from_bytes(&pk_arr) else {
+            return false;
+        };
+        let sig = Signature::from_bytes(&sig_arr);
+        vk.verify(body.as_bytes(), &sig).is_ok()
+    }
+
+    fn ensure_udp(&mut self) -> Option<(u32, u64)> {
+        self.net_active = true;
+        if self.net_ep.is_none() {
+            let rc = svc_lookup("veltrix.net");
+            if rc > 0 {
+                self.net_ep = Some(rc as u32);
+            }
+        }
+        let net = self.net_ep?;
+        if self.udp_sock.is_none() {
+            if let Ok(sock) = net_sock_create(net, NET_PROTO_UDP) {
+                if net_sock_bind(net, sock, [0, 0, 0, 0], 18777).is_err() {
+                    let _ = net_sock_bind(net, sock, [0, 0, 0, 0], 0);
+                }
+                self.udp_sock = Some(sock);
+            }
+        }
+        self.udp_sock.map(|s| (net, s))
+    }
+
+    fn send_udp_bytes(&mut self, ip: [u8; 4], port: u16, data: &[u8]) -> Result<u32, i64> {
+        if ip == [0, 0, 0, 0] || port == 0 || data.len() > 1400 {
+            return Err(E_INVAL);
+        }
+        let Some((net, sock)) = self.ensure_udp() else {
+            return Err(E_NOTFOUND);
+        };
+        let shm = shm_create(4096);
+        if shm <= 0 {
+            return Err(E_NOMEM);
+        }
+        let cap = shm as u32;
+        let va = shm_map(cap, 0, SHM_MAP_READ | SHM_MAP_WRITE);
+        if va < 0 {
+            let _ = cap_close(cap);
+            return Err(va);
+        }
+        unsafe {
+            core::ptr::copy_nonoverlapping(data.as_ptr(), va as usize as *mut u8, data.len());
+        }
+        let _ = shm_unmap(va as usize);
+        let res = net_udp_send_shm(net, sock, ip, port, cap, 0, data.len() as u32);
+        let _ = cap_close(cap);
+        res
+    }
+
+    fn recv_udp_once(&mut self, wait_ms: u16) -> Option<([u8; 4], u16, Vec<u8>)> {
+        let (net, sock) = self.ensure_udp()?;
+        if wait_ms == 0 {
+            match net_sock_poll(net, sock, NET_EV_READABLE, 0) {
+                Ok(ev) if (ev & NET_EV_READABLE) != 0 => {}
+                _ => return None,
+            }
+        }
+        let shm = shm_create(4096);
+        if shm <= 0 {
+            return None;
+        }
+        let cap = shm as u32;
+        let out = match net_udp_recv_shm(net, sock, cap, 0, 1472, wait_ms) {
+            Ok((ip, port, rlen, _)) if rlen > 0 => {
+                let va = shm_map(cap, 0, SHM_MAP_READ);
+                if va > 0 {
+                    let take = (rlen as usize).min(1472);
+                    let mut buf = vec![0u8; take];
+                    unsafe {
+                        core::ptr::copy_nonoverlapping(va as usize as *const u8, buf.as_mut_ptr(), take);
+                    }
+                    let _ = shm_unmap(va as usize);
+                    Some((ip, port, buf))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        let _ = cap_close(cap);
+        out
+    }
+
+    fn upsert_trusted_node(&mut self, n: TrustedNode) {
+        if let Some(existing) = self.nodes.iter_mut().find(|x| x.node_id == n.node_id) {
+            *existing = n;
+        } else {
+            if self.nodes.len() >= 32 {
+                self.nodes.remove(0);
+            }
+            self.nodes.push(n);
+        }
+        self.save_nodes();
+    }
+
+    fn handle_udp_packet(&mut self, src_ip: [u8; 4], src_port: u16, raw: &[u8]) {
+        let Ok(msg) = core::str::from_utf8(raw) else {
+            return;
+        };
+        let msg = msg.trim();
+        let parts: Vec<&str> = msg.split('|').collect();
+        if parts.len() < 4 || !matches!(parts[0], "VFND" | "VFFW" | "VFFA" | "VFRC" | "VFRR") {
+            return;
+        }
+        match (parts[0], parts[1]) {
+            ("VFND", "REQ") if parts.len() == 7 => {
+                let (nid, dom, ed_b64, hpke_b64, sig_b64) = (parts[2], parts[3], parts[4], parts[5], parts[6]);
+                let sign_body = format!("VFND|{nid}|{dom}|{hpke_b64}");
+                if !Self::verify_frame_sig(ed_b64, &sign_body, sig_b64) {
+                    self.auth_denies = self.auth_denies.saturating_add(1);
+                    return;
+                }
+                self.upsert_trusted_node(TrustedNode {
+                    node_id: nid.to_string(),
+                    domain: dom.to_string(),
+                    ip: src_ip,
+                    udp_port: src_port,
+                    ed_pk_b64: ed_b64.to_string(),
+                    hpke_pk_b64: hpke_b64.to_string(),
+                    verified: true,
+                    last_seen_ms: uptime_ms(),
+                });
+                self.ensure_local_node_keys();
+                let my_id = self.identity_id.clone();
+                let my_dom = self.domain_id.clone();
+                let my_ed = self.local_ed_pk_b64();
+                let my_hpke = self.local_hpke_pk_b64();
+                let sig_part = self.sign_frame_body(&format!("VFND|{my_id}|{my_dom}|{my_hpke}"));
+                let only_sig = sig_part.rsplit('|').next().unwrap_or("");
+                let card = format!("VFND|CARD|{my_id}|{my_dom}|18777|{my_ed}|{my_hpke}|{only_sig}");
+                let _ = self.send_udp_bytes(src_ip, src_port, card.as_bytes());
+            }
+            ("VFND", "CARD") if parts.len() == 8 => {
+                let (nid, dom, port_s, ed_b64, hpke_b64, sig_b64) =
+                    (parts[2], parts[3], parts[4], parts[5], parts[6], parts[7]);
+                let sign_body = format!("VFND|{nid}|{dom}|{hpke_b64}");
+                if !Self::verify_frame_sig(ed_b64, &sign_body, sig_b64) {
+                    self.auth_denies = self.auth_denies.saturating_add(1);
+                    return;
+                }
+                let port = port_s.parse::<u16>().unwrap_or(src_port);
+                self.upsert_trusted_node(TrustedNode {
+                    node_id: nid.to_string(),
+                    domain: dom.to_string(),
+                    ip: src_ip,
+                    udp_port: if port > 0 { port } else { src_port },
+                    ed_pk_b64: ed_b64.to_string(),
+                    hpke_pk_b64: hpke_b64.to_string(),
+                    verified: true,
+                    last_seen_ms: uptime_ms(),
+                });
+            }
+            ("VFFW", from_node) if parts.len() == 6 => {
+                let (domain_scope, kind, env_b64, sig_b64) = (parts[2], parts[3], parts[4], parts[5]);
+                let Some(peer) = self.nodes.iter().find(|n| n.node_id == from_node && n.verified).cloned() else {
+                    self.auth_denies = self.auth_denies.saturating_add(1);
+                    return;
+                };
+                let body = format!("VFFW|{from_node}|{domain_scope}|{kind}|{env_b64}");
+                if !Self::verify_frame_sig(&peer.ed_pk_b64, &body, sig_b64) {
+                    self.auth_denies = self.auth_denies.saturating_add(1);
+                    return;
+                }
+                let Some(eb) = Self::decode_b64_any(env_b64) else {
+                    return;
+                };
+                let Ok(env) = String::from_utf8(eb) else {
+                    return;
+                };
+                if self.sealed_inbox.len() >= 64 {
+                    self.sealed_inbox.remove(0);
+                }
+                self.sealed_inbox.push(format!("{from_node}|{domain_scope}|{kind}|{env}"));
+                self.ensure_local_node_keys();
+                let my_id = self.identity_id.clone();
+                let ack = self.sign_frame_body(&format!("VFFA|{my_id}|{kind}|OK"));
+                let _ = self.send_udp_bytes(src_ip, src_port, ack.as_bytes());
+            }
+            ("VFFA", from_node) if parts.len() == 5 => {
+                let (kind, st, sig_b64) = (parts[2], parts[3], parts[4]);
+                let Some(peer) = self.nodes.iter().find(|n| n.node_id == from_node && n.verified) else {
+                    return;
+                };
+                let body = format!("VFFA|{from_node}|{kind}|{st}");
+                if Self::verify_frame_sig(&peer.ed_pk_b64, &body, sig_b64) {
+                    self.remote_replies.push(format!("ACK|{from_node}|{kind}"));
+                }
+            }
+            ("VFRC", req_id) if parts.len() == 6 => {
+                let (from_node, svc, pay_b64, sig_b64) = (parts[2], parts[3], parts[4], parts[5]);
+                let Some(peer) = self.nodes.iter().find(|n| n.node_id == from_node && n.verified).cloned() else {
+                    self.auth_denies = self.auth_denies.saturating_add(1);
+                    return;
+                };
+                let body = format!("VFRC|{req_id}|{from_node}|{svc}|{pay_b64}");
+                if !Self::verify_frame_sig(&peer.ed_pk_b64, &body, sig_b64) {
+                    self.auth_denies = self.auth_denies.saturating_add(1);
+                    return;
+                }
+                let payload = Self::decode_b64_any(pay_b64)
+                    .and_then(|b| String::from_utf8(b).ok())
+                    .unwrap_or_default();
+                self.ensure_local_node_keys();
+                let my_id = self.identity_id.clone();
+                let my_dom = self.domain_id.clone();
+                let (st_str, reply_txt) = if svc.contains("aurum") || svc.contains("vault") || svc.contains("vmail") {
+                    self.auth_denies = self.auth_denies.saturating_add(1);
+                    ("ERR", String::from("E_PERM:private_domain_isolated"))
+                } else {
+                    match svc {
+                        "ping" => ("OK", format!("PONG|{my_id}|{my_dom}")),
+                        "echo" => ("OK", format!("ECHO|{my_id}|{payload}")),
+                        "status" => (
+                            "OK",
+                            format!("STATUS|node={my_id}|dom={my_dom}|nodes={}|sealed={}", self.nodes.len(), self.sealed_inbox.len()),
+                        ),
+                        "vtx_status" => {
+                            let ep = svc_lookup(VTX_SERVICE_NAME);
+                            if ep > 0 {
+                                let res = match vtx_status(ep as u32) {
+                                    Ok(vs) => (
+                                        "OK",
+                                        format!(
+                                            "VTX|accounts={}|txs={}|live_market={}",
+                                            vs.account_count, vs.tx_count, vs.live_market_enabled
+                                        ),
+                                    ),
+                                    Err(e) => ("ERR", format!("E_VTX:{e}")),
+                                };
+                                let _ = cap_close(ep as u32);
+                                res
+                            } else {
+                                ("ERR", String::from("E_NOTFOUND:vtx"))
+                            }
+                        }
+                        _ => ("ERR", String::from("E_NOSYS")),
+                    }
+                };
+                let rep_b64 = Base64UrlUnpadded::encode_string(reply_txt.as_bytes());
+                let rep_frame = self.sign_frame_body(&format!("VFRR|{req_id}|{st_str}|{rep_b64}"));
+                let _ = self.send_udp_bytes(src_ip, src_port, rep_frame.as_bytes());
+            }
+            ("VFRR", req_id) if parts.len() == 5 => {
+                let (st_str, rep_b64, sig_b64) = (parts[2], parts[3], parts[4]);
+                let body = format!("VFRR|{req_id}|{st_str}|{rep_b64}");
+                let verified = self.nodes.iter().any(|n| {
+                    n.verified && n.ip == src_ip && Self::verify_frame_sig(&n.ed_pk_b64, &body, sig_b64)
+                });
+                if !verified {
+                    self.auth_denies = self.auth_denies.saturating_add(1);
+                    return;
+                }
+                let rep_txt = Self::decode_b64_any(rep_b64)
+                    .and_then(|b| String::from_utf8(b).ok())
+                    .unwrap_or_default();
+                if self.remote_replies.len() >= 32 {
+                    self.remote_replies.remove(0);
+                }
+                self.remote_replies.push(format!("RPC|{req_id}|{st_str}|{rep_txt}"));
+            }
+            _ => {}
+        }
+    }
+
+    fn pump_udp_ms(&mut self, wait_ms: u16) {
+        if let Some((ip, port, data)) = self.recv_udp_once(wait_ms) {
+            self.handle_udp_packet(ip, port, &data);
+            for _ in 0..8 {
+                if let Some((ip2, port2, data2)) = self.recv_udp_once(0) {
+                    self.handle_udp_packet(ip2, port2, &data2);
+                } else {
+                    break;
+                }
+            }
+        }
+    }
+
+    fn send_sealed_item(&mut self, item: &SealedOutboxItem) -> Result<(), i64> {
+        let Some(peer) = self
+            .nodes
+            .iter()
+            .find(|n| n.node_id == item.target_node || n.domain == item.target_node)
+            .cloned()
+        else {
+            return Err(E_NOTFOUND);
+        };
+        if !peer.verified {
+            self.auth_denies = self.auth_denies.saturating_add(1);
+            return Err(E_PERM);
+        }
+        self.ensure_local_node_keys();
+        let my_id = self.identity_id.clone();
+        let env_b64 = Base64UrlUnpadded::encode_string(item.envelope.as_bytes());
+        let frame = self.sign_frame_body(&format!(
+            "VFFW|{my_id}|{}|{}|{env_b64}",
+            item.domain_scope, item.kind
+        ));
+        let ack_key = format!("ACK|{}|{}", peer.node_id, item.kind);
+        self.remote_replies.retain(|r| r != &ack_key);
+        self.send_udp_bytes(peer.ip, peer.udp_port, frame.as_bytes())?;
+        let t0 = uptime_ms();
+        while uptime_ms().saturating_sub(t0) < 220 {
+            self.pump_udp_ms(15);
+            if let Some(pos) = self.remote_replies.iter().position(|r| r == &ack_key) {
+                self.remote_replies.remove(pos);
+                return Ok(());
+            }
+        }
+        Err(E_AGAIN)
+    }
+
+    fn op_discover(&mut self, req: &str) -> Result<String, i64> {
+        let tgt = req.trim();
+        let (ip_s, port) = if let Some((a, b)) = tgt.split_once(':') {
+            (a.trim(), b.trim().parse::<u16>().map_err(|_| E_INVAL)?)
+        } else {
+            (tgt, 18777)
+        };
+        let ip = parse_ipv4(ip_s).ok_or(E_INVAL)?;
+        if port == 0 {
+            return Err(E_INVAL);
+        }
+        self.ensure_local_node_keys();
+        let my_id = self.identity_id.clone();
+        let my_dom = self.domain_id.clone();
+        let my_ed = self.local_ed_pk_b64();
+        let my_hpke = self.local_hpke_pk_b64();
+        let sig_full = self.sign_frame_body(&format!("VFND|{my_id}|{my_dom}|{my_hpke}"));
+        let sig_only = sig_full.rsplit('|').next().unwrap_or("");
+        let pkt = format!("VFND|REQ|{my_id}|{my_dom}|{my_ed}|{my_hpke}|{sig_only}");
+
+        let start = uptime_ms();
+        let mut resent = 0u8;
+        self.send_udp_bytes(ip, port, pkt.as_bytes())?;
+        while uptime_ms().saturating_sub(start) < 900 {
+            self.pump_udp_ms(25);
+            if let Some(n) = self
+                .nodes
+                .iter()
+                .find(|n| n.ip == ip && n.udp_port == port && n.verified && n.last_seen_ms >= start)
+            {
+                return Ok(format!(
+                    "NODE|{}|{}|{}.{}.{}.{}:{}|verified=1|ed={}|hpke={}",
+                    n.node_id,
+                    n.domain,
+                    n.ip[0], n.ip[1], n.ip[2], n.ip[3],
+                    n.udp_port,
+                    &n.ed_pk_b64[..n.ed_pk_b64.len().min(12)],
+                    &n.hpke_pk_b64[..n.hpke_pk_b64.len().min(12)],
+                ));
+            }
+            let elapsed = uptime_ms().saturating_sub(start);
+            if resent == 0 && elapsed >= 150 {
+                resent = 1;
+                let _ = self.send_udp_bytes(ip, port, pkt.as_bytes());
+            } else if resent == 1 && elapsed >= 450 {
+                resent = 2;
+                let _ = self.send_udp_bytes(ip, port, pkt.as_bytes());
+            }
+        }
+        Err(E_AGAIN)
+    }
+
+    fn op_trust_node(&mut self, req: &str) -> Result<String, i64> {
+        let s = req.trim();
+        if let Some(nid) = s.strip_prefix("revoke|") {
+            let nid = nid.trim();
+            let Some(n) = self.nodes.iter_mut().find(|x| x.node_id == nid) else {
+                return Err(E_NOTFOUND);
+            };
+            n.verified = false;
+            self.save_nodes();
+            return Ok(format!("NODE_REVOKED|{nid}"));
+        }
+        if let Some(nid) = s.strip_prefix("trust|") {
+            let nid = nid.trim();
+            let Some(n) = self.nodes.iter_mut().find(|x| x.node_id == nid) else {
+                return Err(E_NOTFOUND);
+            };
+            n.verified = true;
+            self.save_nodes();
+            return Ok(format!("NODE_TRUSTED|{nid}"));
+        }
+        let parts: Vec<&str> = s.split('|').collect();
+        if parts.len() != 6 {
+            return Err(E_INVAL);
+        }
+        let (nid, dom, addr, ed_b64, hpke_b64, sig_b64) =
+            (parts[0], parts[1], parts[2], parts[3], parts[4], parts[5]);
+        let (ip_s, port) = addr.split_once(':').unwrap_or((addr, "18777"));
+        let ip = parse_ipv4(ip_s).ok_or(E_INVAL)?;
+        let port = port.parse::<u16>().map_err(|_| E_INVAL)?;
+        let sign_body = format!("VFND|{nid}|{dom}|{hpke_b64}");
+        if !Self::verify_frame_sig(ed_b64, &sign_body, sig_b64) {
+            self.auth_denies = self.auth_denies.saturating_add(1);
+            return Err(E_PERM);
+        }
+        self.upsert_trusted_node(TrustedNode {
+            node_id: nid.to_string(),
+            domain: dom.to_string(),
+            ip,
+            udp_port: port,
+            ed_pk_b64: ed_b64.to_string(),
+            hpke_pk_b64: hpke_b64.to_string(),
+            verified: true,
+            last_seen_ms: uptime_ms(),
+        });
+        Ok(format!("NODE_TRUSTED|{nid}|{dom}"))
+    }
+
+    fn op_forward_sealed(&mut self, req: &str, caller_proc: &str) -> Result<String, i64> {
+        // Format: domain_scope|target_node|kind|envelope
+        let mut it = req.splitn(4, '|');
+        let domain_scope = it.next().ok_or(E_INVAL)?.trim();
+        let target_node = it.next().ok_or(E_INVAL)?.trim();
+        let kind = it.next().ok_or(E_INVAL)?.trim();
+        let envelope = it.next().ok_or(E_INVAL)?;
+        if domain_scope.is_empty() || target_node.is_empty() || kind.is_empty() || envelope.is_empty() {
+            return Err(E_INVAL);
+        }
+        if domain_scope.starts_with("aurum") && caller_proc != "svc_aurum" {
+            self.auth_denies = self.auth_denies.saturating_add(1);
+            self.audit(LOG_LEVEL_WARN, "[svc:fed] aurum_forward_denied");
+            return Err(E_PERM);
+        }
+        let item = SealedOutboxItem {
+            target_node: target_node.to_string(),
+            domain_scope: domain_scope.to_string(),
+            kind: kind.to_string(),
+            envelope: envelope.to_string(),
+        };
+        match self.send_sealed_item(&item) {
+            Ok(()) => Ok(format!("FORWARDED|node={target_node}|domain={domain_scope}|kind={kind}")),
+            Err(E_PERM) => Err(E_PERM),
+            Err(E_NOTFOUND) => Err(E_NOTFOUND),
+            Err(_) => {
+                if self.sealed_outbox.len() >= 32 {
+                    self.sealed_outbox.remove(0);
+                }
+                self.sealed_outbox.push(item);
+                self.save_sealed_outbox();
+                Ok(format!("QUEUED|offline_pending={}|node={target_node}", self.sealed_outbox.len()))
+            }
+        }
+    }
+
+    fn op_remote_call(&mut self, req: &str) -> Result<String, i64> {
+        let mut it = req.splitn(3, '|');
+        let target_node = it.next().ok_or(E_INVAL)?.trim();
+        let svc = it.next().ok_or(E_INVAL)?.trim();
+        let payload = it.next().unwrap_or("");
+        if target_node.is_empty() || svc.is_empty() {
+            return Err(E_INVAL);
+        }
+        if svc.contains("aurum") || svc.contains("vault") || svc.contains("vmail") {
+            self.auth_denies = self.auth_denies.saturating_add(1);
+            return Err(E_PERM);
+        }
+        let Some(peer) = self
+            .nodes
+            .iter()
+            .find(|n| n.node_id == target_node || n.domain == target_node)
+            .cloned()
+        else {
+            return Err(E_NOTFOUND);
+        };
+        if !peer.verified {
+            self.auth_denies = self.auth_denies.saturating_add(1);
+            return Err(E_PERM);
+        }
+        self.ensure_local_node_keys();
+        let my_id = self.identity_id.clone();
+        let req_id = format!("{:x}", uptime_ms());
+        let pay_b64 = Base64UrlUnpadded::encode_string(payload.as_bytes());
+        let frame = self.sign_frame_body(&format!("VFRC|{req_id}|{my_id}|{svc}|{pay_b64}"));
+        let prefix = format!("RPC|{req_id}|");
+        let start = uptime_ms();
+        let mut resent = false;
+        self.send_udp_bytes(peer.ip, peer.udp_port, frame.as_bytes())?;
+        while uptime_ms().saturating_sub(start) < 850 {
+            self.pump_udp_ms(20);
+            if let Some(pos) = self.remote_replies.iter().position(|r| r.starts_with(&prefix)) {
+                let line = self.remote_replies.remove(pos);
+                let rest = &line[prefix.len()..];
+                if let Some((st_s, rep_txt)) = rest.split_once('|') {
+                    if st_s == "ERR" && rep_txt.starts_with("E_PERM") {
+                        return Err(E_PERM);
+                    }
+                    return Ok(format!("REMOTE_{st_s}|{rep_txt}"));
+                }
+            }
+            if !resent && uptime_ms().saturating_sub(start) >= 200 {
+                resent = true;
+                let _ = self.send_udp_bytes(peer.ip, peer.udp_port, frame.as_bytes());
+            }
+        }
+        Err(E_AGAIN)
+    }
+
+    fn op_node_list(&mut self) -> String {
+        self.ensure_local_node_keys();
+        let _ = self.ensure_udp();
+        let mut out = format!(
+            "SELF|{}|{}|ed={}|hpke={}|sealed_outbox={}|sealed_inbox={}\n",
+            self.identity_id,
+            self.domain_id,
+            &self.local_ed_pk_b64()[..self.local_ed_pk_b64().len().min(12)],
+            &self.local_hpke_pk_b64()[..self.local_hpke_pk_b64().len().min(12)],
+            self.sealed_outbox.len(),
+            self.sealed_inbox.len(),
+        );
+        for n in &self.nodes {
+            out.push_str(&format!(
+                "NODE|{}|{}|{}.{}.{}.{}:{}|verified={}\n",
+                n.node_id,
+                n.domain,
+                n.ip[0], n.ip[1], n.ip[2], n.ip[3],
+                n.udp_port,
+                if n.verified { 1 } else { 0 },
+            ));
+        }
+        out
     }
 
     fn op_inbox_search(&self, query: &str) -> String {
@@ -1757,6 +2543,7 @@ impl FedDaemon {
         }
 
         // Enforce per-PID capability BEFORE doing any crypto/network work
+        let caller_proc = Self::proc_name(pid).unwrap_or_default();
         let allowed = match req.tag {
             FED_OP_STATS => {
                 if self.has_any_cap(pid, FED_CAP_ALL) {
@@ -1766,8 +2553,15 @@ impl FedDaemon {
                     false
                 }
             }
-            FED_OP_CONFIG | FED_OP_IDENTITY_BIND | FED_OP_REAUTH | FED_OP_REVOKE_SELF | FED_OP_MAIL_BIND => {
+            FED_OP_CONFIG | FED_OP_IDENTITY_BIND | FED_OP_REAUTH | FED_OP_REVOKE_SELF | FED_OP_MAIL_BIND | FED_OP_TRUST_NODE => {
                 self.check_cap(pid, FED_CAP_ADMIN, false)
+            }
+            FED_OP_DISCOVER => {
+                if caller_proc == "svc_aurum" {
+                    true
+                } else {
+                    self.check_cap(pid, FED_CAP_ADMIN, false)
+                }
             }
             FED_OP_CONTACT_UPSERT | FED_OP_CONTACT_SYNC => {
                 self.check_cap(pid, FED_CAP_DIR, false)
@@ -1780,9 +2574,41 @@ impl FedDaemon {
                     false
                 }
             }
-            FED_OP_SEND_HPKE | FED_OP_MAIL_SEND => self.check_cap(pid, FED_CAP_SEND, true),
-            FED_OP_FLUSH => self.check_cap(pid, FED_CAP_SEND, false),
-            FED_OP_POLL_INBOX | FED_OP_INBOX_SEARCH | FED_OP_MAIL_ROUTE | FED_OP_MAIL_INBOX | FED_OP_MAIL_READ => {
+            FED_OP_NODE_LIST => {
+                if self.has_any_cap(pid, FED_CAP_ALL)
+                    || matches!(caller_proc.as_str(), "svc_aurum" | "u_aurum_gui" | "u_vmail_gui" | "v_desktop")
+                {
+                    true
+                } else {
+                    self.auth_denies = self.auth_denies.saturating_add(1);
+                    false
+                }
+            }
+            FED_OP_SEND_HPKE | FED_OP_MAIL_SEND | FED_OP_REMOTE_CALL => {
+                self.check_cap(pid, FED_CAP_SEND, true)
+            }
+            FED_OP_FORWARD_SEALED => {
+                if caller_proc == "svc_aurum" {
+                    true
+                } else {
+                    self.check_cap(pid, FED_CAP_SEND, true)
+                }
+            }
+            FED_OP_FLUSH => {
+                if caller_proc == "svc_aurum" {
+                    true
+                } else {
+                    self.check_cap(pid, FED_CAP_SEND, false)
+                }
+            }
+            FED_OP_POLL_INBOX => {
+                if caller_proc == "svc_aurum" {
+                    true
+                } else {
+                    self.check_cap(pid, FED_CAP_RECV, false)
+                }
+            }
+            FED_OP_INBOX_SEARCH | FED_OP_MAIL_ROUTE | FED_OP_MAIL_INBOX | FED_OP_MAIL_READ => {
                 self.check_cap(pid, FED_CAP_RECV, false)
             }
             _ => false,
@@ -1819,8 +2645,8 @@ impl FedDaemon {
             FED_OP_CONTACT_SYNC => self.op_contact_sync(req_str),
             FED_OP_CONTACT_LIST => Ok(self.op_contact_list()),
             FED_OP_SEND_HPKE => self.op_send_hpke(req_str),
-            FED_OP_FLUSH => self.op_flush(),
-            FED_OP_POLL_INBOX => self.op_poll_inbox(),
+            FED_OP_FLUSH => self.op_flush(&caller_proc),
+            FED_OP_POLL_INBOX => self.op_poll_inbox(req_str, &caller_proc),
             FED_OP_INBOX_SEARCH => Ok(self.op_inbox_search(req_str)),
             FED_OP_REAUTH => self.do_challenge_verify().map(|_| {
                 self.save_state();
@@ -1832,6 +2658,11 @@ impl FedDaemon {
             FED_OP_MAIL_SEND => self.op_mail_send(req_str),
             FED_OP_MAIL_INBOX => self.op_mail_inbox(req_str),
             FED_OP_MAIL_READ => self.op_mail_read(req_str),
+            FED_OP_DISCOVER => self.op_discover(req_str),
+            FED_OP_TRUST_NODE => self.op_trust_node(req_str),
+            FED_OP_FORWARD_SEALED => self.op_forward_sealed(req_str, &caller_proc),
+            FED_OP_REMOTE_CALL => self.op_remote_call(req_str),
+            FED_OP_NODE_LIST => Ok(self.op_node_list()),
             _ => Err(E_NOSYS),
         };
 
@@ -1934,23 +2765,36 @@ pub extern "C" fn _start() -> ! {
 
     let mut daemon = FedDaemon::new(vfs_ep, log_ep);
     daemon.load_all();
-    daemon.audit(LOG_LEVEL_INFO, "[svc:fed] started_phase61");
-    print("[svc:fed] online (TLS1.3 + RFC9180 HPKE E2EE; MLS=E_NOSYS)\n");
+    daemon.ensure_local_node_keys();
+    daemon.audit(LOG_LEVEL_INFO, "[svc:fed] started_horizon");
+    print("[svc:fed] online (TLS1.3 + RFC9180 HPKE E2EE + UDP Node Discovery/RPC; MLS=E_NOSYS)\n");
 
     let mut req = IpcMsg::empty();
     let mut ticks = 0u32;
     loop {
-        let rcap = ipc_recv(srv_ep, &mut req);
-        if rcap < 0 {
+        let rcap = ipc_try_recv(srv_ep, &mut req);
+        if rcap >= 0 {
+            let rep = daemon.handle_ipc(&req);
+            if rcap > 0 {
+                let _ = ipc_reply(rcap as u32, &rep);
+            }
+            ticks = ticks.wrapping_add(1);
+            if ticks % 16 == 0 {
+                daemon.sweep_dead_grants();
+            }
+            continue;
+        }
+        if rcap != E_AGAIN {
             exit(-4);
         }
-        let rep = daemon.handle_ipc(&req);
-        if rcap > 0 {
-            let _ = ipc_reply(rcap as u32, &rep);
-        }
         ticks = ticks.wrapping_add(1);
-        if ticks % 16 == 0 {
-            daemon.sweep_dead_grants();
+        if daemon.udp_sock.is_some() {
+            if ticks % 4 == 0 {
+                daemon.pump_udp_ms(0);
+            }
+        } else if matches!(ticks, 10 | 30 | 60) || ticks % 100 == 0 {
+            let _ = daemon.ensure_udp();
         }
+        let _ = sleep_ms(10);
     }
 }

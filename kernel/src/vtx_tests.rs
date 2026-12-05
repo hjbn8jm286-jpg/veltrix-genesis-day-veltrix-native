@@ -34,7 +34,7 @@ fn wait_proc(pid: u32, timeout_ms: u64) -> bool {
 }
 
 fn find_live_pid_by_name(target: &[u8]) -> Option<u32> {
-    for slot in 1..32usize {
+    for slot in 1..64usize {
         if let Some(pi) = veltrix_sched::proc_info(slot) {
             if pi.state == 1 && pi.pid != 0 {
                 let end = pi.name.iter().position(|&b| b == 0).unwrap_or(pi.name.len());
@@ -220,7 +220,7 @@ pub fn run_vtx_suite() -> bool {
     }
     let _ = kill_process(init_pid);
     let _ = kill_process(vfs_pid);
-    for slot in 1..32usize {
+    for slot in 1..64usize {
         if let Some(pi) = veltrix_sched::proc_info(slot) {
             if pi.state == 1 && pi.pid != 0 {
                 let _ = kill_process(pi.pid);

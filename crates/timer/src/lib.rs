@@ -117,6 +117,7 @@ pub fn on_interrupt() {
     unsafe {
         write_cntv_tval(PERIOD_TICKS);
         write_cntv_ctl(1);
+        asm!("isb", options(nostack, preserves_flags));
     }
 }
 

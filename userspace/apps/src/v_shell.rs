@@ -81,12 +81,17 @@ impl RxQueue {
                 return len;
             } else if b == 0x08 || b == 0x7f {
                 if len > 0 {
-                    len -= 1;
+                    while len > 0 && (buf[len - 1] & 0xC0) == 0x80 {
+                        len -= 1;
+                    }
+                    if len > 0 {
+                        len -= 1;
+                    }
                     if echo {
                         print("\x08 \x08");
                     }
                 }
-            } else if (0x20..0x7f).contains(&b) {
+            } else if (0x20..0x7f).contains(&b) || (0x80..=0xf4).contains(&b) {
                 if len < buf.len() {
                     buf[len] = b;
                     len += 1;
@@ -155,7 +160,7 @@ fn split_first(s: &[u8]) -> (&[u8], &[u8]) {
 }
 
 fn cmd_help() {
-    print("Veltrix V-Shell 0.2.0 (Genesis Day — live kernel & system state):\n");
+    print("Veltrix V-Shell 0.3.0 (Horizon — live kernel & system state):\n");
     print("  help                       show this help\n");
     print("  version | uname            kernel version & architecture\n");
     print("  date                       live PL031 hardware RTC UTC clock\n");
@@ -171,11 +176,14 @@ fn cmd_help() {
     print("  sync                       flush persistent data volume\n");
     print("  service status | services  live registered services & supervisor state\n");
     print("  app list | app launch <n>  list & launch real EL0 applications\n");
-    print("  pkg list|install|run|uninstall  native app package manager\n");
+    print("  pkg list|install|pull|run|rollback|uninstall|info  VPK1 package manager\n");
+    print("  sys info|init|backup|verify|restore|check          virtual disk & recovery\n");
     print("  config show|get|set        persistent /data/etc/system.conf\n");
     print("  net info|ping|arp|udp|http live VirtIO-Net TCP/IP stack\n");
     print("  dmesg | log dump|stats|write|persist  syslog & diagnostics\n");
     print("  vmail <subcmd>             native sealed & Treaty HPKE mail ('vmail help')\n");
+    print("  aurum <subcmd>             AURUM IV Native Olm-v3 + Vault ('aurum help')\n");
+    print("  media <subcmd>             V-Lens Native Audio/Screen/Media ('media help')\n");
     print("  vtx <subcmd>               VTX Genesis 0.0.1 test quota ledger ('vtx help')\n");
     print("  ps | mem | uptime | run <path> | clear | reboot | shutdown | exit\n");
 }
@@ -240,7 +248,7 @@ fn cmd_mem() {
 
 fn cmd_ps() {
     print("PID   STATE    TICKS    NAME\n");
-    for slot in 0..32usize {
+    for slot in 0..64usize {
         let mut pi = ProcInfo::empty();
         if sysinfo_proc(slot, &mut pi) == E_OK && pi.state != 0 {
             print_u64(pi.pid as u64);
@@ -263,7 +271,7 @@ fn cmd_ps() {
 fn cmd_services() {
     print("SERVICE              OWNER_PID\n");
     let mut any = false;
-    for slot in 0..24usize {
+    for slot in 0..48usize {
         let mut si = SvcInfo::empty();
         if sysinfo_service(slot, &mut si) == E_OK && si.used != 0 {
             any = true;
@@ -961,22 +969,225 @@ fn cmd_config(vfs_ep: u32, log_ep: Option<u32>, arg: &[u8]) {
     }
 }
 
-fn cmd_pkg(vfs_ep: u32, init_ep: u32, log_ep: Option<u32>, arg: &[u8]) {
+fn crc32_slice(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in data {
+        crc ^= b as u32;
+        for _ in 0..8 {
+            let m = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xEDB8_8320 & m);
+        }
+    }
+    !crc
+}
+
+fn cmd_sys(vfs_ep: u32, log_ep: Option<u32>, arg: &[u8]) {
+    let (sub, _) = split_first(arg);
+    const SNAP: &str = "/data/backup/sys_snapshot.vdb";
+    const CONF: &str = "/data/etc/horizon.conf";
+    const REG: &str = "/data/apps/reg.bin";
+    match sub {
+        b"" | b"info" => {
+            print("[sys] disk_scope=virtio-virtual-only (VFS0 RO + VFSW RW)\n");
+            let mut buf = [0u8; 128];
+            let vn = read_small_file(vfs_ep, "/boot/version.txt", &mut buf);
+            if vn > 0 {
+                print("[sys] boot:\n");
+                print_bytes(&buf[..vn]);
+            }
+            print("[sys] data=");
+            let data_mounted = vfs_volume_info(vfs_ep)
+                .map(|(_, _, ok, bad, _)| ok && !bad)
+                .unwrap_or(false);
+            print(if data_mounted { "mounted" } else { "offline" });
+            print(" conf=");
+            print(if vfs_stat(vfs_ep, CONF).is_ok() { "yes" } else { "no" });
+            print(" snapshot=");
+            if let Ok((sz, _fl, _crc)) = vfs_stat(vfs_ep, SNAP) {
+                print("present (");
+                print_u64(sz as u64);
+                print(" bytes)\n");
+            } else {
+                print("none\n");
+            }
+        }
+        b"init" => {
+            for d in ["/data/etc", "/data/app", "/data/apps", "/data/ad", "/data/inbox", "/data/backup"] {
+                let _ = vfs_mkdir(vfs_ep, d);
+            }
+            if vfs_stat(vfs_ep, CONF).is_err() {
+                let _ = vfs_write_file(vfs_ep, CONF, b"os=veltrix-0.3.0-horizon\ndisk_scope=virtio-virtual-only\n");
+            }
+            let _ = vfs_sync(vfs_ep);
+            print("[sys] virtual disk /data layout initialized\n");
+        }
+        b"backup" => {
+            let _ = vfs_mkdir(vfs_ep, "/data/backup");
+            let mut conf = [0u8; 256];
+            let cn = read_small_file(vfs_ep, CONF, &mut conf);
+            let mut reg = [0u8; 2048];
+            let rn = read_small_file(vfs_ep, REG, &mut reg);
+            let mut buf = [0u8; 2400];
+            buf[0..4].copy_from_slice(b"VSBK");
+            buf[4..8].copy_from_slice(&1u32.to_le_bytes());
+            buf[8..12].copy_from_slice(&(cn as u32).to_le_bytes());
+            buf[12..16].copy_from_slice(&(rn as u32).to_le_bytes());
+            let mut pos = 20usize;
+            buf[pos..pos + cn].copy_from_slice(&conf[..cn]);
+            pos += cn;
+            buf[pos..pos + rn].copy_from_slice(&reg[..rn]);
+            pos += rn;
+            let crc = crc32_slice(&buf[0..16]) ^ crc32_slice(&buf[20..pos]);
+            buf[16..20].copy_from_slice(&crc.to_le_bytes());
+            let _ = vfs_unlink(vfs_ep, SNAP);
+            let rc = vfs_write_file(vfs_ep, SNAP, &buf[..pos]);
+            let _ = vfs_sync(vfs_ep);
+            print(if rc >= 0 { "[sys] snapshot saved OK\n" } else { "[sys] snapshot FAILED\n" });
+        }
+        b"verify" => {
+            let mut buf = [0u8; 2400];
+            let n = read_small_file(vfs_ep, SNAP, &mut buf);
+            if n < 20 || &buf[0..4] != b"VSBK" {
+                print("[sys] verify FAILED (missing or bad magic)\n");
+                return;
+            }
+            let cn = u32::from_le_bytes([buf[8], buf[9], buf[10], buf[11]]) as usize;
+            let rn = u32::from_le_bytes([buf[12], buf[13], buf[14], buf[15]]) as usize;
+            let scrc = u32::from_le_bytes([buf[16], buf[17], buf[18], buf[19]]);
+            let calc = crc32_slice(&buf[0..16]) ^ crc32_slice(&buf[20..n]);
+            if 20 + cn + rn == n && calc == scrc {
+                print("[sys] snapshot CRC32 VERIFIED bytes=");
+                print_u64(n as u64);
+                print("\n");
+            } else {
+                print("[sys] verify FAILED (CRC mismatch)\n");
+            }
+        }
+        b"restore" => {
+            let mut buf = [0u8; 2400];
+            let n = read_small_file(vfs_ep, SNAP, &mut buf);
+            if n < 20 || &buf[0..4] != b"VSBK" {
+                print("[sys] restore FAILED (no snapshot)\n");
+                return;
+            }
+            let cn = u32::from_le_bytes([buf[8], buf[9], buf[10], buf[11]]) as usize;
+            let rn = u32::from_le_bytes([buf[12], buf[13], buf[14], buf[15]]) as usize;
+            let scrc = u32::from_le_bytes([buf[16], buf[17], buf[18], buf[19]]);
+            let calc = crc32_slice(&buf[0..16]) ^ crc32_slice(&buf[20..n]);
+            if 20 + cn + rn != n || calc != scrc {
+                print("[sys] restore ABORTED (CRC mismatch)\n");
+                return;
+            }
+            let _ = vfs_mkdir(vfs_ep, "/data/etc");
+            let _ = vfs_mkdir(vfs_ep, "/data/apps");
+            if cn > 0 {
+                let _ = vfs_unlink(vfs_ep, CONF);
+                let _ = vfs_write_file(vfs_ep, CONF, &buf[20..20 + cn]);
+            }
+            if rn > 0 {
+                let _ = vfs_unlink(vfs_ep, REG);
+                let _ = vfs_write_file(vfs_ep, REG, &buf[20 + cn..20 + cn + rn]);
+            }
+            let _ = vfs_sync(vfs_ep);
+            if let Some(lep) = log_ep {
+                let _ = syslog(lep, LOG_LEVEL_INFO, "sys snapshot restored");
+            }
+            print("[sys] snapshot restored OK\n");
+        }
+        b"check" => {
+            let _ = vfs_mkdir(vfs_ep, "/data/backup");
+            let p = "/data/backup/_chk.tmp";
+            let pat = b"VFSW_CHECK_OK";
+            let _ = vfs_unlink(vfs_ep, p);
+            let w = vfs_write_file(vfs_ep, p, pat);
+            let _ = vfs_sync(vfs_ep);
+            let mut rd = [0u8; 32];
+            let r = read_small_file(vfs_ep, p, &mut rd);
+            let _ = vfs_unlink(vfs_ep, p);
+            let _ = vfs_sync(vfs_ep);
+            if w >= 0 && r == pat.len() && &rd[..r] == pat {
+                print("[sys] VFSW integrity check PASSED\n");
+            } else {
+                print("[sys] VFSW integrity check FAILED\n");
+            }
+        }
+        _ => print("usage: sys info | init | backup | verify | restore | check\n"),
+    }
+}
+
+fn cmd_pkg(vfs_ep: u32, init_ep: u32, net_ep: Option<u32>, log_ep: Option<u32>, arg: &[u8]) {
     let (sub, rest) = split_first(arg);
+    let pkg_ep = svc_lookup(PKG_SVC_NAME);
+    let has_pkg = pkg_ep > 0;
+
     match sub {
         b"list" => {
-            let mut db = [0u8; 512];
-            let n = read_small_file(vfs_ep, "/data/etc/packages.db", &mut db);
-            if n == 0 {
-                print("(no packages installed)\n");
+            if has_pkg {
+                let ep = pkg_ep as u32;
+                let mut cnt = 0u32;
+                print("VPK1 SIGNED APPS:\n");
+                loop {
+                    match libveltrix::sdk::vpackage::list_slot_ex(ep, cnt) {
+                        Ok(e) => {
+                            print("  ");
+                            print(e.id_str());
+                            print(" v=");
+                            print_u64(e.version as u64);
+                            print(" elf=");
+                            print_u64(e.elf_len as u64);
+                            print(if e.has_prev { " [rollback-ready]\n" } else { "\n" });
+                            cnt += 1;
+                        }
+                        Err(_) => break,
+                    }
+                }
+                if cnt == 0 {
+                    print("  (none)\n");
+                }
+                let _ = cap_close(ep);
             } else {
-                print("INSTALLED APPS:\n");
-                print_bytes(&db[..n]);
+                let mut db = [0u8; 512];
+                let n = read_small_file(vfs_ep, "/data/etc/packages.db", &mut db);
+                if n == 0 {
+                    print("(no packages installed)\n");
+                } else {
+                    print("INSTALLED APPS:\n");
+                    print_bytes(&db[..n]);
+                }
             }
         }
         b"install" => {
             let (src_b, name_b) = split_first(rest);
-            let (Ok(src), Ok(name)) = (core::str::from_utf8(src_b), core::str::from_utf8(name_b)) else {
+            let Ok(src) = core::str::from_utf8(src_b) else {
+                if has_pkg { let _ = cap_close(pkg_ep as u32); }
+                print("usage: pkg install <vpk_path> | pkg install <src_elf> <app_name>\n");
+                return;
+            };
+            if name_b.is_empty() && has_pkg && !src.is_empty() {
+                let ep = pkg_ep as u32;
+                match libveltrix::sdk::vpackage::install_from_vfs(ep, vfs_ep, src) {
+                    Ok((ver, upg)) => {
+                        print("[pkg] VPK1 verified & ");
+                        print(if upg { "upgraded v=" } else { "installed v=" });
+                        print_u64(ver as u64);
+                        print("\n");
+                        if let Some(lep) = log_ep {
+                            let _ = syslog(lep, LOG_LEVEL_INFO, "vpk installed signed app");
+                        }
+                    }
+                    Err(e) => {
+                        print("[pkg] VPK1 REJECTED err=");
+                        print_i64(e);
+                        print("\n");
+                    }
+                }
+                let _ = cap_close(ep);
+                return;
+            }
+            if has_pkg {
+                let _ = cap_close(pkg_ep as u32);
+            }
+            let Ok(name) = core::str::from_utf8(name_b) else {
                 print("usage: pkg install <src_elf> <app_name>\n");
                 return;
             };
@@ -993,7 +1204,6 @@ fn cmd_pkg(vfs_ep: u32, init_ep: u32, log_ep: Option<u32>, arg: &[u8]) {
             let dst_str = core::str::from_utf8(&dst[..prefix.len() + name.len()]).unwrap_or("");
             match vfs_copy_file(vfs_ep, src, dst_str, true) {
                 Ok(nbytes) => {
-                    // Append to persistent /data/etc/packages.db (deduplicating existing name)
                     let mut db = [0u8; 512];
                     let old_n = read_small_file(vfs_ep, "/data/etc/packages.db", &mut db);
                     let mut new_db = [0u8; 512];
@@ -1019,9 +1229,6 @@ fn cmd_pkg(vfs_ep: u32, init_ep: u32, log_ep: Option<u32>, arg: &[u8]) {
                     print(" (");
                     print_u64(nbytes as u64);
                     print(" bytes)\n");
-                    if let Some(lep) = log_ep {
-                        let _ = syslog(lep, LOG_LEVEL_INFO, "pkg installed native ELF64 app");
-                    }
                 }
                 Err(e) => {
                     print("[pkg] install rejected err=");
@@ -1030,8 +1237,91 @@ fn cmd_pkg(vfs_ep: u32, init_ep: u32, log_ep: Option<u32>, arg: &[u8]) {
                 }
             }
         }
+        b"pull" => {
+            if !has_pkg {
+                print("[pkg] veltrix.pkg offline\n");
+                return;
+            }
+            let ep = pkg_ep as u32;
+            let Some(nep) = net_ep else {
+                let _ = cap_close(ep);
+                print("[pkg] veltrix.net offline\n");
+                return;
+            };
+            let (ip_b, r2) = split_first(rest);
+            let (port_b, uri_b) = split_first(r2);
+            let (Some(ip), Some(port), Ok(uri)) = (
+                parse_ipv4(ip_b),
+                parse_u16(port_b),
+                core::str::from_utf8(trim_ascii(uri_b)),
+            ) else {
+                let _ = cap_close(ep);
+                print("usage: pkg pull <ip> <port> <uri>\n");
+                return;
+            };
+            match libveltrix::sdk::vpackage::http_fetch_to_shm(nep, ip, port, uri, 512 * 1024) {
+                Ok((shm_cap, body_len, _st)) => {
+                    let ro = cap_derive(shm_cap, RIGHT_SHM_READ | RIGHT_GRANT);
+                    let _ = cap_close(shm_cap);
+                    if ro <= 0 {
+                        print("[pkg] shm derive failed\n");
+                    } else {
+                        match libveltrix::sdk::vpackage::install_shm(ep, ro as u32, body_len) {
+                            Ok((ver, upg)) => {
+                                print("[pkg] pulled & ");
+                                print(if upg { "upgraded v=" } else { "installed v=" });
+                                print_u64(ver as u64);
+                                print(" bytes=");
+                                print_u64(body_len as u64);
+                                print("\n");
+                            }
+                            Err(e) => {
+                                print("[pkg] pulled package REJECTED err=");
+                                print_i64(e);
+                                print("\n");
+                            }
+                        }
+                    }
+                }
+                Err(e) => {
+                    print("[pkg] HTTP pull failed err=");
+                    print_i64(e);
+                    print("\n");
+                }
+            }
+            let _ = cap_close(ep);
+        }
         b"run" => {
             let name_b = trim_ascii(rest);
+            let Ok(name) = core::str::from_utf8(name_b) else {
+                if has_pkg { let _ = cap_close(pkg_ep as u32); }
+                print("usage: pkg run <app_id>\n");
+                return;
+            };
+            if has_pkg {
+                let ep = pkg_ep as u32;
+                if let Ok(pid) = libveltrix::sdk::vpackage::launch(ep, name) {
+                    let _ = cap_close(ep);
+                    let mut wreq = IpcMsg::empty();
+                    wreq.tag = INIT_OP_WAIT_CHILD;
+                    wreq.data[0..4].copy_from_slice(&pid.to_le_bytes());
+                    wreq.len = 4;
+                    let mut wrep = IpcMsg::empty();
+                    if ipc_call(init_ep, &wreq, &mut wrep) == E_OK && wrep.tag == 0 && wrep.len >= 12 {
+                        let code = u32::from_le_bytes([wrep.data[4], wrep.data[5], wrep.data[6], wrep.data[7]]) as i32;
+                        let faulted = u32::from_le_bytes([wrep.data[8], wrep.data[9], wrep.data[10], wrep.data[11]]);
+                        print("[pkg] exited pid=");
+                        print_u64(pid as u64);
+                        print(" code=");
+                        print_i64(code as i64);
+                        print(" faulted=");
+                        print_u64(faulted as u64);
+                        print("\n");
+                    }
+                    return;
+                }
+                let _ = cap_close(ep);
+            }
             if name_b.is_empty() || name_b.len() > 20 {
                 print("usage: pkg run <app_name>\n");
                 return;
@@ -1042,12 +1332,78 @@ fn cmd_pkg(vfs_ep: u32, init_ep: u32, log_ep: Option<u32>, arg: &[u8]) {
             path[prefix.len()..prefix.len() + name_b.len()].copy_from_slice(name_b);
             cmd_run(init_ep, &path[..prefix.len() + name_b.len()]);
         }
+        b"rollback" => {
+            if !has_pkg {
+                print("[pkg] veltrix.pkg offline\n");
+                return;
+            }
+            let ep = pkg_ep as u32;
+            let id = core::str::from_utf8(trim_ascii(rest)).unwrap_or("");
+            match libveltrix::sdk::vpackage::rollback(ep, id) {
+                Ok(ver) => {
+                    print("[pkg] rolled back ");
+                    print(id);
+                    print(" to v=");
+                    print_u64(ver as u64);
+                    print("\n");
+                }
+                Err(e) => {
+                    print("[pkg] rollback failed err=");
+                    print_i64(e);
+                    print("\n");
+                }
+            }
+            let _ = cap_close(ep);
+        }
+        b"info" => {
+            if !has_pkg {
+                print("[pkg] veltrix.pkg offline\n");
+                return;
+            }
+            let ep = pkg_ep as u32;
+            let id = core::str::from_utf8(trim_ascii(rest)).unwrap_or("");
+            match libveltrix::sdk::vpackage::info(ep, id) {
+                Ok(inf) => {
+                    print("[pkg] ");
+                    print(id);
+                    print(" v=");
+                    print_u64(inf.version as u64);
+                    print(" prev=");
+                    print_u64(inf.prev_version as u64);
+                    print(" has_prev=");
+                    print_u64(inf.has_prev as u64);
+                    print(" elf=");
+                    print_u64(inf.elf_len as u64);
+                    print(" perm=");
+                    print_u64(inf.perm_mask as u64);
+                    print("\n");
+                }
+                Err(e) => {
+                    print("[pkg] info not found err=");
+                    print_i64(e);
+                    print("\n");
+                }
+            }
+            let _ = cap_close(ep);
+        }
         b"uninstall" => {
             let name_b = trim_ascii(rest);
             let Ok(name) = core::str::from_utf8(name_b) else {
+                if has_pkg { let _ = cap_close(pkg_ep as u32); }
                 print("usage: pkg uninstall <app_name>\n");
                 return;
             };
+            if has_pkg {
+                let ep = pkg_ep as u32;
+                let r = libveltrix::sdk::vpackage::uninstall(ep, name);
+                let _ = cap_close(ep);
+                if r == E_OK {
+                    print("[pkg] uninstalled ");
+                    print(name);
+                    print("\n");
+                    return;
+                }
+            }
             if name.is_empty() || name.len() > 20 {
                 print("usage: pkg uninstall <app_name>\n");
                 return;
@@ -1077,11 +1433,8 @@ fn cmd_pkg(vfs_ep: u32, init_ep: u32, log_ep: Option<u32>, arg: &[u8]) {
             print("[pkg] uninstalled ");
             print(name);
             print("\n");
-            if let Some(lep) = log_ep {
-                let _ = syslog(lep, LOG_LEVEL_INFO, "pkg uninstalled app");
-            }
         }
-        _ => print("usage: pkg list | install <src> <name> | run <name> | uninstall <name>\n"),
+        _ => print("usage: pkg list | install <vpk> | pull <ip> <port> <uri> | run <id> | rollback <id> | info <id> | uninstall <id>\n"),
     }
 }
 
@@ -2852,6 +3205,11 @@ fn vmail_fed_help() {
     print("  vmail fed reauth | revoke                      Ed25519 re-auth or identity revoke\n");
     print("  vmail fed grant <pid> <caps> [quota]           grant scoped Federation caps\n");
     print("  vmail fed agent-test <rcpt> [subj|body]        run isolated /bin/u_fed_agent\n");
+    print("  vmail fed discover <ip[:port]>                 discover & Ed25519-verify peer node\n");
+    print("  vmail fed nodes                                list local & trusted federation nodes\n");
+    print("  vmail fed trust <trust|revoke> <node_id>       manage node trust authorization\n");
+    print("  vmail fed forward <dom> <node> <kind> <env>    signed sealed relay + offline queue\n");
+    print("  vmail fed call <node> <svc> [payload]          verified cross-node RPC call\n");
 }
 
 fn vmail_cmd_fed(vfs_ep: u32, init_ep: u32, arg: &[u8]) {
@@ -3196,6 +3554,90 @@ fn vmail_cmd_fed(vfs_ep: u32, init_ep: u32, arg: &[u8]) {
                 }
             }
         }
+        b"discover" => {
+            let tgt = trim_ascii(rest);
+            if tgt.is_empty() {
+                print("usage: vmail fed discover <ip[:port]>\n");
+            } else {
+                match fed_call_shm(fed_ep, FED_OP_DISCOVER, tgt, &mut resp) {
+                    Ok(n) => {
+                        print_safe(&resp[..n]);
+                        print("\n");
+                    }
+                    Err(e) => print_err("fed discover", e),
+                }
+            }
+        }
+        b"nodes" => match fed_call_shm(fed_ep, FED_OP_NODE_LIST, b"", &mut resp) {
+            Ok(n) => print_safe(&resp[..n]),
+            Err(e) => print_err("fed nodes", e),
+        },
+        b"trust" => {
+            let (act, nid) = split_first(rest);
+            let nid = trim_ascii(nid);
+            if nid.is_empty() || (act != b"trust" && act != b"revoke") {
+                print("usage: vmail fed trust <trust|revoke> <node_id>\n");
+            } else {
+                let mut req = alloc::vec::Vec::with_capacity(act.len() + 1 + nid.len());
+                req.extend_from_slice(act);
+                req.push(b'|');
+                req.extend_from_slice(nid);
+                match fed_call_shm(fed_ep, FED_OP_TRUST_NODE, &req, &mut resp) {
+                    Ok(n) => {
+                        print_safe(&resp[..n]);
+                        print("\n");
+                    }
+                    Err(e) => print_err("fed trust", e),
+                }
+            }
+        }
+        b"forward" => {
+            let (dom, r1) = split_first(rest);
+            let (node, r2) = split_first(r1);
+            let (kind, env) = split_first(r2);
+            let env = trim_ascii(env);
+            if dom.is_empty() || node.is_empty() || kind.is_empty() || env.is_empty() {
+                print("usage: vmail fed forward <domain> <node> <kind> <envelope>\n");
+            } else {
+                let mut req = alloc::vec::Vec::with_capacity(dom.len() + node.len() + kind.len() + env.len() + 4);
+                req.extend_from_slice(dom);
+                req.push(b'|');
+                req.extend_from_slice(node);
+                req.push(b'|');
+                req.extend_from_slice(kind);
+                req.push(b'|');
+                req.extend_from_slice(env);
+                match fed_call_shm(fed_ep, FED_OP_FORWARD_SEALED, &req, &mut resp) {
+                    Ok(n) => {
+                        print_safe(&resp[..n]);
+                        print("\n");
+                    }
+                    Err(e) => print_err("fed forward", e),
+                }
+            }
+        }
+        b"call" => {
+            let (node, r1) = split_first(rest);
+            let (svc, pay) = split_first(r1);
+            let pay = trim_ascii(pay);
+            if node.is_empty() || svc.is_empty() {
+                print("usage: vmail fed call <node> <svc> [payload]\n");
+            } else {
+                let mut req = alloc::vec::Vec::with_capacity(node.len() + svc.len() + pay.len() + 3);
+                req.extend_from_slice(node);
+                req.push(b'|');
+                req.extend_from_slice(svc);
+                req.push(b'|');
+                req.extend_from_slice(pay);
+                match fed_call_shm(fed_ep, FED_OP_REMOTE_CALL, &req, &mut resp) {
+                    Ok(n) => {
+                        print_safe(&resp[..n]);
+                        print("\n");
+                    }
+                    Err(e) => print_err("fed call", e),
+                }
+            }
+        }
         _ => vmail_fed_help(),
     }
     let _ = cap_close(fed_ep);
@@ -3512,6 +3954,9 @@ fn vtx_help() {
     print("  vtx burn <sym> <amt> <idem>                 permanently burn available quotas\n");
     print("  vtx verify                                  check conservation + SHA-256 audit chain\n");
     print("  vtx audit [count]                           print recent audit chain records\n");
+    print("  vtx budget <app> <limit>                    set user/app resource quota budget\n");
+    print("  vtx meter <app> <cpu> <mem> <d> <n> [ai]    record CPU/mem/disk/net/AI usage\n");
+    print("  vtx resources <app>                         inspect metered resources & budget\n");
 }
 
 fn vtx_print_hex_bytes(b: &[u8]) {
@@ -3800,7 +4245,392 @@ fn cmd_vtx(arg: &[u8]) {
                 }
             }
         }
+        b"budget" => {
+            let (acct, r1) = split_first(rest);
+            let (lim_b, _) = split_first(r1);
+            if let Some(lim) = vtx_parse_u64(lim_b) {
+                match vtx_budget_set(ep, acct, lim) {
+                    Ok(r) => {
+                        print("vtx: budget set acct=");
+                        print_bytes(acct);
+                        print(" limit=");
+                        print_u64(lim);
+                        print(" avail=");
+                        print_u64(r.available);
+                        print(" spent=");
+                        print_u64(r.total);
+                        print("\n");
+                    }
+                    Err(e) => vtx_print_err("budget", e),
+                }
+            } else {
+                print("usage: vtx budget <app> <limit>\n");
+            }
+        }
+        b"meter" => {
+            let (acct, r1) = split_first(rest);
+            let (cpu_b, r2) = split_first(r1);
+            let (mem_b, r3) = split_first(r2);
+            let (disk_b, r4) = split_first(r3);
+            let (net_b, r5) = split_first(r4);
+            let (ai_b, r6) = split_first(r5);
+            let (task_b, _) = split_first(r6);
+            if let (Some(cpu), Some(mem), Some(disk), Some(net)) = (
+                vtx_parse_u64(cpu_b),
+                vtx_parse_u64(mem_b),
+                vtx_parse_u64(disk_b),
+                vtx_parse_u64(net_b),
+            ) {
+                let ai = vtx_parse_u64(ai_b).unwrap_or(0) as u16;
+                let task = vtx_parse_u64(task_b).unwrap_or(0) as u16;
+                match vtx_meter_sync_ex(ep, acct, cpu, mem, disk, net, ai, task) {
+                    Ok(r) => {
+                        print("vtx: meter acct=");
+                        print_bytes(acct);
+                        print(" cost=");
+                        print_u64(r.amount);
+                        print(" spent=");
+                        print_u64(r.total);
+                        print(" avail=");
+                        print_u64(r.available);
+                        print(" ai=");
+                        print_u64(r.tx_id);
+                        print(" task=");
+                        print_u64(r.audit_seq);
+                        print("\n");
+                    }
+                    Err(e) => vtx_print_err("meter", e),
+                }
+            } else {
+                print("usage: vtx meter <app> <cpu> <mem_k> <disk_k> <net_k> [ai] [task]\n");
+            }
+        }
+        b"resources" => {
+            let (acct, _) = split_first(rest);
+            if acct.is_empty() {
+                print("usage: vtx resources <app>\n");
+            } else {
+                match vtx_resource_log(ep, acct) {
+                    Ok(r) => {
+                        print("vtx: resources acct=");
+                        print_bytes(acct);
+                        print(" limit=");
+                        print_u64(r.frozen);
+                        print(" spent=");
+                        print_u64(r.total);
+                        print(" avail=");
+                        print_u64(r.available);
+                        print(" cpu=");
+                        print_u64(r.minted);
+                        print(" mem_k=");
+                        print_u64(r.consumed);
+                        print(" disk_k=");
+                        print_u64(r.circulating);
+                        print(" net_k=");
+                        print_u64(r.max_supply);
+                        print(" ai=");
+                        print_u64(r.tx_id);
+                        print("\n");
+                    }
+                    Err(e) => vtx_print_err("resources", e),
+                }
+            }
+        }
         _ => vtx_help(),
+    }
+    let _ = cap_close(ep);
+}
+
+fn cmd_aurum(arg: &[u8]) {
+    let (sub, rest) = split_first(arg);
+    if sub == b"help" {
+        print("AURUM IV Native (svc_aurum Olm-v3 + V-Vault, production_clearance=false):\n");
+        print("  aurum status | diag                   live AURUM status & Vault ACL diagnostics\n");
+        print("  aurum init <name>                     generate V-ID + Olm Ed25519/X25519 keys\n");
+        print("  aurum prekey                          export Olm v3 prekey bundle\n");
+        print("  aurum bind <vid>|<x25519>|<ed25519>   establish 1:1 unique binding\n");
+        print("  aurum unbind | verify                 release or inspect unique binding\n");
+        print("  aurum domain <alias>                  set private aurum:// domain\n");
+        print("  aurum chat <text> | chats             Olm v3 encrypt/send or list chat\n");
+        print("  aurum letter <text> | letters         Olm v3 encrypt/send or list letter\n");
+        print("  aurum open <envelope>                 Olm v3 decrypt incoming envelope\n");
+        print("  aurum mem <title>|<body> | mems       add or list persistent encrypted memories\n");
+        print("  aurum book | compile | export         1-year LIBER MEMORIAE & data export\n");
+        print("  aurum fed-send <node>|<kind>|<msg>    send Olm v3 over aurum:// federation\n");
+        print("  aurum fed-poll                        poll isolated aurum:// federation inbox\n");
+        return;
+    }
+    let cap = svc_lookup(AURUM_SVC_NAME);
+    if cap <= 0 {
+        print("aurum: service veltrix.aurum unavailable\n");
+        return;
+    }
+    let ep = cap as u32;
+    if sub.is_empty() || sub == b"status" {
+        match aurum_status(ep) {
+            Ok(st) => {
+                print("aurum: init=");
+                print_u64(st.initialized as u64);
+                print(" bound=");
+                print_u64(st.bound as u64);
+                print(" msgs=");
+                print_u64(st.msg_count as u64);
+                print(" letters=");
+                print_u64(st.letter_count as u64);
+                print(" mems=");
+                print_u64(st.memory_count as u64);
+                print(" ratchet_tx=");
+                print_u64(st.olm_ratchet_tx as u64);
+                print(" ratchet_rx=");
+                print_u64(st.olm_ratchet_rx as u64);
+                print(" otks=");
+                print_u64(st.olm_otk_count as u64);
+                print(" denies=");
+                print_u64(st.auth_denies as u64);
+                print(" prod_clearance=");
+                print_u64(st.production_clearance as u64);
+                print("\n");
+            }
+            Err(e) => print_err("aurum status", e),
+        }
+        let _ = cap_close(ep);
+        return;
+    }
+    let claim_rc = aurum_claim_owner(ep);
+    if claim_rc != E_OK && claim_rc != 0 {
+        print_err("aurum claim_owner", claim_rc);
+        let _ = cap_close(ep);
+        return;
+    }
+    let op_opt: Option<(u64, &[u8])> = match sub {
+        b"init" => Some((AURUM_OP_INIT_ID, trim_ascii(rest))),
+        b"prekey" => Some((AURUM_OP_OLM_PREKEY, b"")),
+        b"bind" => Some((AURUM_OP_BIND, trim_ascii(rest))),
+        b"unbind" => Some((AURUM_OP_UNBIND, b"")),
+        b"verify" => Some((AURUM_OP_VERIFY_BINDING, b"")),
+        b"domain" => Some((AURUM_OP_DOMAIN_ALIAS, trim_ascii(rest))),
+        b"chat" => Some((AURUM_OP_CHAT_SEND, trim_ascii(rest))),
+        b"chats" => Some((AURUM_OP_CHAT_LIST, b"")),
+        b"letter" => Some((AURUM_OP_LETTER_SEND, trim_ascii(rest))),
+        b"letters" => Some((AURUM_OP_LETTER_LIST, b"")),
+        b"open" => Some((AURUM_OP_OPEN_MSG, trim_ascii(rest))),
+        b"mem" => Some((AURUM_OP_MEMORY_ADD, trim_ascii(rest))),
+        b"mems" => Some((AURUM_OP_MEMORY_LIST, b"")),
+        b"book" => Some((AURUM_OP_BOOK_STATUS, b"")),
+        b"compile" => Some((AURUM_OP_BOOK_COMPILE, b"")),
+        b"export" => Some((AURUM_OP_EXPORT_DATA, trim_ascii(rest))),
+        b"fed-send" => Some((AURUM_OP_FED_SEND, trim_ascii(rest))),
+        b"fed-poll" => Some((AURUM_OP_FED_POLL, b"")),
+        b"diag" => Some((AURUM_OP_DIAGNOSTICS, b"")),
+        _ => None,
+    };
+    if let Some((op, pay)) = op_opt {
+        let mut resp = alloc::vec![0u8; 8192];
+        match aurum_call_shm(ep, op, pay, &mut resp) {
+            Ok(n) => {
+                print_safe(&resp[..n]);
+                print("\n");
+            }
+            Err(e) => print_err("aurum", e),
+        }
+    } else {
+        print("unknown aurum subcommand (type 'aurum help')\n");
+    }
+    let _ = cap_close(ep);
+}
+
+fn cmd_media(arg: &[u8]) {
+    let (sub, rest) = split_first(arg);
+    if sub == b"help" {
+        print("V-Lens Native Media (svc_media + VirtIO-Sound + Capture):\n");
+        print("  media status             VirtIO-Sound + capture + privacy gate status\n");
+        print("  media perm <0|1> [priv]  grant/revoke audio perm (priv=1 -> private gate)\n");
+        print("  media tone [hz] [ms]     play PCM tone via VirtIO-Sound\n");
+        print("  media mic                capture VirtIO-Sound RX PCM & RMS level\n");
+        print("  media capture            request compositor screen capture buffer (RGB565)\n");
+        print("  media submit             submit & poll RGB565 frame buffer via V-SHM\n");
+        return;
+    }
+    let cap = svc_lookup(MEDIA_SVC_NAME);
+    if cap <= 0 {
+        print("media: service veltrix.media unavailable\n");
+        return;
+    }
+    let ep = cap as u32;
+    let mut req = IpcMsg::empty();
+    let mut rep = IpcMsg::empty();
+    match sub {
+        b"" | b"status" => {
+            req.tag = MEDIA_OP_CAPS;
+            if ipc_call(ep, &req, &mut rep) == E_OK && rep.tag == 0 && rep.len >= 32 {
+                let present = u32::from_le_bytes([rep.data[0], rep.data[1], rep.data[2], rep.data[3]]);
+                let rate = u32::from_le_bytes([rep.data[4], rep.data[5], rep.data[6], rep.data[7]]);
+                let ch_bits = u32::from_le_bytes([rep.data[8], rep.data[9], rep.data[10], rep.data[11]]);
+                let has_wm = u32::from_le_bytes([rep.data[12], rep.data[13], rep.data[14], rep.data[15]]);
+                let cam_hw = u32::from_le_bytes([rep.data[16], rep.data[17], rep.data[18], rep.data[19]]);
+                let priv_call = u32::from_le_bytes([rep.data[20], rep.data[21], rep.data[22], rep.data[23]]);
+                let denies = u32::from_le_bytes([rep.data[24], rep.data[25], rep.data[26], rep.data[27]]);
+                let frame_seq = u32::from_le_bytes([rep.data[28], rep.data[29], rep.data[30], rep.data[31]]);
+                let mut ai = AudioInfo::empty();
+                let mut sreq = IpcMsg::empty();
+                sreq.tag = MEDIA_OP_AUDIO_STATUS;
+                let mut srep = IpcMsg::empty();
+                if ipc_call(ep, &sreq, &mut srep) == E_OK && srep.tag == 0 && (srep.len as usize) >= core::mem::size_of::<AudioInfo>() {
+                    unsafe {
+                        core::ptr::copy_nonoverlapping(
+                            srep.data.as_ptr(),
+                            (&mut ai as *mut AudioInfo) as *mut u8,
+                            core::mem::size_of::<AudioInfo>(),
+                        );
+                    }
+                }
+                print("media: sound_hw=");
+                print_u64(present as u64);
+                print(" rate=");
+                print_u64(rate as u64);
+                print(" ch=");
+                print_u64((ch_bits & 0xFFFF) as u64);
+                print(" wm=");
+                print_u64(has_wm as u64);
+                print(" aurum_private=");
+                print_u64(priv_call as u64);
+                print(" denies=");
+                print_u64(denies as u64);
+                print(" tx_bytes=");
+                print_u64(ai.tx_bytes);
+                print(" rx_bytes=");
+                print_u64(ai.rx_bytes);
+                print(" frames=");
+                print_u64(frame_seq as u64);
+                print(" camera_hw=");
+                print_u64(cam_hw as u64);
+                print("\n");
+            } else {
+                print_err("media status", rep.tag as i64);
+            }
+        }
+        b"perm" => {
+            let (allow_b, r1) = split_first(rest);
+            let (priv_b, _) = split_first(r1);
+            req.tag = MEDIA_OP_AUDIO_PERM;
+            req.data[0] = if allow_b == b"1" { 1 } else { 0 };
+            req.data[1] = if priv_b == b"1" || priv_b == b"priv" { 1 } else { 0 };
+            req.len = 2;
+            let rc = ipc_call(ep, &req, &mut rep);
+            if rc == E_OK && rep.tag == 0 {
+                print("media: perm updated\n");
+            } else {
+                print_err("media perm", if rc != E_OK { rc } else { rep.tag as i64 });
+            }
+        }
+        b"tone" => {
+            let (hz_b, r1) = split_first(rest);
+            let (ms_b, _) = split_first(r1);
+            let hz = vtx_parse_u64(hz_b).unwrap_or(440) as u32;
+            let ms = vtx_parse_u64(ms_b).unwrap_or(40) as u32;
+            req.tag = MEDIA_OP_PLAY_TONE;
+            req.data[0..4].copy_from_slice(&hz.to_le_bytes());
+            req.data[4..8].copy_from_slice(&ms.to_le_bytes());
+            req.len = 8;
+            let rc = ipc_call(ep, &req, &mut rep);
+            if rc == E_OK && rep.tag == 0 {
+                let wrote = if rep.len >= 4 {
+                    u32::from_le_bytes([rep.data[0], rep.data[1], rep.data[2], rep.data[3]])
+                } else {
+                    0
+                };
+                print("media: tone played ok bytes=");
+                print_u64(wrote as u64);
+                print("\n");
+            } else {
+                print_err("media tone", if rc != E_OK { rc } else { rep.tag as i64 });
+            }
+        }
+        b"mic" => {
+            req.tag = MEDIA_OP_MIC_TEST;
+            let rc = ipc_call(ep, &req, &mut rep);
+            if rc == E_OK && rep.tag == 0 && rep.len >= 16 {
+                let rx_n = u32::from_le_bytes([rep.data[0], rep.data[1], rep.data[2], rep.data[3]]);
+                let rms = u32::from_le_bytes([rep.data[4], rep.data[5], rep.data[6], rep.data[7]]);
+                print("media: mic rx_bytes=");
+                print_u64(rx_n as u64);
+                print(" rms=");
+                print_u64(rms as u64);
+                print("\n");
+            } else {
+                print_err("media mic", if rc != E_OK { rc } else { rep.tag as i64 });
+            }
+        }
+        b"capture" => {
+            let rw = 160u32;
+            let rh = 90u32;
+            let bytes = (rw * rh * 2) as usize;
+            let shm = shm_create(bytes);
+            if shm <= 0 {
+                print_err("media capture shm", shm);
+            } else {
+                let shm_cap = shm as u32;
+                req.tag = MEDIA_OP_CAPTURE_SCREEN;
+                req.cap = shm_cap;
+                req.data[0..4].copy_from_slice(&rw.to_le_bytes());
+                req.data[4..8].copy_from_slice(&rh.to_le_bytes());
+                req.len = 8;
+                let rc = ipc_call(ep, &req, &mut rep);
+                if rc == E_OK && rep.tag == 0 && rep.len >= 12 {
+                    let w = u32::from_le_bytes([rep.data[0], rep.data[1], rep.data[2], rep.data[3]]);
+                    let h = u32::from_le_bytes([rep.data[4], rep.data[5], rep.data[6], rep.data[7]]);
+                    let ob = u32::from_le_bytes([rep.data[8], rep.data[9], rep.data[10], rep.data[11]]);
+                    print("media: captured frame ");
+                    print_u64(w as u64);
+                    print("x");
+                    print_u64(h as u64);
+                    print(" bytes=");
+                    print_u64(ob as u64);
+                    print("\n");
+                } else {
+                    print_err("media capture", if rc != E_OK { rc } else { rep.tag as i64 });
+                }
+                let _ = cap_close(shm_cap);
+            }
+        }
+        b"submit" => {
+            let rw = 160u32;
+            let rh = 90u32;
+            let bytes = (rw * rh * 2) as usize;
+            let shm = shm_create(bytes);
+            if shm <= 0 {
+                print_err("media submit shm", shm);
+            } else {
+                let shm_cap = shm as u32;
+                let va = shm_map(shm_cap, 0, SHM_MAP_READ | SHM_MAP_WRITE);
+                if va > 0 {
+                    let slice = unsafe { core::slice::from_raw_parts_mut(va as usize as *mut u8, bytes) };
+                    for i in 0..bytes {
+                        slice[i] = ((i * 7) & 0xff) as u8;
+                    }
+                    let _ = shm_unmap(va as usize);
+                }
+                req.tag = MEDIA_OP_FRAME_SUBMIT;
+                req.cap = shm_cap;
+                req.data[0..4].copy_from_slice(&rw.to_le_bytes());
+                req.data[4..8].copy_from_slice(&rh.to_le_bytes());
+                req.data[8..12].copy_from_slice(&(bytes as u32).to_le_bytes());
+                req.len = 12;
+                let rc = ipc_call(ep, &req, &mut rep);
+                let _ = cap_close(shm_cap);
+                if rc == E_OK && rep.tag == 0 && rep.len >= 4 {
+                    let seq = u32::from_le_bytes([rep.data[0], rep.data[1], rep.data[2], rep.data[3]]);
+                    print("media: frame submitted seq=");
+                    print_u64(seq as u64);
+                    print(" bytes=");
+                    print_u64(bytes as u64);
+                    print("\n");
+                } else {
+                    print_err("media submit", if rc != E_OK { rc } else { rep.tag as i64 });
+                }
+            }
+        }
+        _ => print("unknown media subcommand (type 'media help')\n"),
     }
     let _ = cap_close(ep);
 }
@@ -3831,6 +4661,8 @@ fn execute_line(
         b"service" => cmd_service(init_ep, arg),
         b"app" => cmd_app(vfs_ep, init_ep, arg),
         b"vmail" => cmd_vmail(vfs_ep, init_ep, arg),
+        b"aurum" => cmd_aurum(arg),
+        b"media" => cmd_media(arg),
         b"vtx" => cmd_vtx(arg),
         b"ls" => cmd_ls(vfs_ep, arg),
         b"cat" => cmd_cat(vfs_ep, arg),
@@ -3841,7 +4673,8 @@ fn execute_line(
         b"mkdir" => cmd_mkdir(vfs_ep, arg),
         b"stat" => cmd_stat(vfs_ep, arg),
         b"sync" => cmd_sync(vfs_ep),
-        b"pkg" => cmd_pkg(vfs_ep, init_ep, log_ep, arg),
+        b"pkg" => cmd_pkg(vfs_ep, init_ep, net_ep, log_ep, arg),
+        b"sys" => cmd_sys(vfs_ep, log_ep, arg),
         b"config" => cmd_config(vfs_ep, log_ep, arg),
         b"net" => cmd_net(net_ep, arg),
         b"rng" => cmd_rng(),

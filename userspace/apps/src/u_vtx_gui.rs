@@ -1,33 +1,40 @@
 #![no_std]
 #![no_main]
 
-//! VTX Isolated Quota Ledger & System Metering GUI (`u_vtx_gui`) — Genesis Day 0.2.0
-//! Independent EL0 ARM64 client using `"veltrix.wm"` (V-SHM window) + `"veltrix.vtx"` IPC
-//! + live kernel `SYS_SYSINFO` telemetry.
+//! VTX Quota Ledger & System Metering GUI (`u_vtx_gui`) — Horizon 0.3.0
+//! Uses `NativeWindow` + `libveltrix::ui` (`ThemeTokens`, shared `VfnFont`, resize, heartbeat)
+//! + `"veltrix.vtx"` IPC + live kernel `SYS_SYSINFO` telemetry.
 //! Strictly respects security boundaries: `VTX-TEST-ISOLATED`, `live_market_enabled = 0`.
 
 use core::cell::UnsafeCell;
-use libveltrix::gfx::{purity, Canvas};
+use libveltrix::font::{draw_text_utf8, draw_u64_utf8};
+use libveltrix::heap::CoalescingHeap;
+use libveltrix::ui::{draw_badge, draw_button, draw_icon, NativeWindow, Rect, UiIcon};
 use libveltrix::*;
 
-const WIN_W: u32 = 560;
-const WIN_H: u32 = 400;
+#[global_allocator]
+static HEAP: CoalescingHeap<{ 16 * 1024 }> = CoalescingHeap::new();
 
 struct VtxGuiState {
     vtx_ep: u32,
     st: VtxServiceStatus,
     mem: MemInfo,
+    kstats: KernelStatsInfo,
     avail: u64,
     frozen: u64,
     verified_ok: bool,
     authed: bool,
+    budget_limit: u64,
+    metered_spent: u64,
+    last_meter_cost: u64,
+    ai_units_last: u64,
+    task_units_last: u64,
     op_seq: u64,
-    msg: [u8; 64],
+    msg: [u8; 72],
     msg_len: usize,
     msg_ok: bool,
     last_poll_ms: u64,
     dirty: bool,
-    running: bool,
 }
 
 impl VtxGuiState {
@@ -36,23 +43,28 @@ impl VtxGuiState {
             vtx_ep: 0,
             st: VtxServiceStatus::empty(),
             mem: MemInfo::empty(),
+            kstats: KernelStatsInfo::empty(),
             avail: 0,
             frozen: 0,
             verified_ok: false,
             authed: false,
+            budget_limit: 5000,
+            metered_spent: 0,
+            last_meter_cost: 0,
+            ai_units_last: 0,
+            task_units_last: 0,
             op_seq: 1,
-            msg: [0; 64],
+            msg: [0; 72],
             msg_len: 0,
             msg_ok: true,
             last_poll_ms: 0,
             dirty: true,
-            running: true,
         }
     }
 
     fn set_msg(&mut self, ok: bool, s: &str) {
         let b = s.as_bytes();
-        let n = b.len().min(64);
+        let n = b.len().min(72);
         self.msg[..n].copy_from_slice(&b[..n]);
         self.msg_len = n;
         self.msg_ok = ok;
@@ -61,6 +73,7 @@ impl VtxGuiState {
 
     fn refresh(&mut self) {
         let _ = sysinfo_mem(&mut self.mem);
+        let _ = sysinfo_kernel_stats(&mut self.kstats);
         if self.vtx_ep != 0 {
             if let Ok(s) = vtx_status(self.vtx_ep) {
                 self.st = s;
@@ -69,8 +82,45 @@ impl VtxGuiState {
                 self.avail = b.available;
                 self.frozen = b.frozen;
             }
+            if let Ok(rl) = vtx_resource_log(self.vtx_ep, b"gui-node") {
+                self.metered_spent = rl.total;
+                if rl.frozen > 0 {
+                    self.budget_limit = rl.frozen;
+                }
+            }
         }
         self.dirty = true;
+    }
+
+    fn do_meter_sync(&mut self) {
+        if self.vtx_ep == 0 {
+            return;
+        }
+        let _ = vtx_budget_set(self.vtx_ep, b"gui-node", self.budget_limit);
+        let used_k = (self.mem.total_pages.saturating_sub(self.mem.free_pages) * self.mem.page_size) / 1024;
+        let cpu_u = (self.kstats.ipc_calls % 5000).max(50);
+        let disk_k = (self.st.snapshot_gen * 16).min(65535);
+        let mut net_k = 0u64;
+        let nep = svc_lookup("veltrix.net");
+        if nep > 0 {
+            if let Ok(ns) = net_daemon_stats(nep as u32) {
+                net_k = ((ns.tx_frames.saturating_add(ns.rx_frames)) as u64).min(65535);
+            }
+            let _ = cap_close(nep as u32);
+        }
+        let task_u = (self.mem.active_procs as u16).max(1);
+        let ai_u = ((self.st.audit_seq % 8) as u16).max(1);
+        self.ai_units_last = ai_u as u64;
+        self.task_units_last = task_u as u64;
+        match vtx_meter_sync_ex(self.vtx_ep, b"gui-node", cpu_u, used_k, disk_k, net_k, ai_u, task_u) {
+            Ok(r) => {
+                self.last_meter_cost = r.amount;
+                self.metered_spent = r.total;
+                self.set_msg(true, "Synced CPU/Mem/Disk/Net/AI/Task telemetry to VTX");
+            }
+            Err(_) => self.set_msg(false, "Resource budget exceeded (VTX_ERR_INSUFFICIENT)"),
+        }
+        self.refresh();
     }
 
     fn next_idem(&mut self, tag: &str) -> ([u8; 24], usize) {
@@ -170,73 +220,125 @@ impl VtxGuiState {
         self.refresh();
     }
 
-    fn handle_click(&mut self, x: i32, y: i32) {
-        if y >= 278 && y <= 314 {
-            if x >= 20 && x <= 146 {
+    fn handle_click(&mut self, nw: &mut NativeWindow, x: i32, y: i32) {
+        let cw = nw.width();
+        let ch = nw.height();
+        let ay = ch - 82;
+        if y >= ay && y <= ay + 34 {
+            let bw = (cw - 68) / 5;
+            if x >= 16 && x <= 16 + bw {
                 self.init_test_ledger();
-            } else if x >= 156 && x <= 282 {
+            } else if x >= 24 + bw && x <= 24 + bw * 2 {
                 self.do_mint();
-            } else if x >= 292 && x <= 426 {
+            } else if x >= 32 + bw * 2 && x <= 32 + bw * 3 {
                 self.do_consume();
-            } else if x >= 436 && x <= 540 {
+            } else if x >= 40 + bw * 3 && x <= 40 + bw * 4 {
+                self.do_meter_sync();
+            } else if x >= 48 + bw * 4 && x <= cw - 16 {
                 self.do_verify();
             }
-        } else if y >= 14 && y <= 44 && x >= 480 && x <= 546 {
-            self.running = false;
+        } else if Rect::new(cw - 84, 10, 72, 28).contains(x, y) {
+            nw.running = false;
         }
     }
 
-    fn render(&self, win: &mut WmWindow) {
-        let fmt = win.pixel_format;
-        let mut c = Canvas::new(win.pixels_mut(), WIN_W, WIN_H, WIN_W, fmt);
-        c.fill_rect(0, 0, WIN_W as i32, WIN_H as i32, purity::BG2);
+    fn render(&self, nw: &mut NativeWindow) {
+        let t = nw.theme;
+        let cw = nw.width();
+        let ch = nw.height();
+        let font_opt = nw.font.as_font();
+        let font = font_opt.as_ref();
+        let wm_w = nw.wm.width;
+        let wm_h = nw.wm.height;
+        let wm_fmt = nw.wm.pixel_format;
+        let mut c = libveltrix::gfx::Canvas::new(nw.wm.pixels_mut(), wm_w, wm_h, wm_w, wm_fmt);
 
-        c.fill_rect(0, 0, WIN_W as i32, 52, purity::SURFACE);
-        c.fill_rect(0, 51, WIN_W as i32, 1, purity::BORDER);
-        c.draw_str(16, 18, "VTX GENESIS 0.0.1 QUOTA & METER", purity::GOLD, 1);
-        c.draw_str(308, 18, "[native-live]", purity::OK, 1);
-        c.draw_button(480, 14, 66, 30, "Quit", purity::SURFACE2, purity::BAD, purity::BAD);
+        c.fill_rect(0, 0, cw, ch, t.bg2);
+
+        // Top Bar
+        c.fill_rect(0, 0, cw, 46, t.surface);
+        c.fill_rect(0, 45, cw, 1, t.border);
+        draw_icon(&mut c, UiIcon::Coins, 14, 15, t.gold);
+        draw_text_utf8(&mut c, font, 36, 15, cw - 180, "VTX Resource Economy · Horizon", t.gold);
+        draw_badge(&mut c, font, cw - 178, 13, "native-live", t.surface2, t.ok, t.ok);
+        draw_button(&mut c, font, Rect::new(cw - 84, 10, 72, 28), "Close", t.surface2, t.bad, t.bad);
 
         // Safety boundary banner
-        c.fill_card(18, 66, 524, 34, purity::SURFACE, purity::WARN);
-        c.draw_str(28, 76, "BOUNDARY: VTX-TEST-ISOLATED | live_market=0 (NO real funds)", purity::WARN, 1);
+        c.fill_card(16, 56, cw - 32, 32, t.surface, t.warn);
+        draw_text_utf8(&mut c, font, 26, 64, cw - 24, "BOUNDARY: VTX-TEST-ISOLATED | live_market=0 (NO real funds / resale)", t.warn);
 
-        // Live Resource Telemetry
-        c.fill_card(18, 112, 254, 150, purity::SURFACE, purity::BORDER);
-        c.draw_str(30, 124, "SYSTEM TELEMETRY (LIVE)", purity::ACCENT, 1);
-        c.draw_str(30, 150, "Active Procs:", purity::MUTED, 1);
-        c.draw_u64(160, 150, self.mem.active_procs as u64, purity::FG);
+        let card_w = (cw - 44) / 2;
+        let card_h = (ch - 190).max(150);
+
+        // Left: Live Resource Telemetry
+        c.fill_card(16, 98, card_w, card_h, t.surface, t.border);
+        draw_text_utf8(&mut c, font, 28, 108, 16 + card_w - 12, "LIVE KERNEL & SYSTEM TELEMETRY", t.accent);
+        c.fill_rect(26, 130, card_w - 20, 1, t.border);
+
+        draw_text_utf8(&mut c, font, 28, 142, 165, "Active Procs:", t.muted);
+        draw_u64_utf8(&mut c, font, 170, 142, 16 + card_w - 10, self.mem.active_procs as u64, t.fg);
+
         let used_k = (self.mem.total_pages.saturating_sub(self.mem.free_pages) * self.mem.page_size) / 1024;
-        c.draw_str(30, 174, "Mem Used KiB:", purity::MUTED, 1);
-        c.draw_u64(160, 174, used_k, purity::FG);
-        c.draw_str(30, 198, "SHM Objects :", purity::MUTED, 1);
-        c.draw_u64(160, 198, self.mem.shm_objects as u64, purity::FG);
-        c.draw_str(30, 222, "Uptime ms   :", purity::MUTED, 1);
-        c.draw_u64(160, 222, uptime_ms(), purity::OK);
+        draw_text_utf8(&mut c, font, 28, 168, 165, "Mem Used KiB:", t.muted);
+        draw_u64_utf8(&mut c, font, 170, 168, 16 + card_w - 10, used_k, t.fg);
 
-        // Double-entry Ledger Card
-        c.fill_card(286, 112, 256, 150, purity::SURFACE, purity::BORDER);
-        c.draw_str(298, 124, "INTEGER DOUBLE-ENTRY", purity::GOLD, 1);
-        c.draw_str(298, 150, "Accounts :", purity::MUTED, 1);
-        c.draw_u64(408, 150, self.st.account_count as u64, purity::FG);
-        c.draw_str(298, 174, "Audit Seq:", purity::MUTED, 1);
-        c.draw_u64(408, 174, self.st.audit_seq, purity::FG);
-        c.draw_str(298, 198, "Quota Bal:", purity::MUTED, 1);
-        c.draw_u64(408, 198, self.avail, purity::OK);
-        c.draw_str(298, 222, "Chain OK :", purity::MUTED, 1);
-        c.draw_str(408, 222, if self.verified_ok { "VERIFIED" } else { "CHECK" }, purity::ACCENT, 1);
+        draw_text_utf8(&mut c, font, 28, 194, 165, "SHM / PT Pgs:", t.muted);
+        draw_u64_utf8(&mut c, font, 170, 194, 16 + card_w - 10, self.mem.shm_objects as u64, t.fg);
 
-        // Actions
-        c.draw_button(20, 278, 126, 36, "Init Test", purity::SURFACE2, purity::ACCENT, purity::FG);
-        c.draw_button(156, 278, 126, 36, "Mint +100", purity::SURFACE2, purity::OK, purity::OK);
-        c.draw_button(292, 278, 134, 36, "Consume -10", purity::SURFACE2, purity::WARN, purity::WARN);
-        c.draw_button(436, 278, 104, 36, "Verify", purity::SURFACE2, purity::GOLD, purity::GOLD);
+        draw_text_utf8(&mut c, font, 28, 220, 165, "IPC Calls   :", t.muted);
+        draw_u64_utf8(&mut c, font, 170, 220, 16 + card_w - 10, self.kstats.ipc_calls, t.accent2);
 
-        c.fill_rect(0, (WIN_H - 36) as i32, WIN_W as i32, 36, purity::BG);
-        c.fill_rect(0, (WIN_H - 36) as i32, WIN_W as i32, 1, purity::BORDER);
+        draw_text_utf8(&mut c, font, 28, 246, 165, "Uptime ms   :", t.muted);
+        draw_u64_utf8(&mut c, font, 170, 246, 16 + card_w - 10, uptime_ms(), t.ok);
+
+        // Right: Double-entry Ledger Card
+        let rx = 28 + card_w;
+        c.fill_card(rx, 98, card_w, card_h, t.surface, t.border);
+        draw_text_utf8(&mut c, font, rx + 12, 108, rx + card_w - 12, "INTEGER DOUBLE-ENTRY LEDGER", t.gold);
+        c.fill_rect(rx + 10, 130, card_w - 20, 1, t.border);
+
+        draw_text_utf8(&mut c, font, rx + 12, 142, rx + 125, "Accounts :", t.muted);
+        draw_u64_utf8(&mut c, font, rx + 130, 142, rx + card_w - 10, self.st.account_count as u64, t.fg);
+
+        draw_text_utf8(&mut c, font, rx + 12, 168, rx + 125, "Audit Seq:", t.muted);
+        draw_u64_utf8(&mut c, font, rx + 130, 168, rx + card_w - 10, self.st.audit_seq, t.fg);
+
+        draw_text_utf8(&mut c, font, rx + 12, 194, rx + 125, "Quota Bal:", t.muted);
+        draw_u64_utf8(&mut c, font, rx + 130, 194, rx + card_w - 10, self.avail, t.ok);
+
+        draw_text_utf8(&mut c, font, rx + 12, 220, rx + 125, "Metered  :", t.muted);
+        draw_u64_utf8(&mut c, font, rx + 130, 220, rx + card_w - 10, self.metered_spent, t.accent2);
+
+        draw_text_utf8(&mut c, font, rx + 12, 246, rx + 125, "BudgetCap:", t.muted);
+        draw_u64_utf8(&mut c, font, rx + 130, 246, rx + card_w - 10, self.budget_limit, t.fg);
+
+        draw_text_utf8(&mut c, font, rx + 12, 272, rx + 125, "Chain OK :", t.muted);
+        draw_badge(
+            &mut c,
+            font,
+            rx + 130,
+            270,
+            if self.verified_ok { "VERIFIED" } else { "CHECK" },
+            t.surface2,
+            if self.verified_ok { t.ok } else { t.accent },
+            if self.verified_ok { t.ok } else { t.accent },
+        );
+
+        // Action Buttons
+        let ay = ch - 82;
+        let bw = (cw - 68) / 5;
+        draw_button(&mut c, font, Rect::new(16, ay, bw, 34), "Init Test", t.surface2, t.accent, t.fg);
+        draw_button(&mut c, font, Rect::new(24 + bw, ay, bw, 34), "Mint +100", t.surface2, t.ok, t.ok);
+        draw_button(&mut c, font, Rect::new(32 + bw * 2, ay, bw, 34), "Consume -10", t.surface2, t.warn, t.warn);
+        draw_button(&mut c, font, Rect::new(40 + bw * 3, ay, bw, 34), "Sync Meter", t.accent, t.accent, t.on_accent);
+        draw_button(&mut c, font, Rect::new(48 + bw * 4, ay, cw - 64 - bw * 4, 34), "Verify", t.surface2, t.gold, t.gold);
+
+        // Bottom Status Bar
+        c.fill_rect(0, ch - 34, cw, 34, t.bg);
+        c.fill_rect(0, ch - 34, cw, 1, t.border);
         let s = core::str::from_utf8(&self.msg[..self.msg_len]).unwrap_or("Ready");
-        c.draw_str_clipped(16, (WIN_H - 26) as i32, (WIN_W - 16) as i32, s, if self.msg_ok { purity::OK } else { purity::BAD });
-        let _ = win.present();
+        draw_text_utf8(&mut c, font, 14, ch - 24, cw - 14, s, if self.msg_ok { t.ok } else { t.bad });
+        let _ = nw.wm.present();
     }
 }
 
@@ -246,7 +348,7 @@ static ST: SyncState = SyncState(UnsafeCell::new(VtxGuiState::new()));
 
 #[no_mangle]
 pub extern "C" fn _start() -> ! {
-    let mut win = match WmWindow::create("VTX Ledger [native-live]", WIN_W, WIN_H) {
+    let mut nw = match NativeWindow::open("VTX Ledger [native]", 600, 420) {
         Ok(w) => w,
         Err(_) => exit(1),
     };
@@ -259,11 +361,11 @@ pub extern "C" fn _start() -> ! {
     });
     st.refresh();
 
-    while st.running {
-        while let Some((kind, a, b, _c, _d)) = win.poll_event() {
+    while nw.running {
+        while let Some((kind, a, b, _c, _d)) = nw.poll_event_managed() {
             match kind {
-                WM_EVT_CLOSE_REQ => st.running = false,
-                WM_EVT_MOUSE_DOWN => st.handle_click(a, b),
+                WM_EVT_RESIZE | WM_EVT_THEME_CHANGED => st.dirty = true,
+                WM_EVT_MOUSE_DOWN => st.handle_click(&mut nw, a, b),
                 _ => {}
             }
         }
@@ -273,7 +375,7 @@ pub extern "C" fn _start() -> ! {
             st.refresh();
         }
         if st.dirty {
-            st.render(&mut win);
+            st.render(&mut nw);
             st.dirty = false;
         }
         sleep_ms(16);
@@ -282,6 +384,6 @@ pub extern "C" fn _start() -> ! {
     if st.vtx_ep != 0 {
         let _ = cap_close(st.vtx_ep);
     }
-    win.close();
+    nw.close();
     exit(0)
 }

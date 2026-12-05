@@ -28,7 +28,7 @@ SECTOR = 512
 MAGIC = b"VFS0VELT"
 FLAG_FILE = 1 << 0
 FLAG_EXEC = 1 << 2
-DISK_SECTORS = 20480  # 10 MiB dedicated virtual boot disk
+DISK_SECTORS = 40960  # 20 MiB dedicated virtual boot disk
 
 
 def make_bad_elf(entry: int, vaddr: int, flags: int, machine: int = 183, bad_magic: bool = False) -> bytes:
@@ -57,19 +57,33 @@ def build_bootfs(root: Path, out_img: Path) -> None:
     entries.append((
         "/boot/motd.txt",
         FLAG_FILE,
-        b"Veltrix OS 0.2.0 (Genesis Day) - Self-developed Rust ARM64 Microkernel\n"
-        b"Native Compositor: v_desktop (PURITY) | VFS0 RO + VFSW RW | VirtIO Net/Input/RNG\n",
+        b"Veltrix OS 0.3.0 (Horizon) - Self-developed Rust ARM64 Microkernel\n"
+        b"Native Compositor: v_desktop (VOS UI Toolkit + AA CJK/IME) | VFS0 RO + VFSW RW\n",
     ))
     entries.append((
         "/boot/version.txt",
         FLAG_FILE,
-        b"version=0.2.0\ncodename=Genesis Day\narch=aarch64\nkernel=veltrix-native\n",
+        b"version=0.3.0\ncodename=Horizon\narch=aarch64\nkernel=veltrix-native\n",
     ))
     entries.append((
         "/boot/config.txt",
         FLAG_FILE,
-        b"init=/bin/v_init\ndesktop=/bin/v_desktop\nshell=/bin/v_shell\nservices=svc_kv,svc_echo,svc_log,svc_net,svc_vmail,svc_vtx,svc_vlens_entity,svc_federation\nmax_restarts=3\n",
+        b"init=/bin/v_init\ndesktop=/bin/v_desktop\nshell=/bin/v_shell\nservices=svc_kv,svc_echo,svc_log,svc_net,svc_vmail,svc_vtx,svc_vlens_entity,svc_federation\nmax_restarts=5\n",
     ))
+
+    # Anti-aliased Latin + CJK vector-rasterized UI font asset (VFN1)
+    font_path = root / "target" / "assets" / "vos_ui16.vfn"
+    if not font_path.is_file():
+        import subprocess
+        subprocess.run([sys.executable, str(root / "scripts" / "mkfont.py"), str(font_path)], check=True)
+    entries.append(("/boot/fonts/vos_ui16.vfn", FLAG_FILE, font_path.read_bytes()))
+
+    # Pinned Ed25519 VPK1 verifying public key (private key NEVER enters OS image!)
+    vpk_pub = root / "target" / "keys" / "vpk_dev_ed25519.pub"
+    if not vpk_pub.is_file():
+        import subprocess
+        subprocess.run([sys.executable, str(root / "scripts" / "mkvpk.py"), "--ensure-key-only"], check=True)
+    entries.append(("/boot/vpk_trust.pub", FLAG_FILE, vpk_pub.read_bytes()))
 
     # Adversarial malformed ELFs for F03 V-Loader rejection tests
     entries.append(("/boot/bad_magic.elf", FLAG_FILE, make_bad_elf(0x400000, 0x400000, 5, bad_magic=True)))
@@ -120,6 +134,15 @@ def build_bootfs(root: Path, out_img: Path) -> None:
         "v_desktop",
         "u_vmail_gui",
         "u_vtx_gui",
+        "svc_pkg",
+        "u_pkg_gui",
+        "u_installer",
+        "svc_aurum",
+        "u_aurum_gui",
+        "svc_media",
+        "u_vlens_gui",
+        "u_worker_a",
+        "u_worker_b",
     ]
     for name in ext_bins:
         p = bin_dir / name

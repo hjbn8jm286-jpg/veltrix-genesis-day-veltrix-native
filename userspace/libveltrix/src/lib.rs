@@ -9,6 +9,10 @@ pub use veltrix_abi::*;
 pub mod heap;
 pub mod net_io;
 pub mod gfx;
+pub mod font;
+pub mod ime;
+pub mod ui;
+pub mod sdk;
 
 #[inline(always)]
 pub fn syscall0(nr: u64) -> i64 {
@@ -370,6 +374,24 @@ pub fn sysinfo_version(out: &mut VersionInfo) -> i64 {
     )
 }
 
+pub fn sysinfo_heap(out: &mut HeapInfo) -> i64 {
+    syscall3(
+        SYS_SYSINFO,
+        SYSINFO_HEAP,
+        0,
+        out as *mut HeapInfo as u64,
+    )
+}
+
+pub fn sysinfo_kernel_stats(out: &mut KernelStatsInfo) -> i64 {
+    syscall3(
+        SYS_SYSINFO,
+        SYSINFO_KERNEL_STATS,
+        0,
+        out as *mut KernelStatsInfo as u64,
+    )
+}
+
 /// Helper to read a NUL-terminated fixed byte array as `&str`.
 pub fn cstr_slice(buf: &[u8]) -> &str {
     let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
@@ -533,6 +555,24 @@ pub fn vfs_sync(vfs_ep: u32) -> i64 {
     } else {
         rep.tag as i64
     }
+}
+
+pub fn vfs_volume_info(vfs_ep: u32) -> Result<(bool, u32, bool, bool, u64), i64> {
+    let req = IpcMsg::from_bytes(VFS_OP_VOLUME_INFO, b"");
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(vfs_ep, &req, &mut rep);
+    if rc < 0 {
+        return Err(rc);
+    }
+    if rep.tag != 0 || rep.len < 24 {
+        return Err(if rep.tag != 0 { rep.tag as i64 } else { E_INVAL });
+    }
+    let boot_ok = u32::from_le_bytes([rep.data[0], rep.data[1], rep.data[2], rep.data[3]]) != 0;
+    let boot_cnt = u32::from_le_bytes([rep.data[4], rep.data[5], rep.data[6], rep.data[7]]);
+    let data_ok = u32::from_le_bytes([rep.data[8], rep.data[9], rep.data[10], rep.data[11]]) != 0;
+    let data_corrupt = u32::from_le_bytes([rep.data[12], rep.data[13], rep.data[14], rep.data[15]]) != 0;
+    let data_gen = u64::from_le_bytes(rep.data[16..24].try_into().unwrap());
+    Ok((boot_ok, boot_cnt, data_ok, data_corrupt, data_gen))
 }
 
 /// High-level helper: create/overwrite `path` on `/data` with `data` via V-SHM.
@@ -1831,6 +1871,193 @@ pub fn fed_call_shm(fed_ep: u32, op: u64, req_bytes: &[u8], resp_out: &mut [u8])
     out_len
 }
 
+pub fn vmail_shm_text_call(vmail_ep: u32, op: u64, req_bytes: &[u8], resp_out: &mut [u8]) -> Result<usize, i64> {
+    if req_bytes.len() > 8192 {
+        return Err(E_INVAL);
+    }
+    let shm_rc = shm_create(8192);
+    if shm_rc < 0 {
+        return Err(shm_rc);
+    }
+    let shm_cap = shm_rc as u32;
+    let va = shm_map(shm_cap, 0, SHM_MAP_READ | SHM_MAP_WRITE);
+    if va < 0 {
+        let _ = cap_close(shm_cap);
+        return Err(va);
+    }
+    let va_u = va as usize;
+    if !req_bytes.is_empty() {
+        unsafe {
+            core::ptr::copy_nonoverlapping(req_bytes.as_ptr(), va_u as *mut u8, req_bytes.len());
+        }
+    }
+    let rw_cap = cap_derive(shm_cap, RIGHT_SHM_READ | RIGHT_SHM_WRITE | RIGHT_GRANT);
+    if rw_cap < 0 {
+        let _ = shm_unmap(va_u);
+        let _ = cap_close(shm_cap);
+        return Err(rw_cap);
+    }
+    let tx_cap = rw_cap as u32;
+    let mut req = IpcMsg::empty();
+    req.tag = op;
+    req.cap = tx_cap;
+    req.len = 8;
+    req.data[0..4].copy_from_slice(&(req_bytes.len() as u32).to_le_bytes());
+    req.data[4..8].copy_from_slice(&(resp_out.len().min(8192) as u32).to_le_bytes());
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(vmail_ep, &req, &mut rep);
+    let _ = cap_close(tx_cap);
+    let out_len = if rc >= 0 && rep.tag == 0 && rep.len >= 4 {
+        let n = u32::from_le_bytes([rep.data[0], rep.data[1], rep.data[2], rep.data[3]]) as usize;
+        let take = n.min(resp_out.len()).min(8192);
+        if take > 0 {
+            unsafe {
+                core::ptr::copy_nonoverlapping(va_u as *const u8, resp_out.as_mut_ptr(), take);
+            }
+        }
+        Ok(take)
+    } else if rc < 0 {
+        Err(rc)
+    } else {
+        Err(rep.tag as i64)
+    };
+    let _ = shm_unmap(va_u);
+    let _ = cap_close(shm_cap);
+    out_len
+}
+
+pub fn vmail_move_folder(vmail_ep: u32, msg_id: u32, folder: u32) -> i64 {
+    let mut req = IpcMsg::empty();
+    req.tag = VMAIL_OP_MOVE_FOLDER;
+    req.data[0..4].copy_from_slice(&msg_id.to_le_bytes());
+    req.data[4..8].copy_from_slice(&folder.to_le_bytes());
+    req.len = 8;
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(vmail_ep, &req, &mut rep);
+    if rc < 0 { rc } else { rep.tag as i64 }
+}
+
+pub fn vmail_contacts(vmail_ep: u32, cmd: &[u8], out: &mut [u8]) -> Result<usize, i64> {
+    vmail_shm_text_call(vmail_ep, VMAIL_OP_CONTACTS, cmd, out)
+}
+
+pub fn vmail_verify_contact(vmail_ep: u32, cmd: &[u8], out: &mut [u8]) -> Result<usize, i64> {
+    vmail_shm_text_call(vmail_ep, VMAIL_OP_VERIFY_CONTACT, cmd, out)
+}
+
+pub fn vmail_devices(vmail_ep: u32, cmd: &[u8], out: &mut [u8]) -> Result<usize, i64> {
+    vmail_shm_text_call(vmail_ep, VMAIL_OP_DEVICES, cmd, out)
+}
+
+pub fn vmail_search(vmail_ep: u32, query: &[u8], out: &mut [u8]) -> Result<usize, i64> {
+    vmail_shm_text_call(vmail_ep, VMAIL_OP_SEARCH, query, out)
+}
+
+pub fn fed_node_list(fed_ep: u32, out: &mut [u8]) -> Result<usize, i64> {
+    fed_call_shm(fed_ep, FED_OP_NODE_LIST, &[], out)
+}
+
+pub fn fed_discover(fed_ep: u32, ip_port: &[u8], out: &mut [u8]) -> Result<usize, i64> {
+    fed_call_shm(fed_ep, FED_OP_DISCOVER, ip_port, out)
+}
+
+pub fn fed_trust_node(fed_ep: u32, cmd: &[u8], out: &mut [u8]) -> Result<usize, i64> {
+    fed_call_shm(fed_ep, FED_OP_TRUST_NODE, cmd, out)
+}
+
+pub fn fed_forward_sealed(fed_ep: u32, req: &[u8], out: &mut [u8]) -> Result<usize, i64> {
+    fed_call_shm(fed_ep, FED_OP_FORWARD_SEALED, req, out)
+}
+
+pub fn fed_remote_call(fed_ep: u32, req: &[u8], out: &mut [u8]) -> Result<usize, i64> {
+    fed_call_shm(fed_ep, FED_OP_REMOTE_CALL, req, out)
+}
+
+pub fn aurum_status(aurum_ep: u32) -> Result<AurumStatus, i64> {
+    let mut req = IpcMsg::empty();
+    req.tag = AURUM_OP_STATUS;
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(aurum_ep, &req, &mut rep);
+    if rc != E_OK {
+        return Err(rc);
+    }
+    if rep.tag != 0 || (rep.len as usize) < AurumStatus::SIZE {
+        return Err(if rep.tag != 0 { rep.tag as i64 } else { E_INVAL });
+    }
+    let mut out = AurumStatus::empty();
+    unsafe {
+        core::ptr::copy_nonoverlapping(
+            rep.data.as_ptr(),
+            (&mut out as *mut AurumStatus) as *mut u8,
+            AurumStatus::SIZE,
+        );
+    }
+    Ok(out)
+}
+
+pub fn aurum_claim_owner(aurum_ep: u32) -> i64 {
+    let mut req = IpcMsg::empty();
+    req.tag = AURUM_OP_CLAIM_OWNER;
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(aurum_ep, &req, &mut rep);
+    if rc < 0 { rc } else { rep.tag as i64 }
+}
+
+pub fn aurum_call_shm(aurum_ep: u32, op: u64, req_bytes: &[u8], resp_out: &mut [u8]) -> Result<usize, i64> {
+    if req_bytes.len() > AURUM_SHM_MAX {
+        return Err(E_INVAL);
+    }
+    let shm_rc = shm_create(AURUM_SHM_MAX);
+    if shm_rc < 0 {
+        return Err(shm_rc);
+    }
+    let shm_cap = shm_rc as u32;
+    let va = shm_map(shm_cap, 0, SHM_MAP_READ | SHM_MAP_WRITE);
+    if va < 0 {
+        let _ = cap_close(shm_cap);
+        return Err(va);
+    }
+    let va_u = va as usize;
+    if !req_bytes.is_empty() {
+        unsafe {
+            core::ptr::copy_nonoverlapping(req_bytes.as_ptr(), va_u as *mut u8, req_bytes.len());
+        }
+    }
+    let rw_cap = cap_derive(shm_cap, RIGHT_SHM_READ | RIGHT_SHM_WRITE | RIGHT_GRANT);
+    if rw_cap < 0 {
+        let _ = shm_unmap(va_u);
+        let _ = cap_close(shm_cap);
+        return Err(rw_cap);
+    }
+    let tx_cap = rw_cap as u32;
+    let mut req = IpcMsg::empty();
+    req.tag = op;
+    req.cap = tx_cap;
+    req.len = 8;
+    req.data[0..4].copy_from_slice(&(req_bytes.len() as u32).to_le_bytes());
+    req.data[4..8].copy_from_slice(&(resp_out.len().min(AURUM_SHM_MAX) as u32).to_le_bytes());
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(aurum_ep, &req, &mut rep);
+    let _ = cap_close(tx_cap);
+    let out_len = if rc >= 0 && rep.tag == 0 && rep.len >= 4 {
+        let n = u32::from_le_bytes([rep.data[0], rep.data[1], rep.data[2], rep.data[3]]) as usize;
+        let take = n.min(resp_out.len()).min(AURUM_SHM_MAX);
+        if take > 0 {
+            unsafe {
+                core::ptr::copy_nonoverlapping(va_u as *const u8, resp_out.as_mut_ptr(), take);
+            }
+        }
+        Ok(take)
+    } else if rc < 0 {
+        Err(rc)
+    } else {
+        Err(rep.tag as i64)
+    };
+    let _ = shm_unmap(va_u);
+    let _ = cap_close(shm_cap);
+    out_len
+}
+
 // ---- Genesis Day 0.2.0: Display, VirtIO-Input, RTC, PSCI Power & GUI TTY Syscalls ----
 
 pub fn fb_info(out: &mut FbInfo) -> i64 {
@@ -2283,6 +2510,60 @@ pub fn vtx_asset_info(vtx_ep: u32, symbol: &[u8]) -> Result<VtxIpcResp, i64> {
     r.op = VTX_OP_ASSET_INFO as u32;
     r.symbol_len = copy_field(&mut r.symbol, symbol);
     vtx_rpc(vtx_ep, &r)
+}
+
+pub fn vtx_meter_sync(vtx_ep: u32, account: &[u8], cpu_units: u64, mem_kib: u64, disk_kib: u64, net_kib: u64) -> Result<VtxIpcResp, i64> {
+    vtx_meter_sync_ex(vtx_ep, account, cpu_units, mem_kib, disk_kib, net_kib, 0, 0)
+}
+
+pub fn vtx_meter_sync_ex(
+    vtx_ep: u32,
+    account: &[u8],
+    cpu_units: u64,
+    mem_kib: u64,
+    disk_kib: u64,
+    net_kib: u64,
+    ai_units: u16,
+    task_units: u16,
+) -> Result<VtxIpcResp, i64> {
+    let mut r = VtxIpcReq::empty();
+    r.op = VTX_OP_METER_SYNC as u32;
+    r.flags = (ai_units as u32) | ((task_units as u32) << 16);
+    r.code_len = copy_field(&mut r.code, account);
+    r.amount = cpu_units;
+    r.aux_u64 = (mem_kib & 0xFFFF_FFFF) | ((disk_kib.min(0xFFFF)) << 32) | ((net_kib.min(0xFFFF)) << 48);
+    vtx_rpc(vtx_ep, &r)
+}
+
+pub fn vtx_budget_set(vtx_ep: u32, account: &[u8], limit: u64) -> Result<VtxIpcResp, i64> {
+    let mut r = VtxIpcReq::empty();
+    r.op = VTX_OP_BUDGET_SET as u32;
+    r.code_len = copy_field(&mut r.code, account);
+    r.amount = limit;
+    vtx_rpc(vtx_ep, &r)
+}
+
+pub fn vtx_resource_log(vtx_ep: u32, account: &[u8]) -> Result<VtxIpcResp, i64> {
+    let mut r = VtxIpcReq::empty();
+    r.op = VTX_OP_RESOURCE_LOG as u32;
+    r.code_len = copy_field(&mut r.code, account);
+    vtx_rpc(vtx_ep, &r)
+}
+
+pub fn audio_info(out: &mut AudioInfo) -> i64 {
+    syscall1(SYS_AUDIO_INFO, (out as *mut AudioInfo) as u64)
+}
+
+pub fn audio_ctl(op: u64) -> i64 {
+    syscall1(SYS_AUDIO_CTL, op)
+}
+
+pub fn audio_write(pcm: &[u8]) -> i64 {
+    syscall2(SYS_AUDIO_WRITE, pcm.as_ptr() as u64, pcm.len() as u64)
+}
+
+pub fn audio_read(out: &mut [u8]) -> i64 {
+    syscall2(SYS_AUDIO_READ, out.as_mut_ptr() as u64, out.len() as u64)
 }
 
 #[panic_handler]

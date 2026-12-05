@@ -1,34 +1,28 @@
 veltrix> dmesg
-[11709ms][INFO][pid=47] svc_log online (Awakening 0)
-[12320ms][INFO][pid=49] config updated /data/etc/system.conf
-[12973ms][INFO][pid=49] pkg installed native ELF64 app
-[14158ms][INFO][pid=49] pkg installed native ELF64 app
-[14552ms][INFO][pid=51] sdk_hello executed cleanly
-[14955ms][INFO][pid=49] pkg uninstalled app
-[19687ms][INFO][pid=49] awakening_alpha_verified
-[19917ms][INFO][pid=42] vmail: online boxes=7 msgs=1 net=off
-[19917ms][INFO][pid=42] vmail: register ok by=49
-[20507ms][INFO][pid=42] vmail: register ok by=49
-[21083ms][WARN][pid=42] vmail: login fail by=49
-[21659ms][INFO][pid=42] vmail: login ok by=49
-[22262ms][INFO][pid=42] vmail: send ok id=3 by=49
-[23474ms][INFO][pid=42] vmail: login ok by=49
-[24632ms][INFO][pid=42] vmail: delete ok id=3 by=49
+[11898ms][INFO][pid=58] svc_log online (Awakening 0)
+[12458ms][INFO][pid=61] config updated /data/etc/system.conf
+[14468ms][INFO][pid=63] sdk_hello executed cleanly
+[19158ms][INFO][pid=61] awakening_alpha_verified
+[19359ms][INFO][pid=48] vmail: online boxes=7 msgs=1 net=off
+[19359ms][INFO][pid=48] vmail: register ok by=61
+[19902ms][INFO][pid=48] vmail: register ok by=61
+[20438ms][WARN][pid=48] vmail: login fail by=61
+[20981ms][INFO][pid=48] vmail: login ok by=61
+[21532ms][INFO][pid=48] vmail: send ok id=4 by=61
+[22609ms][INFO][pid=48] vmail: login ok by=61
+[23686ms][INFO][pid=48] vmail: delete ok id=4 by=61
 veltrix> log persist
-[log] persisted 559 bytes -> /data/var/syslog.log
+[log] persisted 447 bytes -> /data/var/syslog.log
 veltrix> cat /data/var/syslog.log
-[11709ms] svc_log online (Awakening 0)
-[12320ms] config updated /data/etc/system.conf
-[12973ms] pkg installed native ELF64 app
-[14158ms] pkg installed native ELF64 app
-[14552ms] sdk_hello executed cleanly
-[14955ms] pkg uninstalled app
-[19687ms] awakening_alpha_verified
-[19917ms] vmail: online boxes=7 msgs=1 net=off
-[19917ms] vmail: register ok by=49
-[20507ms] vmail: register ok by=49
-[21083ms] vmail: login fail by=49
-[21659ms] vmail: login ok by=49
-[22262ms] vmail: send ok id=3 by=49
-[23474ms] vmail: login ok by=49
-[24632ms] vmail: delete ok id=3 by=49
+[11898ms] svc_log online (Awakening 0)
+[12458ms] config updated /data/etc/system.conf
+[14468ms] sdk_hello executed cleanly
+[19158ms] awakening_alpha_verified
+[19359ms] vmail: online boxes=7 msgs=1 net=off
+[19359ms] vmail: register ok by=61
+[19902ms] vmail: register ok by=61
+[20438ms] vmail: login fail by=61
+[20981ms] vmail: login ok by=61
+[21532ms] vmail: send ok id=4 by=61
+[22609ms] vmail: login ok by=61
+[23686ms] vmail: delete ok id=4 by=61

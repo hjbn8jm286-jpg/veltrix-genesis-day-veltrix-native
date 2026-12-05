@@ -3,6 +3,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 export VELTRIX_NATIVE_ROOT="$ROOT"
+export CARGO_NET_OFFLINE="${CARGO_NET_OFFLINE:-true}"
 
 QEMU_CANDIDATES=(
   "$HOME/Veltrix-Native-tools/cellar/qemu/11.1.3/bin/qemu-system-aarch64"

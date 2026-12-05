@@ -1,0 +1,171 @@
+=== Task 7: VOS Federation SDK Verification (20261204-223506) ===
+[1/5] Host unit & security tests (veltrix-federation-sdk)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.09s
+     Running unittests src/lib.rs (target/aarch64-apple-darwin/debug/build/veltrix-federation-sdk/43a5277682f9808f/out/veltrix_federation_sdk-43a5277682f9808f)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/sdk_security_and_compat.rs (target/aarch64-apple-darwin/debug/build/veltrix-federation-sdk/ebb526ca56d73011/out/sdk_security_and_compat-ebb526ca56d73011)
+
+running 9 tests
+test security_boundaries_ssrf_plaintext_and_governance_invariants ... ok
+test identity_challenge_and_treaty_handshake_signing_strings ... ok
+test canonical_json_matches_python_sort_keys_compact ... ok
+test pulse_envelope_digest_and_fast_size_limit ... ok
+test federation_envelope_validation_digest_and_tamper_rejection ... ok
+test descriptor_signature_and_non_transitive_trust_anchors ... ok
+test vmail_vcp_bridge_honestly_reports_security_mode_and_eval_matrix ... ok
+test rfc9180_base_x25519_chacha20poly1305_kat_and_adversarial_negatives ... ok
+test native_hpke_seal_open_aad_binding_and_fail_closed_entropy ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+   Doc-tests veltrix_federation_sdk
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+[2/5] Bare-metal #![no_std] cross-checks (aarch64-unknown-none)
+    Checking typenum v1.20.1
+    Checking cmov v0.5.4
+    Checking cfg-if v1.0.5
+    Checking rand_core v0.10.1
+    Checking cpufeatures v0.3.1
+   Compiling libc v0.2.191
+    Checking subtle v2.6.1
+    Checking cpubits v0.1.1
+   Compiling curve25519-dalek v5.1.0
+    Checking zeroize v1.9.2
+   Compiling libcrux-intrinsics v0.0.10
+    Checking libcrux-secrets v0.0.8
+   Compiling libcrux-sha3 v0.0.12
+    Checking signature v3.0.0
+    Checking log v0.4.35
+    Checking libcrux-platform v0.0.4
+    Checking ed25519 v3.0.0
+    Checking veltrix-abi v0.0.5 (/Users/dangzihao/Veltrix-Horizon/Veltrix-Native/crates/abi)
+    Checking rand v0.10.4
+    Checking base64ct v1.8.3
+    Checking ctutils v0.4.8
+    Checking libcrux-traits v0.0.10
+    Checking hpke-rs-crypto v0.8.0
+    Checking hybrid-array v0.4.15
+    Checking hpke-rs v0.8.1
+    Checking crypto-common v0.2.2
+    Checking block-buffer v0.12.1
+    Checking inout v0.2.6
+    Checking digest v0.11.3
+    Checking universal-hash v0.6.1
+    Checking cipher v0.5.2
+    Checking aead v0.6.1
+    Checking polyval v0.7.3
+    Checking poly1305 v0.9.1
+    Checking hmac v0.13.0
+    Checking sha2 v0.11.3
+    Checking ghash v0.6.0
+    Checking chacha20 v0.10.2
+    Checking ctr v0.10.1
+    Checking aes v0.9.4
+    Checking hkdf v0.13.0
+    Checking chacha20poly1305 v0.11.0
+    Checking aes-gcm v0.11.1
+    Checking ed25519-dalek v3.0.0
+    Checking x25519-dalek v3.0.0
+    Checking veltrix-federation-sdk v0.0.5 (/Users/dangzihao/Veltrix-Horizon/Veltrix-Native/crates/federation-sdk)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.20s
+    Checking zeroize v1.9.2
+    Checking digest v0.11.3
+    Checking sha2 v0.11.3
+    Checking curve25519-dalek v5.1.0
+    Checking ed25519-dalek v3.0.0
+    Checking veltrix-federation-sdk v0.0.5 (/Users/dangzihao/Veltrix-Horizon/Veltrix-Native/crates/federation-sdk)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.33s
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+    Checking subtle v2.6.1
+    Checking rand_core v0.10.1
+    Checking typenum v1.20.1
+    Checking cmov v0.5.4
+    Checking const-oid v0.10.3
+    Checking cpubits v0.1.1
+   Compiling autocfg v1.5.1
+    Checking cfg-if v1.0.5
+    Checking cpufeatures v0.3.1
+   Compiling semver v1.0.28
+    Checking ff v0.14.0
+    Checking base16ct v1.0.0
+   Compiling libc v0.2.191
+    Checking rand v0.10.4
+    Checking ctutils v0.4.8
+    Checking group v0.14.0
+   Compiling libcrux-intrinsics v0.0.10
+   Compiling rustc_version v0.4.1
+    Checking untrusted v0.9.0
+   Compiling rustls v0.23.48
+    Checking foldhash v0.1.5
+    Checking libcrux-secrets v0.0.8
+   Compiling libcrux-sha3 v0.0.12
+    Checking libcrux-traits v0.0.10
+   Compiling num-traits v0.2.19
+   Compiling curve25519-dalek v5.1.0
+    Checking hashbrown v0.15.5
+    Checking veltrix-abi v0.0.5 (/Users/dangzihao/Veltrix-Horizon/Veltrix-Native/crates/abi)
+    Checking once_cell v1.21.4
+   Compiling veltrix-tls v0.0.5 (/Users/dangzihao/Veltrix-Horizon/Veltrix-Native/crates/tls)
+    Checking log v0.4.35
+    Checking libveltrix v0.0.5 (/Users/dangzihao/Veltrix-Horizon/Veltrix-Native/userspace/libveltrix)
+    Checking base64ct v1.8.3
+   Compiling syn v2.0.119
+    Checking libcrux-platform v0.0.4
+   Compiling zeroize_derive v1.5.0
+    Checking zeroize v1.9.2
+    Checking hybrid-array v0.4.15
+    Checking der v0.8.3
+    Checking rustls-pki-types v1.16.0
+    Checking hpke-rs-crypto v0.8.0
+    Checking hpke-rs v0.8.1
+    Checking rustls-webpki v0.103.17
+    Checking crypto-common v0.2.2
+    Checking block-buffer v0.12.1
+    Checking inout v0.2.6
+    Checking crypto-bigint v0.7.11
+    Checking spki v0.8.1
+    Checking sec1 v0.8.1
+    Checking pkcs8 v0.11.0
+    Checking digest v0.11.3
+    Checking universal-hash v0.6.1
+    Checking cipher v0.5.2
+    Checking aead v0.6.1
+    Checking polyval v0.7.3
+    Checking poly1305 v0.9.1
+    Checking hmac v0.13.0
+    Checking signature v3.0.0
+    Checking sha2 v0.11.3
+    Checking ghash v0.6.0
+    Checking chacha20 v0.10.2
+    Checking ctr v0.10.1
+    Checking aes v0.9.4
+    Checking ed25519 v3.0.0
+    Checking hkdf v0.13.0
+    Checking chacha20poly1305 v0.11.0
+    Checking aes-gcm v0.11.1
+    Checking ed25519-dalek v3.0.0
+    Checking x25519-dalek v3.0.0
+    Checking veltrix-federation-sdk v0.0.5 (/Users/dangzihao/Veltrix-Horizon/Veltrix-Native/crates/federation-sdk)
+    Checking elliptic-curve v0.14.3
+    Checking primefield v0.14.0
+    Checking rfc6979 v0.6.0
+    Checking wnaf v0.14.1
+    Checking primeorder v0.14.0
+    Checking ecdsa v0.17.0
+    Checking p256 v0.14.0
+    Checking libveltrix-tls v0.0.5 (/Users/dangzihao/Veltrix-Horizon/Veltrix-Native/userspace/libveltrix_tls)
+    Checking libveltrix-fed v0.0.5 (/Users/dangzihao/Veltrix-Horizon/Veltrix-Native/userspace/libveltrix_fed)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.03s
+[3/5] Building external SDK ELF64 app (sdk_federation_check)
+    Updating crates.io index
+warning: spurious network error (3 tries remaining): transfer too slow: failed to transfer more than 10 bytes in 30s (transferred 0 bytes)

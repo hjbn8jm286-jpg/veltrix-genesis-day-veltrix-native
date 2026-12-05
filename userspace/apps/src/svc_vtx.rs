@@ -19,6 +19,7 @@ use veltrix_vtx::{
 
 const SNAP_A_PATH: &str = "/data/vtx/snap_a.bin";
 const SNAP_B_PATH: &str = "/data/vtx/snap_b.bin";
+const RESOURCES_PATH: &str = "/data/vtx/resources.bin";
 const SNAP_BUF_CAP: usize = 65536; // 64 KiB compact encoded snapshot buffer in .bss
 const MAX_SESSIONS: usize = 24;
 
@@ -43,6 +44,27 @@ impl PidSession {
     }
 }
 
+#[derive(Clone, Copy)]
+struct BudgetSlot {
+    used: bool,
+    code: [u8; VTX_MAX_CODE_LEN],
+    code_len: usize,
+    limit: u64,
+    spent: u64,
+}
+
+impl BudgetSlot {
+    const fn empty() -> Self {
+        Self {
+            used: false,
+            code: [0; VTX_MAX_CODE_LEN],
+            code_len: 0,
+            limit: 0,
+            spent: 0,
+        }
+    }
+}
+
 struct SvcVtxState {
     vfs_ep: u32,
     log_ep: u32,
@@ -50,6 +72,13 @@ struct SvcVtxState {
     storage_ok: bool,
     snap_gen: u64,
     sessions: [PidSession; MAX_SESSIONS],
+    budgets: [BudgetSlot; 16],
+    last_cpu_units: u64,
+    last_mem_kib: u64,
+    last_disk_kib: u64,
+    last_net_kib: u64,
+    last_ai_units: u64,
+    last_task_units: u64,
     log_window_ms: u64,
     log_used: u32,
 }
@@ -64,12 +93,19 @@ static mut STATE: SvcVtxState = SvcVtxState {
     storage_ok: false,
     snap_gen: 0,
     sessions: [PidSession::empty(); MAX_SESSIONS],
+    budgets: [BudgetSlot::empty(); 16],
+    last_cpu_units: 0,
+    last_mem_kib: 0,
+    last_disk_kib: 0,
+    last_net_kib: 0,
+    last_ai_units: 0,
+    last_task_units: 0,
     log_window_ms: 0,
     log_used: 0,
 };
 
 fn pid_is_alive(pid: u32) -> bool {
-    for slot in 0..32usize {
+    for slot in 0..64usize {
         let mut pi = ProcInfo::empty();
         if sysinfo_proc(slot, &mut pi) == E_OK && pi.pid == pid && pi.state == 1 {
             return true;
@@ -141,6 +177,93 @@ fn emit_syslog(st: &mut SvcVtxState, level: u8, text: &str) {
     }
 }
 
+fn crc32_ieee(data: &[u8]) -> u32 {
+    let mut c: u32 = 0xFFFF_FFFF;
+    for &b in data {
+        c ^= b as u32;
+        for _ in 0..8 {
+            c = if (c & 1) != 0 { (c >> 1) ^ 0xEDB8_8320 } else { c >> 1 };
+        }
+    }
+    !c
+}
+
+fn persist_resources(st: &SvcVtxState) {
+    // 8 byte header + 48 byte last_* + 16 * (2 + VTX_MAX_CODE_LEN + 16) + 4 byte CRC32
+    const SLOT_SZ: usize = 2 + VTX_MAX_CODE_LEN + 16;
+    const BODY_SZ: usize = 8 + 48 + 16 * SLOT_SZ;
+    let mut buf = [0u8; BODY_SZ + 4];
+    buf[0..4].copy_from_slice(b"VTXR");
+    buf[4..8].copy_from_slice(&1u32.to_le_bytes());
+    let mut off = 8usize;
+    for v in [
+        st.last_cpu_units,
+        st.last_mem_kib,
+        st.last_disk_kib,
+        st.last_net_kib,
+        st.last_ai_units,
+        st.last_task_units,
+    ] {
+        buf[off..off + 8].copy_from_slice(&v.to_le_bytes());
+        off += 8;
+    }
+    for b in st.budgets.iter() {
+        buf[off] = if b.used { 1 } else { 0 };
+        buf[off + 1] = (b.code_len.min(VTX_MAX_CODE_LEN)) as u8;
+        off += 2;
+        buf[off..off + VTX_MAX_CODE_LEN].copy_from_slice(&b.code);
+        off += VTX_MAX_CODE_LEN;
+        buf[off..off + 8].copy_from_slice(&b.limit.to_le_bytes());
+        buf[off + 8..off + 16].copy_from_slice(&b.spent.to_le_bytes());
+        off += 16;
+    }
+    let crc = crc32_ieee(&buf[..BODY_SZ]);
+    buf[BODY_SZ..BODY_SZ + 4].copy_from_slice(&crc.to_le_bytes());
+    let wr = vfs_write_file(st.vfs_ep, RESOURCES_PATH, &buf);
+    if wr == buf.len() as i64 {
+        let _ = vfs_sync(st.vfs_ep);
+    }
+}
+
+fn load_resources(st: &mut SvcVtxState) {
+    const SLOT_SZ: usize = 2 + VTX_MAX_CODE_LEN + 16;
+    const BODY_SZ: usize = 8 + 48 + 16 * SLOT_SZ;
+    let mut buf = [0u8; BODY_SZ + 4];
+    let Ok(n) = vfs_read_file_to_buf(st.vfs_ep, RESOURCES_PATH, &mut buf) else {
+        return;
+    };
+    if n != BODY_SZ + 4 || &buf[0..4] != b"VTXR" {
+        return;
+    }
+    let ver = u32::from_le_bytes(buf[4..8].try_into().unwrap());
+    let expect_crc = u32::from_le_bytes(buf[BODY_SZ..BODY_SZ + 4].try_into().unwrap());
+    if ver != 1 || crc32_ieee(&buf[..BODY_SZ]) != expect_crc {
+        return;
+    }
+    let mut off = 8usize;
+    let mut vals = [0u64; 6];
+    for v in vals.iter_mut() {
+        *v = u64::from_le_bytes(buf[off..off + 8].try_into().unwrap());
+        off += 8;
+    }
+    st.last_cpu_units = vals[0];
+    st.last_mem_kib = vals[1];
+    st.last_disk_kib = vals[2];
+    st.last_net_kib = vals[3];
+    st.last_ai_units = vals[4];
+    st.last_task_units = vals[5];
+    for b in st.budgets.iter_mut() {
+        b.used = buf[off] != 0;
+        b.code_len = (buf[off + 1] as usize).min(VTX_MAX_CODE_LEN);
+        off += 2;
+        b.code.copy_from_slice(&buf[off..off + VTX_MAX_CODE_LEN]);
+        off += VTX_MAX_CODE_LEN;
+        b.limit = u64::from_le_bytes(buf[off..off + 8].try_into().unwrap());
+        b.spent = u64::from_le_bytes(buf[off + 8..off + 16].try_into().unwrap());
+        off += 16;
+    }
+}
+
 fn persist_snapshot(st: &mut SvcVtxState, ledger: &VtxLedger) -> Result<(), i64> {
     let next_gen = st.snap_gen.checked_add(1).ok_or(VTX_ERR_OVERFLOW)?;
     let buf = unsafe { &mut *addr_of_mut!(SNAP_BUF_A) };
@@ -188,6 +311,7 @@ fn load_or_bootstrap(st: &mut SvcVtxState, ledger: &mut VtxLedger) -> bool {
             if let Ok(decoded_gen) = decode_snapshot_into(slice, ledger) {
                 st.snap_gen = decoded_gen;
                 st.storage_ok = true;
+                load_resources(st);
                 return true; // recovered
             }
         }
@@ -575,6 +699,86 @@ fn handle_rpc(
                 }
                 None => resp.status = VTX_ERR_NOT_FOUND,
             }
+        }
+        VTX_OP_BUDGET_SET => {
+            let code = req_slice(&req.code, req.code_len);
+            if code.is_empty() {
+                resp.status = VTX_ERR_INVALID;
+            } else {
+                let mut found = None;
+                for i in 0..16 {
+                    if st.budgets[i].used && &st.budgets[i].code[..st.budgets[i].code_len] == code {
+                        found = Some(i);
+                        break;
+                    }
+                }
+                let slot = found.or_else(|| (0..16).find(|&i| !st.budgets[i].used));
+                if let Some(idx) = slot {
+                    st.budgets[idx].used = true;
+                    let n = code.len().min(VTX_MAX_CODE_LEN);
+                    st.budgets[idx].code[..n].copy_from_slice(&code[..n]);
+                    st.budgets[idx].code_len = n;
+                    st.budgets[idx].limit = req.amount;
+                    resp.available = req.amount.saturating_sub(st.budgets[idx].spent);
+                    resp.total = st.budgets[idx].spent;
+                    persist_resources(st);
+                } else {
+                    resp.status = VTX_ERR_CAPACITY;
+                }
+            }
+        }
+        VTX_OP_METER_SYNC => {
+            let code = req_slice(&req.code, req.code_len);
+            let cpu = req.amount;
+            let mem_kib = req.aux_u64 & 0xFFFF_FFFF;
+            let disk_kib = (req.aux_u64 >> 32) & 0xFFFF;
+            let net_kib = (req.aux_u64 >> 48) & 0xFFFF;
+            let ai_units = (req.flags & 0xFFFF) as u64;
+            let task_units = ((req.flags >> 16) & 0xFFFF) as u64;
+            let cost = (cpu / 50 + mem_kib / 128 + disk_kib / 16 + net_kib / 8 + ai_units / 10 + task_units).max(1);
+            st.last_cpu_units = cpu;
+            st.last_mem_kib = mem_kib;
+            st.last_disk_kib = disk_kib;
+            st.last_net_kib = net_kib;
+            st.last_ai_units = ai_units;
+            st.last_task_units = task_units;
+
+            if let Some(b) = st.budgets.iter_mut().find(|b| b.used && &b.code[..b.code_len] == code) {
+                if b.limit > 0 && b.spent.saturating_add(cost) > b.limit {
+                    resp.status = VTX_ERR_INSUFFICIENT;
+                    resp.available = b.limit.saturating_sub(b.spent);
+                    resp.total = b.spent;
+                    return resp;
+                }
+                b.spent = b.spent.saturating_add(cost);
+                resp.available = b.limit.saturating_sub(b.spent);
+                resp.total = b.spent;
+            } else {
+                resp.total = cost;
+            }
+            resp.amount = cost;
+            resp.minted = cpu;
+            resp.consumed = mem_kib;
+            resp.circulating = disk_kib;
+            resp.max_supply = net_kib;
+            resp.tx_id = ai_units;
+            resp.audit_seq = task_units;
+            persist_resources(st);
+            emit_syslog(st, LOG_LEVEL_INFO, "vtx: resource meter synced");
+        }
+        VTX_OP_RESOURCE_LOG => {
+            let code = req_slice(&req.code, req.code_len);
+            if let Some(b) = st.budgets.iter().find(|b| b.used && &b.code[..b.code_len] == code) {
+                resp.available = b.limit.saturating_sub(b.spent);
+                resp.frozen = b.limit;
+                resp.total = b.spent;
+            }
+            resp.minted = st.last_cpu_units;
+            resp.consumed = st.last_mem_kib;
+            resp.circulating = st.last_disk_kib;
+            resp.max_supply = st.last_net_kib;
+            resp.tx_id = st.last_ai_units;
+            resp.audit_seq = st.last_task_units;
         }
         _ => {
             resp.status = E_NOSYS;

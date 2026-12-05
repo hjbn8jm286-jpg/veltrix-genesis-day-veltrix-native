@@ -272,6 +272,8 @@ def send_tls_mail(vm, to, dst, sni, subj, body, passw):
 disk_a = init_disk('a')
 disk_b = init_disk('b')
 logs = {}
+base_socks_a1 = 0
+base_socks_b1 = 0
 
 # ================= PHASE 1: Bidirectional TLS 1.3 + Adversarial Attacks =================
 r1 = MailWireRelay(link_up=True)
@@ -286,6 +288,11 @@ try:
     if okA and okB:
         A.send('net cfg 10.9.0.1 10.9.0.254 255.255.255.0\n'); A.expect('[net] cfg applied', 15); A.expect('veltrix> ', 10)
         B.send('net cfg 10.9.0.2 10.9.0.254 255.255.255.0\n'); B.expect('[net] cfg applied', 15); B.expect('veltrix> ', 10)
+        A.send('net nstats\n'); a_st0_boot1 = A.read_line_after('[net] stats ', 15); A.expect('veltrix> ', 10)
+        B.send('net nstats\n'); b_st0_boot1 = B.read_line_after('[net] stats ', 15); B.expect('veltrix> ', 10)
+        m_a0_b1 = re.search(r'socks=(\d+)', a_st0_boot1); m_b0_b1 = re.search(r'socks=(\d+)', b_st0_boot1)
+        base_socks_a1 = int(m_a0_b1.group(1)) if m_a0_b1 else 0
+        base_socks_b1 = int(m_b0_b1.group(1)) if m_b0_b1 else 0
 
         # Register & login mailboxes on each VM
         A.send('vmail register vm1_alice\n'); A.expect('new password: ', 15)
@@ -399,6 +406,11 @@ try:
     if okA2 and okB2:
         A2.send('net cfg 10.9.0.1 10.9.0.254 255.255.255.0\n'); A2.expect('[net] cfg applied', 15); A2.expect('veltrix> ', 10)
         B2.send('net cfg 10.9.0.2 10.9.0.254 255.255.255.0\n'); B2.expect('[net] cfg applied', 15); B2.expect('veltrix> ', 10)
+        A2.send('net nstats\n'); ast0 = A2.read_line_after('[net] stats ', 15); A2.expect('veltrix> ', 10)
+        B2.send('net nstats\n'); bst0 = B2.read_line_after('[net] stats ', 15); B2.expect('veltrix> ', 10)
+        m_a0 = re.search(r'socks=(\d+)', ast0); m_b0 = re.search(r'socks=(\d+)', bst0)
+        base_socks_a2 = int(m_a0.group(1)) if m_a0 else 0
+        base_socks_b2 = int(m_b0.group(1)) if m_b0 else 0
 
         A2.send('vmail login vm1_alice\n'); A2.expect('password: ', 15); A2.send(ALICE_PW + '\n')
         check('Boot 2: vm1_alice survived cold reboot', A2.expect('logged in as vm1_alice', 15)); A2.expect('veltrix> ', 10)
@@ -433,8 +445,10 @@ try:
         time.sleep(0.3)
         A2.send('net nstats\n'); ast = A2.read_line_after('[net] stats ', 15); A2.expect('veltrix> ', 10)
         B2.send('net nstats\n'); bst = B2.read_line_after('[net] stats ', 15); B2.expect('veltrix> ', 10)
-        check('Audit: VM-A 0 leaked sockets / 1 listener socket only', 'socks=1 waiters=0' in ast or 'socks=1 waiters=1' in ast)
-        check('Audit: VM-B 0 leaked sockets / 1 listener socket only', 'socks=1 waiters=0' in bst or 'socks=1 waiters=1' in bst)
+        ma = re.search(r'socks=(\d+) waiters=(\d+)', ast)
+        mb = re.search(r'socks=(\d+) waiters=(\d+)', bst)
+        check('Audit: VM-A 0 leaked sockets / 1 listener socket only', bool(ma) and int(ma.group(1)) == base_socks_a1 + 1 and int(ma.group(1)) == base_socks_a2 and int(ma.group(2)) <= 1)
+        check('Audit: VM-B 0 leaked sockets / 1 listener socket only', bool(mb) and int(mb.group(1)) == base_socks_b1 + 1 and int(mb.group(1)) == base_socks_b2 and int(mb.group(2)) <= 1)
 
         A2.send('dmesg\n'); A2.expect('svc_log online', 15); A2.expect('veltrix> ', 15)
         B2.send('dmesg\n'); B2.expect('svc_log online', 15); B2.expect('veltrix> ', 15)

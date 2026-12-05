@@ -248,11 +248,13 @@ impl VirtioRngDev {
             return Err(());
         }
         let req_len = out.len().min(256);
+        veltrix_exception::preempt_disable();
         if self
             .busy
             .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
             .is_err()
         {
+            veltrix_exception::preempt_enable();
             return Err(());
         }
 
@@ -286,6 +288,7 @@ impl VirtioRngDev {
             spins = spins.wrapping_add(1);
             if spins > 5_000_000 {
                 self.busy.store(false, Ordering::Release);
+                veltrix_exception::preempt_enable();
                 return Err(());
             }
             core::hint::spin_loop();
@@ -305,6 +308,7 @@ impl VirtioRngDev {
 
         RNG_BYTES_READ.fetch_add(got as u64, Ordering::Relaxed);
         self.busy.store(false, Ordering::Release);
+        veltrix_exception::preempt_enable();
         if got == 0 {
             Err(())
         } else {

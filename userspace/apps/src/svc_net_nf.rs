@@ -311,7 +311,7 @@ fn pid_alive(pid: u32) -> bool {
         return false;
     }
     let mut info = ProcInfo::empty();
-    for slot in 0..32 {
+    for slot in 0..64 {
         if sysinfo_proc(slot, &mut info) == E_OK && info.pid == pid && info.state == 1 {
             return true;
         }

@@ -23,7 +23,7 @@ members = [
   "crates/tls",
   "crates/federation-sdk",
 ]
-exclude = ["userspace"]
+exclude = ["userspace", "crates/vos_olm", "crates/vos_olm_interop", "sdk/templates/sdk_horizon_demo"]
 default-members = ["kernel"]
 
 [workspace.package]

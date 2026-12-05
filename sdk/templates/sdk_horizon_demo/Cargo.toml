@@ -1,0 +1,16 @@
+[package]
+name = "sdk_horizon_demo"
+version = "0.1.0"
+edition = "2021"
+
+[workspace]
+
+[dependencies]
+libveltrix = { path = "../../../userspace/libveltrix" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+codegen-units = 1
+strip = "symbols"

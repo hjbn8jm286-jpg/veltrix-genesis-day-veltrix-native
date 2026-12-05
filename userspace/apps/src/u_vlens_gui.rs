@@ -1,16 +1,14 @@
 #![no_std]
 #![no_main]
 
-//! V-Lens 0.0.6 CONGRESSUS — Native Federated Meeting Workbench (`u_vlens_gui`)
-//! Built on `NativeWindow` + `libveltrix::ui` (v_desktop GOP framebuffer, NO web shell):
-//!   1. Congressus Meeting: Current RSFA Federation Domain, 3 Participant Channels
-//!      (Human Chair, Market Bots with independent EL0 PIDs via `veltrix.init`, Plugin Entity),
-//!      V-Agent Passport revocation, VTX Meeting/Bot budget bars (`live_market=0`), Resolution & Tasks.
-//!   2. Bridge & Gate: Veltrix Bridge SBA Autonomous Gate toggle (`OPEN`/`CLOSED`), Task Sub-Domains,
-//!      and collapsible Technical Diagnostics (default collapsed for clean meeting UI).
-//!   3. Native Media: Preserved VirtIO-Sound PCM TX/RX + live compositor RGB565 Screen Capture
-//!      (`camera_hw_present = 0` honestly reported).
-//!   4. Privacy & Audit: AURUM IV hard isolation (`E_PERM` when AURUM call active) & honest V-Audit.
+//! V-Lens Native Media & Multi-Agent Collaboration App (`u_vlens_gui`) — Horizon 0.3.0
+//! Built on `NativeWindow` + `libveltrix::ui`:
+//!   1. Agents & Meeting: Independent EL0 worker/entity sessions (`veltrix.vlens.entity` + separate
+//!      EL0 PIDs via `veltrix.init`) — explicit Meeting -> Proposal -> Approval -> Task + V-Audit + VTX loop.
+//!      NEVER claims single-model roleplay as multi-agent!
+//!   2. Native Media: VirtIO-Sound PCM TX/RX level test + live compositor Screen Capture preview
+//!      + UDP frame transport. Honestly reports `camera_hw_present = 0` (no fake webcam).
+//!   3. Privacy & SDK Audit: Shows AURUM private call isolation (`E_PERM` when AURUM call active).
 
 extern crate alloc;
 
@@ -30,27 +28,22 @@ static HEAP: CoalescingHeap<{ 96 * 1024 }> = CoalescingHeap::new();
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum VlensTab {
-    Congressus = 0,
-    Bridge = 1,
-    Media = 2,
-    Audit = 3,
+    Agents = 0,
+    Media = 1,
+    Audit = 2,
 }
 
 #[derive(Clone)]
-struct MarketBotSlot {
+struct AgentSession {
     name: &'static str,
-    funding: &'static str,
     bin_path: &'static str,
     entity_hash: u64,
     last_pid: u32,
     exit_code: i32,
     tasks_done: u32,
-    budget_used: u32,
-    budget_cap: u32,
-    passport_active: bool,
 }
 
-struct VlensCongressusGui {
+struct VlensGui {
     tab: VlensTab,
     media_ep: u32,
     entity_ep: u32,
@@ -58,7 +51,6 @@ struct VlensCongressusGui {
     vtx_ep: u32,
     log_ep: u32,
 
-    // Native media state
     audio_perm: bool,
     audio_info: AudioInfo,
     cam_hw: u32,
@@ -69,15 +61,9 @@ struct VlensCongressusGui {
     cap_h: u32,
     cap_rgb565: Vec<u16>,
 
-    // Congressus 0.0.6 federated meeting state
-    bots: [MarketBotSlot; 2],
-    resolution_approved: bool,
-    bridge_gate_open: bool,
-    show_diag: bool,
+    agents: [AgentSession; 2],
+    meeting_approved: bool,
     meeting_tasks: u32,
-    subdomains_active: u32,
-    meeting_budget_used: u32,
-    meeting_budget_cap: u32,
     req_id: u64,
     toast: String,
     toast_ok: bool,
@@ -85,10 +71,10 @@ struct VlensCongressusGui {
     dirty: bool,
 }
 
-impl VlensCongressusGui {
+impl VlensGui {
     fn new() -> Self {
         Self {
-            tab: VlensTab::Congressus,
+            tab: VlensTab::Agents,
             media_ep: 0,
             entity_ep: 0,
             init_ep: 0,
@@ -103,41 +89,28 @@ impl VlensCongressusGui {
             cap_w: 0,
             cap_h: 0,
             cap_rgb565: Vec::new(),
-            bots: [
-                MarketBotSlot {
-                    name: "Architect-Bot",
-                    funding: "Self-Funded",
+            agents: [
+                AgentSession {
+                    name: "Planner-EL0",
                     bin_path: "/bin/u_worker_a",
-                    entity_hash: 0x434F_4E47_0001_0001,
+                    entity_hash: 0x4147_454E_545F_0001,
                     last_pid: 0,
                     exit_code: 0,
                     tasks_done: 0,
-                    budget_used: 0,
-                    budget_cap: 500,
-                    passport_active: true,
                 },
-                MarketBotSlot {
-                    name: "Auditor-Bot",
-                    funding: "Budgeted",
+                AgentSession {
+                    name: "Auditor-EL0",
                     bin_path: "/bin/u_worker_b",
-                    entity_hash: 0x434F_4E47_0001_0002,
+                    entity_hash: 0x4147_454E_545F_0002,
                     last_pid: 0,
                     exit_code: 0,
                     tasks_done: 0,
-                    budget_used: 0,
-                    budget_cap: 55,
-                    passport_active: true,
                 },
             ],
-            resolution_approved: false,
-            bridge_gate_open: true,
-            show_diag: false,
+            meeting_approved: false,
             meeting_tasks: 0,
-            subdomains_active: 1,
-            meeting_budget_used: 0,
-            meeting_budget_cap: 1000,
             req_id: 1,
-            toast: String::from("V-Lens 0.0.6 CONGRESSUS ready (RSFA Domain + 3 Channels + VTX live_market=0)"),
+            toast: String::from("V-Lens Native Media & Multi-Agent ready (camera_hw=0)"),
             toast_ok: true,
             last_poll_ms: 0,
             dirty: true,
@@ -202,7 +175,7 @@ impl VlensCongressusGui {
         let mut req = IpcMsg::empty();
         req.tag = MEDIA_OP_AUDIO_PERM;
         req.data[0] = if !self.audio_perm { 1 } else { 0 };
-        req.data[1] = 0;
+        req.data[1] = 0; // NOT a private call
         req.len = 2;
         let mut rep = IpcMsg::empty();
         if ipc_call(self.media_ep, &req, &mut rep) == E_OK && rep.tag == 0 {
@@ -284,66 +257,37 @@ impl VlensCongressusGui {
         let _ = cap_close(cap);
     }
 
-    fn do_run_congressus_loop(&mut self) {
-        if !self.resolution_approved {
-            self.set_toast(false, String::from("Governance gate: Approve Meeting Resolution first"));
+    fn do_spawn_agents_and_run_meeting(&mut self) {
+        if !self.meeting_approved {
+            self.set_toast(false, String::from("Approve meeting proposal first (governance gate)"));
             return;
         }
-        if !self.bridge_gate_open {
-            self.set_toast(false, String::from("Bridge SBA Gate is CLOSED — dispatch blocked"));
-            return;
-        }
-        let mut ran = 0u32;
-        for i in 0..self.bots.len() {
-            if !self.bots[i].passport_active {
-                continue;
-            }
-            if self.bots[i].budget_used + 15 > self.bots[i].budget_cap {
-                self.set_toast(false, format!("{} budget cap reached (no auto-topup)", self.bots[i].name));
-                return;
-            }
-            let hash = self.bots[i].entity_hash;
+        for i in 0..self.agents.len() {
+            let hash = self.agents[i].entity_hash;
             let _ = self.entity_call(proto::OP_ENTITY_REGISTER, hash, 0, 0);
             let _ = self.entity_call(proto::OP_AGENT_SPAWN, hash, (i + 1) as u64, 0);
             if self.init_ep != 0 {
-                let mut req = IpcMsg::from_bytes(INIT_OP_RUN_ELF, self.bots[i].bin_path.as_bytes());
+                let mut req = IpcMsg::from_bytes(INIT_OP_RUN_ELF, self.agents[i].bin_path.as_bytes());
                 req.tag = INIT_OP_RUN_ELF;
                 let mut rep = IpcMsg::empty();
                 if ipc_call(self.init_ep, &req, &mut rep) == E_OK && rep.tag == 0 && rep.len >= 8 {
-                    self.bots[i].last_pid = u32::from_le_bytes([rep.data[0], rep.data[1], rep.data[2], rep.data[3]]);
-                    self.bots[i].exit_code = i32::from_le_bytes([rep.data[4], rep.data[5], rep.data[6], rep.data[7]]);
-                    self.bots[i].tasks_done += 1;
-                    self.bots[i].budget_used += 15;
-                    self.meeting_budget_used += 15;
-                    ran += 1;
+                    self.agents[i].last_pid = u32::from_le_bytes([rep.data[0], rep.data[1], rep.data[2], rep.data[3]]);
+                    self.agents[i].exit_code = i32::from_le_bytes([rep.data[4], rep.data[5], rep.data[6], rep.data[7]]);
+                    self.agents[i].tasks_done += 1;
                 }
             }
-            let _ = self.entity_call(proto::OP_TASK_DELEGATE, hash, 0x888, (i + 1) as u64);
-            let _ = self.entity_call(proto::OP_TASK_REPORT, hash, 0x888, 1);
+            let _ = self.entity_call(proto::OP_TASK_DELEGATE, hash, 0x777, (i + 1) as u64);
+            let _ = self.entity_call(proto::OP_TASK_REPORT, hash, 0x777, 1);
         }
         self.meeting_tasks += 1;
-        self.subdomains_active = 2;
         if self.log_ep != 0 {
-            let _ = syslog(self.log_ep, LOG_LEVEL_INFO, "[vlens-congressus] el0_federated_task_closed");
+            let _ = syslog(self.log_ep, LOG_LEVEL_INFO, "[vlens] multi_agent_task_closed");
         }
         if self.vtx_ep != 0 && vtx_auth(self.vtx_ep, b"gui-node", b"vtx-gui-test-tok").is_ok() {
-            let idem = format!("cg-{}", self.meeting_tasks);
-            let _ = vtx_consume(self.vtx_ep, b"VTX_TEST_QUOTA", 10, idem.as_bytes());
+            let idem = format!("vl-{}", self.meeting_tasks);
+            let _ = vtx_consume(self.vtx_ep, b"VTX_TEST_QUOTA", 5, idem.as_bytes());
         }
-        self.set_toast(
-            true,
-            format!("Congressus Loop #{}: {} EL0 Bots (PIDs {}, {}) + VTX + V-Audit",
-                self.meeting_tasks, ran, self.bots[0].last_pid, self.bots[1].last_pid),
-        );
-    }
-
-    fn do_revoke_auditor_passport(&mut self) {
-        self.bots[1].passport_active = !self.bots[1].passport_active;
-        let st = if self.bots[1].passport_active { "RE-ISSUED" } else { "REVOKED (base V-ID preserved)" };
-        if self.log_ep != 0 {
-            let _ = syslog(self.log_ep, LOG_LEVEL_INFO, "[vlens-congressus] passport_status_changed");
-        }
-        self.set_toast(true, format!("Auditor-Bot Meeting Passport: {}", st));
+        self.set_toast(true, format!("Executed independent EL0 Agent PIDs {} & {} + V-Audit + VTX", self.agents[0].last_pid, self.agents[1].last_pid));
     }
 
     fn handle_click(&mut self, nw: &mut NativeWindow, x: i32, y: i32) {
@@ -353,14 +297,13 @@ impl VlensCongressusGui {
             return;
         }
         if y >= 48 && y <= 76 {
-            let widths = [165, 145, 130, 140];
+            let widths = [180, 170, 170];
             let mut cx = 16;
             for (i, &w) in widths.iter().enumerate() {
                 if x >= cx && x < cx + w {
                     self.tab = match i {
-                        0 => VlensTab::Congressus,
-                        1 => VlensTab::Bridge,
-                        2 => VlensTab::Media,
+                        0 => VlensTab::Agents,
+                        1 => VlensTab::Media,
                         _ => VlensTab::Audit,
                     };
                     self.dirty = true;
@@ -370,33 +313,12 @@ impl VlensCongressusGui {
             }
         }
         match self.tab {
-            VlensTab::Congressus => {
-                if Rect::new(16, 96, 170, 28).contains(x, y) {
-                    self.resolution_approved = !self.resolution_approved;
-                    self.set_toast(true, format!("Resolution Approved = {}", self.resolution_approved));
-                } else if Rect::new(196, 96, 195, 28).contains(x, y) {
-                    self.do_run_congressus_loop();
-                } else if Rect::new(401, 96, 170, 28).contains(x, y) {
-                    self.do_revoke_auditor_passport();
-                }
-            }
-            VlensTab::Bridge => {
-                if Rect::new(16, 96, 185, 28).contains(x, y) {
-                    self.bridge_gate_open = !self.bridge_gate_open;
-                    if self.log_ep != 0 {
-                        let _ = syslog(self.log_ep, LOG_LEVEL_INFO, "[vlens-congressus] bridge_gate_toggled");
-                    }
-                    self.set_toast(
-                        self.bridge_gate_open,
-                        if self.bridge_gate_open {
-                            String::from("Bridge SBA Gate: OPEN (restricted_exec)")
-                        } else {
-                            String::from("Bridge SBA Gate: CLOSED (new dispatches blocked)")
-                        },
-                    );
-                } else if Rect::new(212, 96, 190, 28).contains(x, y) {
-                    self.show_diag = !self.show_diag;
-                    self.dirty = true;
+            VlensTab::Agents => {
+                if Rect::new(16, 100, 180, 30).contains(x, y) {
+                    self.meeting_approved = !self.meeting_approved;
+                    self.set_toast(true, format!("Meeting approval = {}", self.meeting_approved));
+                } else if Rect::new(206, 100, 220, 30).contains(x, y) {
+                    self.do_spawn_agents_and_run_meeting();
                 }
             }
             VlensTab::Media => {
@@ -432,125 +354,69 @@ impl VlensCongressusGui {
         c.fill_rect(0, 0, cw, 42, t.surface);
         c.fill_rect(0, 41, cw, 1, t.border);
         draw_icon(&mut c, UiIcon::Video, 12, 14, t.accent2);
-        draw_text_utf8(&mut c, font, 34, 13, 220, "V-Lens CONGRESSUS 0.0.6", t.fg);
-        draw_badge(&mut c, font, 232, 11, "RSFA + VTX + Bridge SBA", t.surface2, t.border, t.accent);
+        draw_text_utf8(&mut c, font, 34, 13, 180, "V-Lens Horizon", t.fg);
+        draw_badge(&mut c, font, 168, 11, "EL0 Agents + Media", t.surface2, t.border, t.accent);
         draw_button(&mut c, font, Rect::new(cw - 84, 8, 72, 26), "Close", t.surface2, t.bad, t.bad);
 
-        let tabs = [
-            ("Congressus", 165),
-            ("Bridge & Gate", 145),
-            ("Native Media", 130),
-            ("Privacy & Audit", 140),
-        ];
+        let tabs = [("Agents & Meeting", 180), ("Native Media", 170), ("Privacy & Audit", 170)];
         draw_tab_bar(&mut c, font, &t, 16, 48, &tabs, self.tab as usize);
 
         match self.tab {
-            VlensTab::Congressus => {
+            VlensTab::Agents => {
                 draw_button(
-                    &mut c, font, Rect::new(16, 96, 170, 28),
-                    if self.resolution_approved { "Resolution: APPROVED" } else { "Approve Resolution" },
-                    if self.resolution_approved { t.ok } else { t.surface2 }, t.border,
-                    if self.resolution_approved { t.on_accent } else { t.fg },
+                    &mut c,
+                    font,
+                    Rect::new(16, 100, 180, 30),
+                    if self.meeting_approved { "Approved: YES" } else { "Approve Proposal" },
+                    if self.meeting_approved { t.ok } else { t.surface2 },
+                    t.border,
+                    if self.meeting_approved { t.on_accent } else { t.fg },
                 );
                 draw_button(
-                    &mut c, font, Rect::new(196, 96, 195, 28),
-                    "Run EL0 Congress Loop", t.accent, t.accent, t.on_accent,
-                );
-                draw_button(
-                    &mut c, font, Rect::new(401, 96, 170, 28),
-                    if self.bots[1].passport_active { "Revoke Auditor PP" } else { "Reissue Auditor PP" },
-                    t.surface2, t.warn, t.warn,
-                );
-
-                // Domain & 3-Channel summary card
-                c.fill_card(16, 134, cw - 32, 74, t.surface, t.border);
-                draw_text_utf8(
-                    &mut c, font, 26, 144, cw - 26,
-                    &format!("Domain: veltrix-public/mtg-congressus  |  Sub-Domains: {}  |  Bridge: {}",
-                        self.subdomains_active, if self.bridge_gate_open { "OPEN" } else { "CLOSED" }),
-                    t.fg,
+                    &mut c,
+                    font,
+                    Rect::new(206, 100, 220, 30),
+                    "Run Multi-Agent EL0 Loop",
+                    t.accent,
+                    t.accent,
+                    t.on_accent,
                 );
                 draw_text_utf8(
-                    &mut c, font, 26, 168, cw - 26,
-                    "Channels: [Human] Alice (Chair)  |  [Plugin Entity] V-Mail-Entity (Reused)  |  [Market Bots] 2 EL0",
+                    &mut c,
+                    font,
+                    16,
+                    142,
+                    cw - 16,
+                    "Architecture: Each agent runs in its own EL0 process & entity slot (never single-model roleplay).",
                     t.muted,
                 );
-                let pct = ((self.meeting_budget_used * 100) / self.meeting_budget_cap).min(100);
-                draw_text_utf8(&mut c, font, 26, 188, 220, &format!("VTX Meeting Budget: {}/{}", self.meeting_budget_used, self.meeting_budget_cap), t.accent);
-                draw_progress(&mut c, &t, Rect::new(240, 190, 220, 12), pct, t.ok);
 
-                // Market Bot independent EL0 slots
-                let mut y = 218;
-                for bot in &self.bots {
-                    c.fill_card(16, y, cw - 32, 68, t.surface, t.border);
+                let mut y = 172;
+                for ag in &self.agents {
+                    c.fill_card(16, y, cw - 32, 74, t.surface, t.border);
+                    draw_text_utf8(&mut c, font, 28, y + 10, cw - 28, &format!("Agent: {}  (Binary: {})", ag.name, ag.bin_path), t.fg);
                     draw_text_utf8(
-                        &mut c, font, 26, y + 10, cw - 26,
-                        &format!("{} [{}]  |  Passport: {}  |  Budget: {}/{}",
-                            bot.name, bot.funding,
-                            if bot.passport_active { "ACTIVE" } else { "REVOKED" },
-                            bot.budget_used, bot.budget_cap),
-                        if bot.passport_active { t.fg } else { t.warn },
-                    );
-                    draw_text_utf8(
-                        &mut c, font, 26, y + 36, cw - 26,
-                        &format!("Binary: {}  |  EL0 PID: {}  |  Exit: {}  |  Tasks: {}",
-                            bot.bin_path, bot.last_pid, bot.exit_code, bot.tasks_done),
+                        &mut c,
+                        font,
+                        28,
+                        y + 34,
+                        cw - 28,
+                        &format!("Last Spawned PID: {}  |  Exit: {}  |  Closed Tasks: {}", ag.last_pid, ag.exit_code, ag.tasks_done),
                         t.accent,
                     );
-                    y += 76;
+                    y += 86;
                 }
-                draw_text_utf8(&mut c, font, 16, y + 4, 340, "Closed Federated Resolutions (V-Audit + VTX):", t.muted);
-                draw_u64_utf8(&mut c, font, 355, y + 4, cw, self.meeting_tasks as u64, t.ok);
-            }
-            VlensTab::Bridge => {
-                draw_button(
-                    &mut c, font, Rect::new(16, 96, 185, 28),
-                    if self.bridge_gate_open { "Close Bridge Gate" } else { "Open Bridge Gate" },
-                    if self.bridge_gate_open { t.ok } else { t.bad }, t.border, t.on_accent,
-                );
-                draw_button(
-                    &mut c, font, Rect::new(212, 96, 190, 28),
-                    if self.show_diag { "Hide Diagnostics" } else { "Show Diagnostics" },
-                    t.surface2, t.border, t.fg,
-                );
-                c.fill_card(16, 136, cw - 32, 110, t.surface, t.border);
-                draw_text_utf8(
-                    &mut c, font, 26, 148, cw - 26,
-                    &format!("Veltrix Bridge SBA Gate: {}  (Mode: restricted_exec)",
-                        if self.bridge_gate_open { "OPEN" } else { "CLOSED" }),
-                    if self.bridge_gate_open { t.ok } else { t.bad },
-                );
-                draw_text_utf8(
-                    &mut c, font, 26, 174, cw - 26,
-                    "Control Authority: Inner Domain Chair ONLY (External VMs cannot escalate permissions).",
-                    t.fg,
-                );
-                draw_text_utf8(
-                    &mut c, font, 26, 200, cw - 26,
-                    "6-VM Target Fleet: Ubuntu / Fedora / Arch / Debian / Windows / macOS via Bridge SBA.",
-                    t.muted,
-                );
-                if self.show_diag {
-                    c.fill_card(16, 258, cw - 32, 110, t.surface, t.border);
-                    draw_text_utf8(&mut c, font, 26, 270, cw - 26, "Technical Diagnostics (Expanded):", t.accent);
-                    draw_text_utf8(
-                        &mut c, font, 26, 296, cw - 26,
-                        &format!("IPC Endpoints: entity={} init={} vtx={} media={} log={}",
-                            self.entity_ep, self.init_ep, self.vtx_ep, self.media_ep, self.log_ep),
-                        t.fg,
-                    );
-                    draw_text_utf8(
-                        &mut c, font, 26, 322, cw - 26,
-                        "Execution Layer: native_gui_partial (QEMU ARM64 GOP, zero web-shell).",
-                        t.muted,
-                    );
-                }
+                draw_text_utf8(&mut c, font, 16, y + 8, cw - 16, "Meeting Closed Loops (Approval -> Task -> V-Audit -> VTX):", t.muted);
+                draw_u64_utf8(&mut c, font, 16, y + 30, cw, self.meeting_tasks as u64, t.ok);
             }
             VlensTab::Media => {
                 draw_button(
-                    &mut c, font, Rect::new(16, 94, 150, 28),
+                    &mut c,
+                    font,
+                    Rect::new(16, 94, 150, 28),
                     if self.audio_perm { "Perm: GRANTED" } else { "Grant Media Perm" },
-                    if self.audio_perm { t.ok } else { t.surface2 }, t.border,
+                    if self.audio_perm { t.ok } else { t.surface2 },
+                    t.border,
                     if self.audio_perm { t.on_accent } else { t.fg },
                 );
                 draw_button(&mut c, font, Rect::new(176, 94, 120, 28), "Play 440Hz", t.surface2, t.border, t.fg);
@@ -559,23 +425,35 @@ impl VlensCongressusGui {
 
                 c.fill_card(16, 134, cw - 32, 92, t.surface, t.border);
                 draw_text_utf8(
-                    &mut c, font, 28, 144, cw - 28,
+                    &mut c,
+                    font,
+                    28,
+                    144,
+                    cw - 28,
                     &format!(
                         "VirtIO-Sound present={}  rate={}Hz {}ch {}bit  TX={}B  RX={}B",
-                        self.audio_info.present, self.audio_info.sample_rate,
-                        self.audio_info.channels, self.audio_info.bits,
-                        self.audio_info.tx_bytes, self.audio_info.rx_bytes
+                        self.audio_info.present,
+                        self.audio_info.sample_rate,
+                        self.audio_info.channels,
+                        self.audio_info.bits,
+                        self.audio_info.tx_bytes,
+                        self.audio_info.rx_bytes
                     ),
                     t.fg,
                 );
                 draw_text_utf8(
-                    &mut c, font, 28, 168, cw - 28,
-                    &format!("Camera Hardware: present={} (Honest: QEMU virt has no webcam; Screen Capture active)", self.cam_hw),
+                    &mut c,
+                    font,
+                    28,
+                    168,
+                    cw - 28,
+                    &format!("Camera Hardware: present={} (Honest: QEMU virt has no physical webcam; Screen Capture active)", self.cam_hw),
                     t.warn,
                 );
                 draw_text_utf8(&mut c, font, 28, 192, 160, "Mic Level:", t.muted);
                 draw_progress(&mut c, &t, Rect::new(165, 194, 240, 14), (self.mic_rms / 100).min(100), t.ok);
 
+                // Live Compositor Screen Capture Preview (160x90 scaled 2x -> 320x180)
                 c.fill_card(16, 236, 336, 198, t.surface, t.border);
                 if self.cap_w > 0 && self.cap_h > 0 && self.cap_rgb565.len() == (self.cap_w * self.cap_h) as usize {
                     for py in 0..self.cap_h as i32 {
@@ -594,30 +472,32 @@ impl VlensCongressusGui {
             }
             VlensTab::Audit => {
                 draw_button(&mut c, font, Rect::new(16, 94, 150, 28), "Refresh Audit", t.surface2, t.border, t.fg);
-                c.fill_card(16, 134, cw - 32, 180, t.surface, t.border);
+                c.fill_card(16, 134, cw - 32, 150, t.surface, t.border);
                 draw_text_utf8(
-                    &mut c, font, 28, 146, cw - 28,
-                    &format!("AURUM IV Private Call Hard Isolation Active: {}", self.priv_call_active),
+                    &mut c,
+                    font,
+                    28,
+                    146,
+                    cw - 28,
+                    &format!("AURUM Private Call Isolation Active: {}", self.priv_call_active),
                     if self.priv_call_active { t.warn } else { t.ok },
                 );
                 draw_text_utf8(
-                    &mut c, font, 28, 174, cw - 28,
-                    &format!("Eavesdrop / Unauthorized Media Denies (E_PERM): {}", self.eavesdrop_denies),
+                    &mut c,
+                    font,
+                    28,
+                    172,
+                    cw - 28,
+                    &format!("Eavesdrop / Unauthorized Media Denies: {}", self.eavesdrop_denies),
                     t.fg,
                 );
                 draw_text_utf8(
-                    &mut c, font, 28, 202, cw - 28,
-                    "AURUM Policy: Market Bots, Plugins, Forge & V-Memory strictly forbidden.",
-                    t.muted,
-                );
-                draw_text_utf8(
-                    &mut c, font, 28, 230, cw - 28,
-                    "V-Audit Honesty: SHA-256 hash chain = tamper-evident (immutable=false).",
-                    t.accent,
-                );
-                draw_text_utf8(
-                    &mut c, font, 28, 258, cw - 28,
-                    "Economy Boundary: VTX live_market=0 (internal integer accounting only).",
+                    &mut c,
+                    font,
+                    28,
+                    198,
+                    cw - 28,
+                    "Policy: Default-deny audio/screen; V-Lens NEVER listens to AURUM private calls.",
                     t.muted,
                 );
             }
@@ -633,10 +513,10 @@ impl VlensCongressusGui {
 #[no_mangle]
 #[link_section = ".text._start"]
 pub extern "C" fn _start() -> ! {
-    let Ok(mut nw) = NativeWindow::open("V-Lens CONGRESSUS 0.0.6", 740, 500) else {
+    let Ok(mut nw) = NativeWindow::open("V-Lens Media & Multi-Agent", 720, 480) else {
         exit(1);
     };
-    let mut app = VlensCongressusGui::new();
+    let mut app = VlensGui::new();
     app.media_ep = wait_for_service(MEDIA_SVC_NAME, 1500).unwrap_or(0);
     app.entity_ep = wait_for_service("veltrix.vlens.entity", 1000).unwrap_or(0);
     app.init_ep = wait_for_service("veltrix.init", 1000).unwrap_or(0);

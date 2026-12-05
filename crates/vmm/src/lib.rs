@@ -1,6 +1,7 @@
 #![no_std]
 
 //! ARM64 4K translation (TTBR0_EL1) with EL1 kernel identity map + per-process EL0 AddressSpace,
+//! dynamic L3 page-table allocation & empty-L3 reclamation on unmap, PTE_SW_OWNED ownership bit,
 //! VirtIO-MMIO EL1-only device mapping, shared-memory page mapping/unmapping, and ASID wrap TLB flush.
 
 use core::arch::asm;
@@ -23,6 +24,10 @@ const PTE_AF: u64 = 1 << 10;
 const PTE_NG: u64 = 1 << 11; // Non-global (ASID-tagged)
 const PTE_PXN: u64 = 1 << 53; // Privileged Execute Never
 const PTE_UXN: u64 = 1 << 54; // Unprivileged (EL0) Execute Never
+/// ARMv8-A Stage-1 software-reserved descriptor bit (ignored by MMU hardware when TCR PBHA=0).
+/// Marks private user pages owned by this AddressSpace so `destroy()` and `unmap_user_page()`
+/// reclaim physical pages accurately without fixed-size static tracking arrays.
+const PTE_SW_OWNED: u64 = 1 << 55;
 const BLOCK_2M: usize = 2 * 1024 * 1024;
 const ADDR_MASK_4K: u64 = 0x0000_FFFF_FFFF_F000;
 
@@ -40,12 +45,19 @@ pub const USER_FB_END: usize = 0x0000_0000_1C00_0000;
 pub const USER_SHM_BASE: usize = 0x0000_0000_2000_0000;
 pub const USER_SHM_END: usize = 0x0000_0000_3C00_0000;
 
+/// Default per-process accounting ceilings (prevents single runaway process from starving kernel PMM).
+/// Unlike static arrays, unused capacity costs 0 bytes of `.bss` and freed L3 tables are reclaimed immediately.
+pub const DEFAULT_MAX_PT_PAGES: usize = 512;
+pub const DEFAULT_MAX_USER_PAGES: usize = 8192;
+
 static mut ROOT_TABLE: usize = 0;
 static mut KERNEL_L1: usize = 0;
 static mut KERNEL_DEV_L2: usize = 0;
 static mut NOACCESS_VA: usize = 0;
 static NEXT_ASID: AtomicU16 = AtomicU16::new(1);
 pub static ASID_WRAPS: AtomicU64 = AtomicU64::new(0);
+pub static PT_PAGES_ALLOCATED: AtomicU64 = AtomicU64::new(0);
+pub static PT_PAGES_RECLAIMED: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PageFlags {
@@ -248,17 +260,15 @@ pub fn clean_dcache_range(va: usize, len: usize) {
     }
 }
 
-const MAX_PT_PAGES: usize = 96;
-const MAX_USER_PAGES: usize = 512; // Up to 2 MiB per process private image/buffers
-
 /// Independent per-process virtual address space (own L0/L1/L2/L3 + ASID).
+/// Uses structural L2->L3 page-table traversal + `PTE_SW_OWNED` instead of fixed static arrays.
 pub struct AddressSpace {
     pub l0_pa: usize,
     pub asid: u16,
-    pt_pages: [usize; MAX_PT_PAGES],
-    pt_count: usize,
-    user_pages: [usize; MAX_USER_PAGES],
-    user_count: usize,
+    pub pt_pages_used: usize,
+    pub user_pages_used: usize,
+    pub max_pt_pages: usize,
+    pub max_user_pages: usize,
 }
 
 impl AddressSpace {
@@ -266,15 +276,20 @@ impl AddressSpace {
         Self {
             l0_pa: 0,
             asid: 0,
-            pt_pages: [0; MAX_PT_PAGES],
-            pt_count: 0,
-            user_pages: [0; MAX_USER_PAGES],
-            user_count: 0,
+            pt_pages_used: 0,
+            user_pages_used: 0,
+            max_pt_pages: DEFAULT_MAX_PT_PAGES,
+            max_user_pages: DEFAULT_MAX_USER_PAGES,
         }
     }
 
     pub fn ttbr0(&self) -> u64 {
         ((self.asid as u64) << 48) | ((self.l0_pa as u64) & ADDR_MASK_4K)
+    }
+
+    pub fn set_limits(&mut self, max_pt_pages: usize, max_user_pages: usize) {
+        self.max_pt_pages = max_pt_pages.max(3);
+        self.max_user_pages = max_user_pages;
     }
 
     pub fn new_user() -> Result<Self, ()> {
@@ -329,40 +344,63 @@ impl AddressSpace {
             NEXT_ASID.store(1, Ordering::Release);
             asid = 1;
             ASID_WRAPS.fetch_add(1, Ordering::Relaxed);
-            // Flush TLB globally on ASID wrap so stale translations can never alias.
             flush_tlb_all();
         }
-        // Always flush the assigned ASID before first use.
         flush_tlb_asid(asid);
 
         space.l0_pa = l0;
         space.asid = asid;
-        space.track_pt(l0)?;
-        space.track_pt(l1)?;
-        space.track_pt(l2_low)?;
+        space.pt_pages_used = 3; // l0, l1, l2_low
+        PT_PAGES_ALLOCATED.fetch_add(3, Ordering::Relaxed);
         Ok(space)
     }
 
-    fn track_pt(&mut self, pa: usize) -> Result<(), ()> {
-        if self.pt_count >= MAX_PT_PAGES {
-            return Err(());
-        }
-        self.pt_pages[self.pt_count] = pa;
-        self.pt_count += 1;
-        Ok(())
+    #[inline]
+    fn is_kernel_device_l2_idx(i2: usize) -> bool {
+        (0x40..0x51).contains(&i2)
     }
 
-    fn track_user(&mut self, pa: usize) -> Result<(), ()> {
-        if self.user_count >= MAX_USER_PAGES {
+    unsafe fn get_or_alloc_l3(&mut self, l2: usize, i2: usize) -> Result<(usize, bool), ()> {
+        let l3_ent = read_volatile((l2 as *const u64).add(i2));
+        if (l3_ent & PTE_VALID) != 0 && (l3_ent & PTE_TABLE) != 0 {
+            return Ok(((l3_ent & ADDR_MASK_4K) as usize, false));
+        }
+        if (l3_ent & PTE_VALID) != 0 {
             return Err(());
         }
-        self.user_pages[self.user_count] = pa;
-        self.user_count += 1;
-        Ok(())
+        if self.pt_pages_used >= self.max_pt_pages {
+            return Err(());
+        }
+        let page = PhysAllocator::alloc().ok_or(())?;
+        zero_page(page);
+        write_volatile((l2 as *mut u64).add(i2), (page as u64) | PTE_VALID | PTE_TABLE);
+        self.pt_pages_used += 1;
+        PT_PAGES_ALLOCATED.fetch_add(1, Ordering::Relaxed);
+        Ok((page, true))
+    }
+
+    unsafe fn free_l3_if_empty(&mut self, l2: usize, i2: usize, l3: usize) {
+        let mut empty = true;
+        for k in 0..512usize {
+            if (read_volatile((l3 as *const u64).add(k)) & PTE_VALID) != 0 {
+                empty = false;
+                break;
+            }
+        }
+        if empty {
+            write_volatile((l2 as *mut u64).add(i2), 0);
+            flush_tlb_asid(self.asid);
+            let _ = PhysAllocator::free(l3);
+            self.pt_pages_used = self.pt_pages_used.saturating_sub(1);
+            PT_PAGES_RECLAIMED.fetch_add(1, Ordering::Relaxed);
+        }
     }
 
     /// Allocate a fresh zeroed 4 KiB page and map it at `va` with `flags` (W^X enforced).
     pub fn alloc_and_map_user_page(&mut self, va: usize, flags: PageFlags) -> Result<usize, ()> {
+        if self.user_pages_used >= self.max_user_pages {
+            return Err(());
+        }
         let pa = PhysAllocator::alloc().ok_or(())?;
         unsafe {
             zero_page(pa);
@@ -375,7 +413,7 @@ impl AddressSpace {
     }
 
     /// Map an existing 4 KiB physical page `pa` at `va` in this user address space.
-    /// Fails if `va` is already mapped (prevents silent overwrite of existing mappings).
+    /// Fails if `va` is already mapped or quotas/PMM are exhausted (with clean L3 rollback).
     pub fn map_user_page(
         &mut self,
         va: usize,
@@ -383,19 +421,13 @@ impl AddressSpace {
         flags: PageFlags,
         owned: bool,
     ) -> Result<(), ()> {
-        if va % PAGE_SIZE != 0 || pa % PAGE_SIZE != 0 {
+        if va % PAGE_SIZE != 0 || pa % PAGE_SIZE != 0 || !is_user_va(va) {
             return Err(());
         }
-        if !is_user_va(va) {
-            return Err(());
-        }
-        // Strict W^X enforcement.
         if flags.write && flags.exec {
             return Err(());
         }
-        // Check capacity up front so we NEVER track `pa` before mapping succeeds
-        // (avoids double-free if caller frees `pa` on error AND `destroy()` runs later).
-        if owned && self.user_count >= MAX_USER_PAGES {
+        if owned && self.user_pages_used >= self.max_user_pages {
             return Err(());
         }
 
@@ -403,8 +435,7 @@ impl AddressSpace {
         let i1 = (va >> 30) & 0x1ff;
         let i2 = (va >> 21) & 0x1ff;
         let i3 = (va >> 12) & 0x1ff;
-        // User VAs live inside L0[0], L1[0].
-        if i0 != 0 || i1 != 0 {
+        if i0 != 0 || i1 != 0 || Self::is_kernel_device_l2_idx(i2) {
             return Err(());
         }
 
@@ -414,30 +445,15 @@ impl AddressSpace {
             let l2_ent = read_volatile((l1 as *const u64).add(0));
             let l2 = (l2_ent & ADDR_MASK_4K) as usize;
 
-            let l3_ent = read_volatile((l2 as *const u64).add(i2));
-            let l3 = if (l3_ent & PTE_VALID) != 0 && (l3_ent & PTE_TABLE) != 0 {
-                (l3_ent & ADDR_MASK_4K) as usize
-            } else if (l3_ent & PTE_VALID) != 0 {
-                // Occupied by a 2MiB device block -> refuse!
-                return Err(());
-            } else {
-                let page = PhysAllocator::alloc().ok_or(())?;
-                zero_page(page);
-                if self.track_pt(page).is_err() {
-                    let _ = PhysAllocator::free(page);
-                    return Err(());
-                }
-                write_volatile((l2 as *mut u64).add(i2), (page as u64) | PTE_VALID | PTE_TABLE);
-                page
-            };
-
-            // Refuse silent double-mapping of an already-mapped user virtual page!
+            let (l3, fresh_l3) = self.get_or_alloc_l3(l2, i2)?;
             let existing = read_volatile((l3 as *const u64).add(i3));
             if (existing & PTE_VALID) != 0 {
+                if fresh_l3 {
+                    self.free_l3_if_empty(l2, i2, l3);
+                }
                 return Err(());
             }
 
-            // L3 4 KiB page descriptor: VALID | TABLE(=page) | AF | SH_INNER | NG | MEM | PXN
             let mut attr = PTE_VALID
                 | PTE_TABLE
                 | PTE_AF
@@ -446,6 +462,9 @@ impl AddressSpace {
                 | PTE_ATTR_MEM
                 | PTE_PXN
                 | ((pa as u64) & ADDR_MASK_4K);
+            if owned {
+                attr |= PTE_SW_OWNED;
+            }
             if flags.write {
                 attr |= PTE_AP_EL0_RW | PTE_UXN;
             } else {
@@ -458,13 +477,13 @@ impl AddressSpace {
             asm!("dsb ishst", options(nostack, preserves_flags));
         }
         if owned {
-            self.track_user(pa)?;
+            self.user_pages_used += 1;
         }
         Ok(())
     }
 
     /// Map a 4 KiB physical page of the linear framebuffer into EL0 (`USER_FB_BASE..USER_FB_END`),
-    /// never tracked in `user_pages` (unowned physical device/reserved buffer).
+    /// never marked `PTE_SW_OWNED` (unowned physical device/reserved buffer).
     pub fn map_user_fb_page(&mut self, va: usize, pa: usize, cacheable: bool) -> Result<(), ()> {
         if va % PAGE_SIZE != 0 || pa % PAGE_SIZE != 0 {
             return Err(());
@@ -476,7 +495,7 @@ impl AddressSpace {
         let i1 = (va >> 30) & 0x1ff;
         let i2 = (va >> 21) & 0x1ff;
         let i3 = (va >> 12) & 0x1ff;
-        if i0 != 0 || i1 != 0 {
+        if i0 != 0 || i1 != 0 || Self::is_kernel_device_l2_idx(i2) {
             return Err(());
         }
         unsafe {
@@ -485,23 +504,12 @@ impl AddressSpace {
             let l2_ent = read_volatile((l1 as *const u64).add(0));
             let l2 = (l2_ent & ADDR_MASK_4K) as usize;
 
-            let l3_ent = read_volatile((l2 as *const u64).add(i2));
-            let l3 = if (l3_ent & PTE_VALID) != 0 && (l3_ent & PTE_TABLE) != 0 {
-                (l3_ent & ADDR_MASK_4K) as usize
-            } else if (l3_ent & PTE_VALID) != 0 {
-                return Err(());
-            } else {
-                let page = PhysAllocator::alloc().ok_or(())?;
-                zero_page(page);
-                if self.track_pt(page).is_err() {
-                    let _ = PhysAllocator::free(page);
-                    return Err(());
-                }
-                write_volatile((l2 as *mut u64).add(i2), (page as u64) | PTE_VALID | PTE_TABLE);
-                page
-            };
+            let (l3, fresh_l3) = self.get_or_alloc_l3(l2, i2)?;
             let existing = read_volatile((l3 as *const u64).add(i3));
             if (existing & PTE_VALID) != 0 {
+                if fresh_l3 {
+                    self.free_l3_if_empty(l2, i2, l3);
+                }
                 return Err(());
             }
             let mem_attr = if cacheable { PTE_ATTR_MEM } else { PTE_ATTR_MEM_NC };
@@ -521,8 +529,9 @@ impl AddressSpace {
         Ok(())
     }
 
-    /// Unmap a 4 KiB user page at `va` (does NOT free the physical page; caller manages SHM ownership).
-    /// Returns the previously mapped physical address on success.
+    /// Unmap a 4 KiB user page at `va`.
+    /// Immediately reclaims empty L3 page tables back to `PhysAllocator`.
+    /// Does NOT free unowned SHM/FB physical pages; if `PTE_SW_OWNED` was set, frees the owned page too.
     pub fn unmap_user_page(&mut self, va: usize) -> Option<usize> {
         if self.l0_pa == 0 || va % PAGE_SIZE != 0 || !is_user_va(va) {
             return None;
@@ -531,7 +540,7 @@ impl AddressSpace {
         let i1 = (va >> 30) & 0x1ff;
         let i2 = (va >> 21) & 0x1ff;
         let i3 = (va >> 12) & 0x1ff;
-        if i0 != 0 || i1 != 0 {
+        if i0 != 0 || i1 != 0 || Self::is_kernel_device_l2_idx(i2) {
             return None;
         }
         unsafe {
@@ -556,7 +565,14 @@ impl AddressSpace {
             }
             write_volatile((l3 as *mut u64).add(i3), 0);
             flush_tlb_asid(self.asid);
-            Some((pte & ADDR_MASK_4K) as usize)
+
+            let pa = (pte & ADDR_MASK_4K) as usize;
+            if (pte & PTE_SW_OWNED) != 0 {
+                let _ = PhysAllocator::free(pa);
+                self.user_pages_used = self.user_pages_used.saturating_sub(1);
+            }
+            self.free_l3_if_empty(l2, i2, l3);
+            Some(pa)
         }
     }
 
@@ -572,7 +588,6 @@ impl AddressSpace {
             for i in 0..num_pages {
                 if self.translate_user(base + i * PAGE_SIZE).is_some() {
                     ok = false;
-                    // Jump past this occupied page + 1 guard page
                     base = base + (i + 2) * PAGE_SIZE;
                     break;
                 }
@@ -594,7 +609,7 @@ impl AddressSpace {
         let i1 = (va >> 30) & 0x1ff;
         let i2 = (va >> 21) & 0x1ff;
         let i3 = (va >> 12) & 0x1ff;
-        if i0 != 0 || i1 != 0 {
+        if i0 != 0 || i1 != 0 || Self::is_kernel_device_l2_idx(i2) {
             return None;
         }
         unsafe {
@@ -618,7 +633,6 @@ impl AddressSpace {
                 return None;
             }
             let ap = (pte >> 6) & 0b11;
-            // Must be EL0 accessible (AP bit0 == 1: 0b01 RW or 0b11 RO).
             if (ap & 1) == 0 {
                 return None;
             }
@@ -632,7 +646,6 @@ impl AddressSpace {
         }
     }
 
-    /// Safely copy bytes from user virtual memory into a kernel buffer.
     pub fn copy_from_user(&self, user_va: usize, dst: &mut [u8]) -> Result<(), ()> {
         if !is_user_range(user_va, dst.len()) {
             return Err(());
@@ -654,7 +667,6 @@ impl AddressSpace {
         Ok(())
     }
 
-    /// Check whether `[user_va .. user_va + len)` is entirely mapped and readable by EL0.
     pub fn is_user_range_readable(&self, user_va: usize, len: usize) -> bool {
         if !is_user_range(user_va, len) {
             return false;
@@ -674,7 +686,6 @@ impl AddressSpace {
         true
     }
 
-    /// Check whether `[user_va .. user_va + len)` is entirely mapped and writable by EL0.
     pub fn is_user_range_writable(&self, user_va: usize, len: usize) -> bool {
         if !is_user_range(user_va, len) {
             return false;
@@ -694,7 +705,6 @@ impl AddressSpace {
         true
     }
 
-    /// Safely copy bytes from kernel buffer into writable user virtual memory.
     pub fn copy_to_user(&self, user_va: usize, src: &[u8]) -> Result<(), ()> {
         if !is_user_range(user_va, src.len()) {
             return Err(());
@@ -716,8 +726,8 @@ impl AddressSpace {
         Ok(())
     }
 
-    /// Free all owned user pages and private page-table pages back to PMM.
-    /// Switches TTBR0 back to kernel_ttbr0 ONLY if this address space is currently active!
+    /// Walk private L2->L3 page tables and free all `PTE_SW_OWNED` user pages and all private PT pages.
+    /// Switches TTBR0 back to `kernel_ttbr0()` ONLY if this address space is currently active.
     pub fn destroy(&mut self) {
         if self.l0_pa == 0 {
             return;
@@ -732,22 +742,44 @@ impl AddressSpace {
             activate_ttbr0(kernel_ttbr0());
         }
         flush_tlb_asid(old_asid);
-        for i in 0..self.user_count {
-            let pa = self.user_pages[i];
-            if pa != 0 {
-                let _ = PhysAllocator::free(pa);
-                self.user_pages[i] = 0;
+
+        unsafe {
+            let l0 = self.l0_pa;
+            let l1_ent = read_volatile((l0 as *const u64).add(0));
+            if (l1_ent & (PTE_VALID | PTE_TABLE)) == (PTE_VALID | PTE_TABLE) {
+                let l1 = (l1_ent & ADDR_MASK_4K) as usize;
+                let l2_ent = read_volatile((l1 as *const u64).add(0));
+                if (l2_ent & (PTE_VALID | PTE_TABLE)) == (PTE_VALID | PTE_TABLE) {
+                    let l2 = (l2_ent & ADDR_MASK_4K) as usize;
+                    for i2 in 0..512usize {
+                        if Self::is_kernel_device_l2_idx(i2) {
+                            continue;
+                        }
+                        let l3_ent = read_volatile((l2 as *const u64).add(i2));
+                        if (l3_ent & (PTE_VALID | PTE_TABLE)) == (PTE_VALID | PTE_TABLE) {
+                            let l3 = (l3_ent & ADDR_MASK_4K) as usize;
+                            for i3 in 0..512usize {
+                                let pte = read_volatile((l3 as *const u64).add(i3));
+                                if (pte & PTE_VALID) != 0 && (pte & PTE_SW_OWNED) != 0 {
+                                    let _ = PhysAllocator::free((pte & ADDR_MASK_4K) as usize);
+                                }
+                            }
+                            let _ = PhysAllocator::free(l3);
+                            PT_PAGES_RECLAIMED.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
+                    let _ = PhysAllocator::free(l2);
+                    PT_PAGES_RECLAIMED.fetch_add(1, Ordering::Relaxed);
+                }
+                let _ = PhysAllocator::free(l1);
+                PT_PAGES_RECLAIMED.fetch_add(1, Ordering::Relaxed);
             }
+            let _ = PhysAllocator::free(l0);
+            PT_PAGES_RECLAIMED.fetch_add(1, Ordering::Relaxed);
         }
-        self.user_count = 0;
-        for i in 0..self.pt_count {
-            let pa = self.pt_pages[i];
-            if pa != 0 {
-                let _ = PhysAllocator::free(pa);
-                self.pt_pages[i] = 0;
-            }
-        }
-        self.pt_count = 0;
+
+        self.pt_pages_used = 0;
+        self.user_pages_used = 0;
         self.l0_pa = 0;
         self.asid = 0;
     }
@@ -759,7 +791,6 @@ unsafe fn map_block_2m(l0: usize, va: usize, pa: usize, device: bool) -> Result<
     let i2 = (va >> 21) & 0x1ff;
     let l1 = walk_or_alloc_table(l0, i0)?;
     let l2 = walk_or_alloc_table(l1, i1)?;
-    // EL1-only (AP=00) + UXN=1 on ALL kernel RAM and device blocks.
     let mut attr = PTE_VALID
         | PTE_BLOCK
         | PTE_AF

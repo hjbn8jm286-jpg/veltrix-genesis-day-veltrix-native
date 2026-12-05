@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build Veltrix Native userspace ELF64 binaries + VFS0 boot disk + kernel UEFI EFI and stage ESP.
 set -euo pipefail
+export CARGO_NET_OFFLINE="${CARGO_NET_OFFLINE:-true}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT" || exit 1
 
@@ -15,8 +16,8 @@ python3 "$ROOT/scripts/mkbootfs.py" "$ROOT/target/disks/bootfs.img"
 
 DATA_IMG="$ROOT/target/disks/data.img"
 if [[ ! -f "$DATA_IMG" ]]; then
-  echo "[build] creating fresh 2 MiB writable data volume ($DATA_IMG)"
-  dd if=/dev/zero of="$DATA_IMG" bs=512 count=4096 status=none
+  echo "[build] creating fresh 16 MiB writable data volume ($DATA_IMG)"
+  dd if=/dev/zero of="$DATA_IMG" bs=512 count=32768 status=none
 fi
 
 TARGET="${CARGO_BUILD_TARGET:-aarch64-unknown-uefi}"

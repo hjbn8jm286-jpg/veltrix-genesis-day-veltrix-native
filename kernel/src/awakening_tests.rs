@@ -14,8 +14,9 @@
 use crate::foundation_tests::{spawn_disk_elf, ELF_SVC_VFS, ELF_V_INIT};
 use veltrix_abi::*;
 use veltrix_nexus::{
-    grant_block_device, grant_console_authority, grant_display_authority, grant_net_device,
-    grant_power_authority, grant_proc_authority, grant_service_authority, shm_live_counts,
+    grant_audio_authority, grant_block_device, grant_console_authority, grant_display_authority,
+    grant_net_device, grant_power_authority, grant_proc_authority, grant_service_authority,
+    shm_live_counts,
 };
 use veltrix_pmm::PhysAllocator;
 use veltrix_sched::{kill_process, poll_process_exit, reap_dead, sleep_ms, spawn_user_elf};
@@ -60,6 +61,8 @@ pub fn run_awakening_suite() -> bool {
             let _ = grant_service_authority(pid, RIGHT_SVC_REGISTER | RIGHT_SVC_LOOKUP);
             let _ = grant_proc_authority(pid, RIGHT_PROC_SPAWN | RIGHT_PROC_MANAGE);
             let _ = grant_console_authority(pid);
+            let _ = grant_audio_authority(pid);
+            let _ = grant_net_device(pid, 0, RIGHT_NET_RX | RIGHT_NET_TX);
             pid
         }
         Err(_) => {
@@ -136,6 +139,8 @@ pub fn run_awakening_suite() -> bool {
                 veltrix_uart::print("[genesis] no GOP framebuffer; running serial recovery V-Shell\r\n");
             }
             veltrix_uart::print("[genesis] GENESIS_DAY_READY\r\n");
+            #[cfg(feature = "horizon")]
+            veltrix_uart::print("[horizon] HORIZON_OS_READY\r\n");
         }
 
         #[cfg(not(feature = "genesis_day"))]
@@ -355,7 +360,7 @@ pub fn run_awakening_suite() -> bool {
     }
     let _ = kill_process(init_pid);
     let _ = kill_process(vfs_pid);
-    for slot in 1..32 {
+    for slot in 1..64 {
         if let Some(pi) = veltrix_sched::proc_info(slot) {
             if pi.state == 1 && pi.pid != 0 {
                 let _ = kill_process(pi.pid);

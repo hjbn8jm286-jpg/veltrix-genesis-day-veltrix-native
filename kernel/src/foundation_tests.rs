@@ -598,7 +598,7 @@ pub fn run_foundation_suite(boot_sp: usize) -> bool {
     #[cfg(not(any(feature = "interactive", feature = "stability_1h")))]
     {
         // Cleanly stop all remaining user processes & verify 0 leaked PMM pages & 0 SHM objects!
-        for slot in 1..32usize {
+        for slot in 1..64usize {
             if let Some(pi) = veltrix_sched::proc_info(slot) {
                 if pi.state == 1 && pi.pid != 0 {
                     kill_process(pi.pid);

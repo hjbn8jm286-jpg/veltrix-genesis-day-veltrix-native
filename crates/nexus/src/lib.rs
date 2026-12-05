@@ -1,14 +1,17 @@
 #![no_std]
 
-//! Veltrix Native — Nexus 0.0.4 + Foundation 0.0.5
+//! Veltrix Native — Nexus 0.0.4 + Foundation 0.0.5 + Horizon 0.3.0
 //! - Native kernel IPC endpoints (SEND / RECV / synchronous CALL / one-shot REPLY + cap transfer)
 //! - Generation-hardened per-process Capability Table (CSpace) with strict monotonic attenuation
 //! - F05 V-SHM shared memory objects, RO/RW capability-gated mapping, zero-copy transfer & crash cleanup
 //! - F01 Capability-gated VirtIO Block syscalls
-//! - F03/F04 Capability-gated external ELF64 spawn-from-SHM, process wait/kill & live telemetry
+//! - F03/F04 Capability-gated external ELF64 spawn-from-SHM (page-scattered), process wait/kill & live telemetry
 //! - F06 Capability-gated UART console input (`SYS_CONSOLE_READ`)
 //! - Automatic process fault cleanup (endpoints, replies, services, SHM mappings/handles, CSpace)
 
+extern crate alloc;
+
+use alloc::vec::Vec;
 use core::mem::size_of;
 use core::ptr::{addr_of, addr_of_mut};
 use core::sync::atomic::{AtomicU64, Ordering};
@@ -17,7 +20,7 @@ use veltrix_exception::{irq_restore, irq_save, TrapFrame};
 use veltrix_pmm::{PhysAllocator, PAGE_SIZE};
 use veltrix_sched::{
     active_counts, block_current_locked, current_pid, current_tid, kill_process, poll_process_exit,
-    proc_info, process_state, reap_dead, sleep_ticks, spawn_user_elf, wake_thread,
+    proc_info, process_state, reap_dead, sleep_ticks, spawn_user_elf_pages, wake_thread,
     with_current_address_space, with_current_address_space_mut, with_process_address_space_mut,
     SpawnError,
 };
@@ -25,16 +28,16 @@ use veltrix_uart;
 use veltrix_virtio::{self, BlkError, SECTOR_SIZE};
 use veltrix_vmm::{clean_dcache_range, is_user_range, PageFlags, USER_FB_BASE};
 
-pub const MAX_CSPACES: usize = 32;
+pub const MAX_CSPACES: usize = 64;
 pub const MAX_CAPS_PER_PROC: usize = 64; // Handle 0 reserved; valid handles 1..63
-pub const MAX_ENDPOINTS: usize = 32;
+pub const MAX_ENDPOINTS: usize = 64;
 pub const EP_QUEUE_CAP: usize = 8;
-pub const MAX_PENDING_REPLIES: usize = 64;
-pub const MAX_SERVICES: usize = 24;
+pub const MAX_PENDING_REPLIES: usize = 128;
+pub const MAX_SERVICES: usize = 48;
 
-pub const MAX_SHM_OBJS: usize = 32;
-pub const MAX_SHM_PAGES: usize = 1024; // Up to 4 MiB per SHM object (supports 1024x768x4 backbuffer)
-pub const MAX_SHM_MAPS: usize = 64;
+pub const MAX_SHM_OBJS: usize = 64;
+pub const MAX_SHM_PAGES: usize = 2048; // Up to 8 MiB per SHM object (supports 1280x800x4 backbuffer + assets)
+pub const MAX_SHM_MAPS: usize = 128;
 
 pub static IPC_SENDS: AtomicU64 = AtomicU64::new(0);
 pub static IPC_RECVS: AtomicU64 = AtomicU64::new(0);
@@ -61,6 +64,7 @@ pub enum KernelObject {
     ConsoleAuthority,
     DisplayAuthority,
     PowerAuthority,
+    AudioAuthority,
 }
 
 #[derive(Clone, Copy)]
@@ -171,6 +175,17 @@ impl CSpace {
                 KernelObject::ConsoleAuthority if (self.caps[h].rights & RIGHT_CONSOLE) == RIGHT_CONSOLE => return true,
                 KernelObject::ProcAuthority if (self.caps[h].rights & RIGHT_PROC_MANAGE) == RIGHT_PROC_MANAGE => return true,
                 _ => {}
+            }
+        }
+        false
+    }
+
+    fn has_audio_right(&self) -> bool {
+        for h in 1..MAX_CAPS_PER_PROC {
+            if self.caps[h].obj == KernelObject::AudioAuthority
+                && (self.caps[h].rights & RIGHT_AUDIO) == RIGHT_AUDIO
+            {
+                return true;
             }
         }
         false
@@ -312,7 +327,7 @@ struct ShmObj {
     gen: u64,
     size_bytes: usize,
     num_pages: usize,
-    pages: [usize; MAX_SHM_PAGES],
+    pages: Vec<usize>,
     handle_refs: u32,
     map_refs: u32,
 }
@@ -324,7 +339,7 @@ impl ShmObj {
             gen: 0,
             size_bytes: 0,
             num_pages: 0,
-            pages: [0; MAX_SHM_PAGES],
+            pages: Vec::new(),
             handle_refs: 0,
             map_refs: 0,
         }
@@ -377,14 +392,13 @@ impl NexusState {
         const EP: Endpoint = Endpoint::empty();
         const PR: PendingReply = PendingReply::empty();
         const SV: ServiceEntry = ServiceEntry::empty();
-        const SH: ShmObj = ShmObj::empty();
         const SM: ShmMapping = ShmMapping::empty();
         Self {
             cspaces: [CS; MAX_CSPACES],
             endpoints: [EP; MAX_ENDPOINTS],
             replies: [PR; MAX_PENDING_REPLIES],
             services: [SV; MAX_SERVICES],
-            shms: [SH; MAX_SHM_OBJS],
+            shms: [const { ShmObj::empty() }; MAX_SHM_OBJS],
             shm_maps: [SM; MAX_SHM_MAPS],
             next_gen: 1,
             version_info: VersionInfo::empty(),
@@ -447,11 +461,10 @@ impl NexusState {
             return;
         }
         if self.shms[id].used && self.shms[id].handle_refs == 0 && self.shms[id].map_refs == 0 {
-            for p in 0..self.shms[id].num_pages {
-                let pa = self.shms[id].pages[p];
+            let pages = core::mem::take(&mut self.shms[id].pages);
+            for pa in pages {
                 if pa != 0 {
                     let _ = PhysAllocator::free(pa);
-                    self.shms[id].pages[p] = 0;
                 }
             }
             self.shms[id].used = false;
@@ -502,6 +515,8 @@ pub fn init() {
             nx.services[i] = ServiceEntry::empty();
         }
         for i in 0..MAX_SHM_OBJS {
+            let old = core::mem::take(&mut nx.shms[i].pages);
+            drop(old);
             nx.shms[i].used = false;
             nx.shms[i].gen = 0;
             nx.shms[i].size_bytes = 0;
@@ -612,6 +627,18 @@ pub fn grant_power_authority(pid: u32) -> Option<u32> {
         let nx = &mut *addr_of_mut!(NEXUS);
         nx.get_or_create_cspace(pid)
             .and_then(|cs| cs.alloc_cap(KernelObject::PowerAuthority, RIGHT_POWER))
+    };
+    irq_restore(daif);
+    res
+}
+
+/// Grant a process `AudioAuthority` for VirtIO-Sound PCM I/O.
+pub fn grant_audio_authority(pid: u32) -> Option<u32> {
+    let daif = irq_save();
+    let res = unsafe {
+        let nx = &mut *addr_of_mut!(NEXUS);
+        nx.get_or_create_cspace(pid)
+            .and_then(|cs| cs.alloc_cap(KernelObject::AudioAuthority, RIGHT_AUDIO))
     };
     irq_restore(daif);
     res
@@ -849,6 +876,10 @@ pub fn handle_syscall(nr: u64, frame: &mut TrapFrame) -> Option<i64> {
         SYS_RTC_READ => sys_rtc_read(),
         SYS_POWER => sys_power(frame.x[0]),
         SYS_TTY_CTL => sys_tty_ctl(frame.x[0], frame.x[1] as usize, frame.x[2] as usize),
+        SYS_AUDIO_INFO => sys_audio_info(frame.x[0] as usize),
+        SYS_AUDIO_CTL => sys_audio_ctl(frame.x[0]),
+        SYS_AUDIO_WRITE => sys_audio_write(frame.x[0] as usize, frame.x[1] as usize),
+        SYS_AUDIO_READ => sys_audio_read(frame.x[0] as usize, frame.x[1] as usize),
         _ => return None,
     };
     Some(res)
@@ -1769,64 +1800,56 @@ fn sys_shm_create(size_bytes: usize) -> i64 {
     let num_pages = (size_bytes + PAGE_SIZE - 1) / PAGE_SIZE;
     let pid = current_pid();
 
-    // Reserve SHM slot in-place first (zero 4KiB stack allocation!).
-    let (shm_id, gen) = {
-        let daif = irq_save();
-        let res = unsafe {
-            let nx = &mut *addr_of_mut!(NEXUS);
-            let mut slot = None;
-            for i in 0..MAX_SHM_OBJS {
-                if !nx.shms[i].used {
-                    slot = Some(i);
-                    break;
-                }
-            }
-            let Some(shm_id) = slot else {
-                irq_restore(daif);
-                return E_NOMEM;
-            };
-            let Some(gen) = nx.alloc_gen() else {
-                irq_restore(daif);
-                return E_NOMEM;
-            };
-            nx.shms[shm_id].used = true;
-            nx.shms[shm_id].gen = gen;
-            nx.shms[shm_id].size_bytes = size_bytes;
-            nx.shms[shm_id].num_pages = 0;
-            nx.shms[shm_id].handle_refs = 1;
-            nx.shms[shm_id].map_refs = 0;
-            (shm_id, gen)
-        };
-        irq_restore(daif);
-        res
-    };
-
-    for i in 0..num_pages {
+    // Allocate scattered physical pages + Vec backing outside NEXUS lock (fail-safe on OOM).
+    let mut pages = Vec::new();
+    if pages.try_reserve_exact(num_pages).is_err() {
+        return E_NOMEM;
+    }
+    for _ in 0..num_pages {
         let Some(pa) = PhysAllocator::alloc() else {
-            let daif = irq_save();
-            unsafe {
-                let nx = &mut *addr_of_mut!(NEXUS);
-                nx.shms[shm_id].handle_refs = 0;
-                nx.try_reclaim_shm(shm_id);
+            for pa in pages.drain(..) {
+                let _ = PhysAllocator::free(pa);
             }
-            irq_restore(daif);
             return E_NOMEM;
         };
         unsafe {
             core::ptr::write_bytes(pa as *mut u8, 0, PAGE_SIZE);
         }
-        let daif = irq_save();
-        unsafe {
-            let nx = &mut *addr_of_mut!(NEXUS);
-            nx.shms[shm_id].pages[i] = pa;
-            nx.shms[shm_id].num_pages = i + 1;
-        }
-        irq_restore(daif);
+        pages.push(pa);
     }
 
     let daif = irq_save();
     let res = unsafe {
         let nx = &mut *addr_of_mut!(NEXUS);
+        let mut slot = None;
+        for i in 0..MAX_SHM_OBJS {
+            if !nx.shms[i].used {
+                slot = Some(i);
+                break;
+            }
+        }
+        let Some(shm_id) = slot else {
+            irq_restore(daif);
+            for pa in pages {
+                let _ = PhysAllocator::free(pa);
+            }
+            return E_NOMEM;
+        };
+        let Some(gen) = nx.alloc_gen() else {
+            irq_restore(daif);
+            for pa in pages {
+                let _ = PhysAllocator::free(pa);
+            }
+            return E_NOMEM;
+        };
+        nx.shms[shm_id].used = true;
+        nx.shms[shm_id].gen = gen;
+        nx.shms[shm_id].size_bytes = size_bytes;
+        nx.shms[shm_id].num_pages = num_pages;
+        nx.shms[shm_id].pages = pages;
+        nx.shms[shm_id].handle_refs = 1;
+        nx.shms[shm_id].map_refs = 0;
+
         let Some(cs) = nx.get_or_create_cspace(pid) else {
             nx.shms[shm_id].handle_refs = 0;
             nx.try_reclaim_shm(shm_id);
@@ -2069,20 +2092,24 @@ fn lookup_blk_cap(pid: u32, blk_cap: u32, need_right: u32) -> Result<usize, i64>
     let daif = irq_save();
     let res = unsafe {
         let nx = &*addr_of!(NEXUS);
-        let Some(ci) = nx.find_cspace(pid) else {
-            return Err(E_BADCAP);
-        };
-        let Some(entry) = nx.cspaces[ci].get(blk_cap) else {
-            return Err(E_BADCAP);
-        };
-        let KernelObject::BlockDev { id, .. } = entry.obj else {
-            return Err(E_BADCAP);
-        };
-        if (entry.rights & need_right) != need_right {
-            CAP_DENIES.fetch_add(1, Ordering::Relaxed);
-            return Err(E_PERM);
+        if let Some(ci) = nx.find_cspace(pid) {
+            if let Some(entry) = nx.cspaces[ci].get(blk_cap) {
+                if let KernelObject::BlockDev { id, .. } = entry.obj {
+                    if (entry.rights & need_right) == need_right {
+                        Ok(id)
+                    } else {
+                        CAP_DENIES.fetch_add(1, Ordering::Relaxed);
+                        Err(E_PERM)
+                    }
+                } else {
+                    Err(E_BADCAP)
+                }
+            } else {
+                Err(E_BADCAP)
+            }
+        } else {
+            Err(E_BADCAP)
         }
-        Ok(id)
     };
     irq_restore(daif);
     res
@@ -2191,20 +2218,24 @@ fn check_proc_auth(pid: u32, cap: u32, right: u32) -> Result<(), i64> {
     let daif = irq_save();
     let res = unsafe {
         let nx = &*addr_of!(NEXUS);
-        let Some(ci) = nx.find_cspace(pid) else {
-            return Err(E_BADCAP);
-        };
-        let Some(entry) = nx.cspaces[ci].get(cap) else {
-            return Err(E_BADCAP);
-        };
-        if entry.obj != KernelObject::ProcAuthority {
-            return Err(E_BADCAP);
+        if let Some(ci) = nx.find_cspace(pid) {
+            if let Some(entry) = nx.cspaces[ci].get(cap) {
+                if entry.obj == KernelObject::ProcAuthority {
+                    if (entry.rights & right) == right {
+                        Ok(())
+                    } else {
+                        CAP_DENIES.fetch_add(1, Ordering::Relaxed);
+                        Err(E_PERM)
+                    }
+                } else {
+                    Err(E_BADCAP)
+                }
+            } else {
+                Err(E_BADCAP)
+            }
+        } else {
+            Err(E_BADCAP)
         }
-        if (entry.rights & right) != right {
-            CAP_DENIES.fetch_add(1, Ordering::Relaxed);
-            return Err(E_PERM);
-        }
-        Ok(())
     };
     irq_restore(daif);
     res
@@ -2229,8 +2260,9 @@ fn sys_proc_spawn_shm(
     };
     let name_str = core::str::from_utf8(&name_buf[..nlen]).unwrap_or("ext");
 
-    // Pin map_refs so SHM pages cannot be reclaimed while loading ELF (zero 4KiB stack copy!).
-    let (shm_id, shm_gen, num_pages) = {
+    // Pin map_refs and copy the scattered physical page table list into a small Vec (zero contiguous PMM alloc!).
+    let mut page_vec = Vec::new();
+    let (shm_id, shm_gen) = {
         let daif = irq_save();
         let res = unsafe {
             let nx = &mut *addr_of_mut!(NEXUS);
@@ -2259,40 +2291,21 @@ fn sys_proc_spawn_shm(
                 irq_restore(daif);
                 return E_INVAL;
             }
+            let np = nx.shms[id].num_pages;
+            if page_vec.try_reserve_exact(np).is_err() {
+                irq_restore(daif);
+                return E_NOMEM;
+            }
+            page_vec.extend_from_slice(&nx.shms[id].pages[..np]);
             nx.shms[id].map_refs = nx.shms[id].map_refs.saturating_add(1);
-            (id, gen, nx.shms[id].num_pages)
+            (id, gen)
         };
         irq_restore(daif);
         res
     };
 
-    // Assemble contiguous ELF slice temporarily from SHM pages so strict ELF64 parser can validate it
-    let need_pages = (elf_len + PAGE_SIZE - 1) / PAGE_SIZE;
-    let Some(tmp_pa) = PhysAllocator::alloc_contiguous(need_pages) else {
-        unpin_shm(shm_id, shm_gen);
-        return E_NOMEM;
-    };
-    let mut copied = 0usize;
-    for i in 0..num_pages {
-        if copied >= elf_len {
-            break;
-        }
-        let pa = shm_page_pa(shm_id, shm_gen, i);
-        let chunk = (elf_len - copied).min(PAGE_SIZE);
-        unsafe {
-            core::ptr::copy_nonoverlapping(
-                pa as *const u8,
-                (tmp_pa + copied) as *mut u8,
-                chunk,
-            );
-        }
-        copied += chunk;
-    }
-
-    let elf_slice = unsafe { core::slice::from_raw_parts(tmp_pa as *const u8, elf_len) };
-    let spawn_res = spawn_user_elf(name_str, elf_slice, 0, 0);
-
-    let _ = PhysAllocator::free_contiguous(tmp_pa, need_pages);
+    let spawn_res = spawn_user_elf_pages(name_str, &page_vec, elf_len, 0, 0);
+    drop(page_vec);
     unpin_shm(shm_id, shm_gen);
 
     match spawn_res {
@@ -2325,6 +2338,9 @@ fn sys_proc_spawn_shm(
             }
             if (grant_flags & SPAWN_GRANT_POWER) != 0 && current_has_power() {
                 let _ = grant_power_authority(child_pid);
+            }
+            if (grant_flags & SPAWN_GRANT_AUDIO) != 0 && current_has_audio() {
+                let _ = grant_audio_authority(child_pid);
             }
             EXT_PROCS_SPAWNED.fetch_add(1, Ordering::Relaxed);
             child_pid as i64
@@ -2459,6 +2475,40 @@ fn sys_sysinfo(kind: u64, idx: usize, out_ptr: usize) -> i64 {
                 Err(e) => e,
             }
         }
+        SYSINFO_HEAP => {
+            let st = veltrix_heap::stats();
+            let info = HeapInfo {
+                live_bytes: st.live_bytes as u64,
+                peak_bytes: st.peak_bytes as u64,
+                pages_held: st.pages_held as u64,
+                pages_reclaimed: st.pages_reclaimed as u64,
+                alloc_ops: st.alloc_ops as u64,
+                free_ops: st.free_ops as u64,
+                coalesces: st.coalesces as u64,
+                ooms: st.ooms as u64,
+            };
+            match copy_struct_to_user(out_ptr, &info) {
+                Ok(()) => E_OK,
+                Err(e) => e,
+            }
+        }
+        SYSINFO_KERNEL_STATS => {
+            let info = KernelStatsInfo {
+                active_cores: 1,
+                smp_enabled: 0,
+                pt_pages_alloc: veltrix_vmm::PT_PAGES_ALLOCATED.load(Ordering::Relaxed),
+                pt_pages_reclaimed: veltrix_vmm::PT_PAGES_RECLAIMED.load(Ordering::Relaxed),
+                ipc_calls: IPC_CALLS.load(Ordering::Relaxed),
+                cap_denies: CAP_DENIES.load(Ordering::Relaxed),
+                fault_cleanups: FAULT_CLEANUPS.load(Ordering::Relaxed),
+                shm_created: SHM_CREATED.load(Ordering::Relaxed),
+                shm_reclaimed: SHM_RECLAIMED.load(Ordering::Relaxed),
+            };
+            match copy_struct_to_user(out_ptr, &info) {
+                Ok(()) => E_OK,
+                Err(e) => e,
+            }
+        }
         _ => E_INVAL,
     }
 }
@@ -2469,20 +2519,24 @@ fn lookup_net_cap(pid: u32, net_cap: u32, need_right: u32) -> Result<usize, i64>
     let daif = irq_save();
     let res = unsafe {
         let nx = &*addr_of!(NEXUS);
-        let Some(ci) = nx.find_cspace(pid) else {
-            return Err(E_BADCAP);
-        };
-        let Some(entry) = nx.cspaces[ci].get(net_cap) else {
-            return Err(E_BADCAP);
-        };
-        let KernelObject::NetDev { id, .. } = entry.obj else {
-            return Err(E_BADCAP);
-        };
-        if (entry.rights & need_right) != need_right {
-            CAP_DENIES.fetch_add(1, Ordering::Relaxed);
-            return Err(E_PERM);
+        if let Some(ci) = nx.find_cspace(pid) {
+            if let Some(entry) = nx.cspaces[ci].get(net_cap) {
+                if let KernelObject::NetDev { id, .. } = entry.obj {
+                    if (entry.rights & need_right) == need_right {
+                        Ok(id)
+                    } else {
+                        CAP_DENIES.fetch_add(1, Ordering::Relaxed);
+                        Err(E_PERM)
+                    }
+                } else {
+                    Err(E_BADCAP)
+                }
+            } else {
+                Err(E_BADCAP)
+            }
+        } else {
+            Err(E_BADCAP)
         }
-        Ok(id)
     };
     irq_restore(daif);
     res
@@ -2629,6 +2683,19 @@ fn current_has_power() -> bool {
         let nx = &*addr_of!(NEXUS);
         nx.find_cspace(pid)
             .map(|ci| nx.cspaces[ci].has_power_right())
+            .unwrap_or(false)
+    };
+    irq_restore(daif);
+    ok
+}
+
+fn current_has_audio() -> bool {
+    let pid = current_pid();
+    let daif = irq_save();
+    let ok = unsafe {
+        let nx = &*addr_of!(NEXUS);
+        nx.find_cspace(pid)
+            .map(|ci| nx.cspaces[ci].has_audio_right())
             .unwrap_or(false)
     };
     irq_restore(daif);
@@ -2836,3 +2903,86 @@ fn sys_tty_ctl(op: u64, ptr: usize, len: usize) -> i64 {
         _ => E_INVAL,
     }
 }
+
+fn sys_audio_info(out_ptr: usize) -> i64 {
+    let info = veltrix_virtio::sound::info();
+    match copy_struct_to_user(out_ptr, &info) {
+        Ok(()) => E_OK,
+        Err(e) => e,
+    }
+}
+
+fn sys_audio_ctl(op: u64) -> i64 {
+    if !current_has_audio() {
+        CAP_DENIES.fetch_add(1, Ordering::Relaxed);
+        return E_PERM;
+    }
+    if !veltrix_virtio::sound::is_present() {
+        return E_NOTFOUND;
+    }
+    if veltrix_virtio::sound::ctl(op).is_ok() {
+        E_OK
+    } else {
+        E_IO
+    }
+}
+
+fn sys_audio_write(ptr: usize, len: usize) -> i64 {
+    if !current_has_audio() {
+        CAP_DENIES.fetch_add(1, Ordering::Relaxed);
+        return E_PERM;
+    }
+    if !veltrix_virtio::sound::is_present() {
+        return E_NOTFOUND;
+    }
+    if len == 0 {
+        return 0;
+    }
+    let take = len.min(8192);
+    if with_current_address_space(|sp| sp.is_user_range_readable(ptr, take)) != Some(true) {
+        return E_FAULT;
+    }
+    let mut kbuf = [0u8; 4096];
+    let mut done = 0usize;
+    while done < take {
+        let step = (take - done).min(kbuf.len());
+        if with_current_address_space(|sp| sp.copy_from_user(ptr + done, &mut kbuf[..step])) != Some(Ok(())) {
+            return E_FAULT;
+        }
+        match veltrix_virtio::sound::write_pcm(&kbuf[..step]) {
+            Ok(n) => done += n,
+            Err(()) => return if done > 0 { done as i64 } else { E_IO },
+        }
+    }
+    done as i64
+}
+
+fn sys_audio_read(ptr: usize, len: usize) -> i64 {
+    if !current_has_audio() {
+        CAP_DENIES.fetch_add(1, Ordering::Relaxed);
+        return E_PERM;
+    }
+    if !veltrix_virtio::sound::is_present() {
+        return E_NOTFOUND;
+    }
+    if len == 0 {
+        return 0;
+    }
+    let want = len.min(3072);
+    if with_current_address_space(|sp| sp.is_user_range_writable(ptr, want)) != Some(true) {
+        return E_FAULT;
+    }
+    let mut kbuf = [0u8; 3072];
+    match veltrix_virtio::sound::read_pcm(&mut kbuf[..want]) {
+        Ok(got) => {
+            if got > 0
+                && with_current_address_space(|sp| sp.copy_to_user(ptr, &kbuf[..got])) != Some(Ok(()))
+            {
+                return E_FAULT;
+            }
+            got as i64
+        }
+        Err(()) => E_IO,
+    }
+}
+

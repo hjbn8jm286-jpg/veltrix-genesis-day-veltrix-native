@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Veltrix OS 0.2.0 (Genesis Day) — Unified One-Command Launcher (native-qemu).
-# Boots the self-developed ARM64 Rust microkernel + UEFI GOP + VirtIO Input/Blk/Net/RNG.
+# Veltrix OS 0.3.0 (Horizon) — Unified One-Command Launcher (native-qemu).
+# Boots the self-developed ARM64 Rust microkernel + UEFI GOP + VirtIO Input/Blk/Net/RNG/Sound.
 # Zero host webviews, zero Electron/Tauri, zero SwiftUI OS impersonation.
 set -euo pipefail
 
@@ -120,7 +120,7 @@ fi
 
 ESP_DIR="${VELTRIX_ESP:-$ROOT/esp}"
 if [[ ! -f "$ESP_DIR/EFI/BOOT/BOOTAA64.EFI" ]]; then
-  echo "ERROR: missing $ESP_DIR/EFI/BOOT/BOOTAA64.EFI — run ./scripts/build.sh --features genesis_day" >&2
+  echo "ERROR: missing $ESP_DIR/EFI/BOOT/BOOTAA64.EFI — run ./build-vos.sh (or ./scripts/build.sh --features horizon)" >&2
   exit 1
 fi
 
@@ -141,7 +141,7 @@ else
 fi
 mkdir -p "$(dirname "$DATAFS")"
 if [[ "$FRESH_DATA" -eq 1 || ! -f "$DATAFS" ]]; then
-  dd if=/dev/zero of="$DATAFS" bs=512 count=4096 status=none
+  dd if=/dev/zero of="$DATAFS" bs=512 count=32768 status=none
 fi
 
 WORKDIR="${VELTRIX_QEMU_WORKDIR:-$ROOT/target/qemu-run}"
@@ -190,7 +190,7 @@ if [[ -n "$QMP_SOCK" ]]; then
   QMP_ARGS=(-qmp "unix:$QMP_SOCK,server,nowait")
 fi
 
-echo "[Veltrix OS 0.2.0 — Genesis Day] Booting native-qemu..."
+echo "[Veltrix OS 0.3.0 — HORIZON] Booting native-qemu..."
 echo "  QEMU:   $QEMU_BIN ($ACCEL_DESC)"
 echo "  Kernel: $ESP_DIR/EFI/BOOT/BOOTAA64.EFI"
 echo "  BootFS: $BOOTFS (RO)"
@@ -199,8 +199,14 @@ if [[ "$MODE" == "gui" ]]; then
   echo "  Serial: $SERIAL_LOG"
 fi
 
+SOUND_ARGS=()
+if [[ "${VELTRIX_NO_SOUND:-0}" != "1" ]] && "$QEMU_BIN" -device help 2>/dev/null | grep -q "virtio-sound-device"; then
+  AUD_BACKEND="${VELTRIX_AUDIO_BACKEND:-none}"
+  SOUND_ARGS=(-audiodev "${AUD_BACKEND},id=snd0" -device "virtio-sound-device,audiodev=snd0")
+fi
+
 exec "$QEMU_BIN" \
-  -name "Veltrix OS 0.2.0 — Genesis Day" \
+  -name "Veltrix OS 0.3.0 — HORIZON" \
   -machine virt,gic-version=3 \
   ${ACCEL_ARGS[@]+"${ACCEL_ARGS[@]}"} \
   -m 512M \
@@ -221,6 +227,7 @@ exec "$QEMU_BIN" \
   -device ramfb \
   -device virtio-keyboard-device \
   -device virtio-tablet-device \
+  ${SOUND_ARGS[@]+"${SOUND_ARGS[@]}"} \
   ${DISPLAY_ARGS[@]+"${DISPLAY_ARGS[@]}"} \
   ${SERIAL_ARGS[@]+"${SERIAL_ARGS[@]}"} \
   ${QMP_ARGS[@]+"${QMP_ARGS[@]}"} \

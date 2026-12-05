@@ -216,3 +216,19 @@ path = "src/u_vmail_gui.rs"
 [[bin]]
 name = "u_vtx_gui"
 path = "src/u_vtx_gui.rs"
+
+[[bin]]
+name = "u_pkg_gui"
+path = "src/u_pkg_gui.rs"
+
+[[bin]]
+name = "u_installer"
+path = "src/u_installer.rs"
+
+[[bin]]
+name = "svc_media"
+path = "src/svc_media.rs"
+
+[[bin]]
+name = "u_vlens_gui"
+path = "src/u_vlens_gui.rs"

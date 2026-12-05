@@ -1,12 +1,13 @@
 #![no_std]
 #![no_main]
 
-//! Foundation F02 & F07 — Isolated Userspace V-FS System Service (`"veltrix.vfs"`).
+//! Foundation F02 & F07 + Horizon 0.3.0 — Isolated Userspace V-FS System Service (`"veltrix.vfs"`).
 //! - Mounts read-only boot volume (`VFS0` on VirtIO blk0) at `/boot` and `/bin`.
 //! - Mounts writable persistent data volume (`VFSW` on VirtIO blk1) at `/data`.
 //! - Transfers bulk file data via V-SHM zero-copy shared memory mappings.
 //! - Enforces read-only bounds, CRC32 integrity verification, disk-full (`E_NOSPC`),
-//!   and backup-superblock crash recovery on `/data`.
+//!   private namespace ACLs (`/data/vmail`, `/data/fed`, `/data/vtx`, `/data/aurum`),
+//!   generic directory listing, and symmetric primary/backup superblock crash recovery.
 
 use libveltrix::*;
 
@@ -14,14 +15,15 @@ const SECTOR: usize = 512;
 const VFS0_MAGIC: [u8; 8] = *b"VFS0VELT";
 const VFSW_MAGIC: [u8; 8] = *b"VFSWVELT";
 
-const MAX_BOOT_ENTRIES: usize = 64;
-const MAX_DATA_INODES: usize = 64;
-const DATA_INODE_SECTORS: usize = 8; // 64 * 64B = 4096B = 8 sectors (sectors 2..10)
-const DATA_BITMAP_START: u64 = 10;
-const DATA_BITMAP_SECTORS: usize = 2; // 1024 bytes = 8192 sectors addressable
-const DATA_BLOCKS_START: u32 = 16;
-const MAX_OPEN_FDS: usize = 32;
-const MAX_FILE_BYTES: usize = 640 * 1024; // 640 KiB
+const MAX_BOOT_ENTRIES: usize = 128;
+const MAX_DATA_INODES: usize = 128;
+const DATA_INODE_SECTORS_128: usize = 16; // 128 * 64B = 8192B = 16 sectors (sectors 2..18)
+const DATA_BITMAP_START_128: u64 = 18;
+const DATA_BITMAP_SECTORS_128: usize = 8; // 4096 bytes = 32768 sectors = 16 MiB addressable
+const DATA_BLOCKS_START_128: u32 = 32;
+
+const MAX_OPEN_FDS: usize = 64;
+const MAX_FILE_BYTES: usize = 1536 * 1024; // 1.5 MiB
 
 #[derive(Clone, Copy)]
 struct BootEntry {
@@ -119,8 +121,13 @@ struct VfsState {
     data_ok: bool,
     data_corrupt: bool,
     data_gen: u64,
+    data_inodes_cap: usize,
+    data_inode_sectors: usize,
+    data_bitmap_start: u64,
+    data_bitmap_sectors: usize,
+    data_blocks_start: u32,
     data_inodes: [DataInode; MAX_DATA_INODES],
-    data_bitmap: [u8; DATA_BITMAP_SECTORS * SECTOR],
+    data_bitmap: [u8; DATA_BITMAP_SECTORS_128 * SECTOR],
 
     fds: [OpenFile; MAX_OPEN_FDS],
 }
@@ -137,8 +144,13 @@ static mut VFS: VfsState = VfsState {
     data_ok: false,
     data_corrupt: false,
     data_gen: 0,
+    data_inodes_cap: MAX_DATA_INODES,
+    data_inode_sectors: DATA_INODE_SECTORS_128,
+    data_bitmap_start: DATA_BITMAP_START_128,
+    data_bitmap_sectors: DATA_BITMAP_SECTORS_128,
+    data_blocks_start: DATA_BLOCKS_START_128,
     data_inodes: [DataInode::empty(); MAX_DATA_INODES],
-    data_bitmap: [0; DATA_BITMAP_SECTORS * SECTOR],
+    data_bitmap: [0; DATA_BITMAP_SECTORS_128 * SECTOR],
 
     fds: [OpenFile::empty(); MAX_OPEN_FDS],
 };
@@ -171,7 +183,7 @@ fn c_len(b: &[u8]) -> usize {
 
 impl VfsState {
     fn probe_block_caps(&mut self) {
-        for h in 1..32u32 {
+        for h in 1..48u32 {
             let mut info = BlkInfo::empty();
             if blk_info(h, &mut info) == E_OK {
                 if info.read_only != 0 && self.blk_boot.is_none() {
@@ -209,7 +221,6 @@ impl VfsState {
             return;
         }
 
-        // Read directory table sectors (8 entries per 512-byte sector starting at sector 1)
         let dir_sectors = (count + 7) / 8;
         let mut loaded = 0usize;
         for s in 0..dir_sectors {
@@ -239,7 +250,7 @@ impl VfsState {
         print("\n");
     }
 
-    fn parse_vfsw_super(sec: &[u8; SECTOR]) -> Option<(u64, u64)> {
+    fn parse_vfsw_super(sec: &[u8; SECTOR]) -> Option<(usize, u64, u64)> {
         if sec[0..8] != VFSW_MAGIC {
             return None;
         }
@@ -249,17 +260,34 @@ impl VfsState {
         let gen = rd_u64(sec, 24);
         let stored_crc = rd_u32(sec, 32);
         let calc_crc = crc32(&sec[0..32]);
-        if ver != 1 || max_inodes != MAX_DATA_INODES || stored_crc != calc_crc {
+        if ver != 1 || (max_inodes != 64 && max_inodes != MAX_DATA_INODES) || stored_crc != calc_crc
+        {
             return None;
         }
-        Some((total_sectors, gen))
+        Some((max_inodes, total_sectors, gen))
+    }
+
+    fn configure_data_layout(&mut self, max_inodes: usize) {
+        if max_inodes == 64 {
+            self.data_inodes_cap = 64;
+            self.data_inode_sectors = 8;
+            self.data_bitmap_start = 10;
+            self.data_bitmap_sectors = 2;
+            self.data_blocks_start = 16;
+        } else {
+            self.data_inodes_cap = MAX_DATA_INODES;
+            self.data_inode_sectors = DATA_INODE_SECTORS_128;
+            self.data_bitmap_start = DATA_BITMAP_START_128;
+            self.data_bitmap_sectors = DATA_BITMAP_SECTORS_128;
+            self.data_blocks_start = DATA_BLOCKS_START_128;
+        }
     }
 
     fn build_vfsw_super(&self, sec: &mut [u8; SECTOR]) {
         *sec = [0u8; SECTOR];
         sec[0..8].copy_from_slice(&VFSW_MAGIC);
         wr_u32(sec, 8, 1);
-        wr_u32(sec, 12, MAX_DATA_INODES as u32);
+        wr_u32(sec, 12, self.data_inodes_cap as u32);
         wr_u64(sec, 16, self.blk_data_sectors);
         wr_u64(sec, 24, self.data_gen);
         let c = crc32(&sec[0..32]);
@@ -282,7 +310,7 @@ impl VfsState {
         }
 
         if Self::is_all_zero(&s0) && Self::is_all_zero(&s1) {
-            // Fresh blank volume -> format cleanly
+            self.configure_data_layout(MAX_DATA_INODES);
             if self.format_data_volume().is_ok() {
                 self.data_ok = true;
                 print("[svc:vfs] formatted fresh VFSW data volume sectors=");
@@ -294,36 +322,47 @@ impl VfsState {
             return;
         }
 
-        // Try primary superblock; fall back to backup superblock on single-sector corruption
-        let parsed = match Self::parse_vfsw_super(&s0) {
-            Some(p) => Some(p),
-            None => {
-                if let Some(bp) = Self::parse_vfsw_super(&s1) {
-                    print("[svc:vfs] WARN: primary VFSW superblock corrupt, recovered from backup\n");
-                    let _ = blk_write(cap, 0, 1, &s1);
-                    Some(bp)
-                } else {
-                    None
-                }
+        // Symmetric superblock check: recover either primary or backup automatically.
+        let p0 = Self::parse_vfsw_super(&s0);
+        let p1 = Self::parse_vfsw_super(&s1);
+        let parsed = match (p0, p1) {
+            (Some(a), Some(_)) => Some(a),
+            (None, Some(b)) => {
+                print("[svc:vfs] WARN: primary VFSW superblock corrupt, recovered from backup\n");
+                let _ = blk_write(cap, 0, 1, &s1);
+                Some(b)
             }
+            (Some(a), None) => {
+                print("[svc:vfs] WARN: backup VFSW superblock corrupt, restored from primary\n");
+                let _ = blk_write(cap, 1, 1, &s0);
+                Some(a)
+            }
+            (None, None) => None,
         };
 
-        let Some((_total, gen)) = parsed else {
+        let Some((max_inodes, _total, gen)) = parsed else {
             self.data_corrupt = true;
             print("[svc:vfs] ERROR: VFSW data volume corrupted (both superblocks invalid)\n");
             return;
         };
+        self.configure_data_layout(max_inodes);
         self.data_gen = gen;
 
-        // Load inode table (sectors 2..10)
+        // Load inode table
         let mut sec = [0u8; SECTOR];
-        for s in 0..DATA_INODE_SECTORS {
+        for i in 0..MAX_DATA_INODES {
+            self.data_inodes[i] = DataInode::empty();
+        }
+        for s in 0..self.data_inode_sectors {
             if blk_read(cap, 2 + s as u64, 1, &mut sec) < 0 {
                 self.data_corrupt = true;
                 return;
             }
             for k in 0..8 {
                 let idx = s * 8 + k;
+                if idx >= self.data_inodes_cap {
+                    break;
+                }
                 let off = k * 64;
                 let used = sec[off] != 0;
                 let mut inode = DataInode::empty();
@@ -341,12 +380,13 @@ impl VfsState {
             }
         }
 
-        // Load allocation bitmap (sectors 10..12)
+        // Load allocation bitmap
+        let bm_bytes = self.data_bitmap_sectors * SECTOR;
         if blk_read(
             cap,
-            DATA_BITMAP_START,
-            DATA_BITMAP_SECTORS,
-            &mut self.data_bitmap,
+            self.data_bitmap_start,
+            self.data_bitmap_sectors,
+            &mut self.data_bitmap[..bm_bytes],
         ) < 0
         {
             self.data_corrupt = true;
@@ -355,7 +395,7 @@ impl VfsState {
 
         self.data_ok = true;
         let mut used_cnt = 0u64;
-        for i in 0..MAX_DATA_INODES {
+        for i in 0..self.data_inodes_cap {
             if self.data_inodes[i].used {
                 used_cnt += 1;
             }
@@ -371,16 +411,15 @@ impl VfsState {
         let Some(_cap) = self.blk_data else {
             return Err(E_NOTFOUND);
         };
-        if self.blk_data_sectors < 32 {
+        if self.blk_data_sectors < 48 {
             return Err(E_NOSPC);
         }
         self.data_gen = 1;
         for i in 0..MAX_DATA_INODES {
             self.data_inodes[i] = DataInode::empty();
         }
-        self.data_bitmap = [0u8; DATA_BITMAP_SECTORS * SECTOR];
-        // Mark metadata sectors 0..DATA_BLOCKS_START as allocated
-        for s in 0..DATA_BLOCKS_START as usize {
+        self.data_bitmap = [0u8; DATA_BITMAP_SECTORS_128 * SECTOR];
+        for s in 0..self.data_blocks_start as usize {
             self.bm_set(s, true);
         }
         self.flush_data_metadata()
@@ -389,7 +428,8 @@ impl VfsState {
     fn bm_get(&self, sec: usize) -> bool {
         let byte = sec / 8;
         let bit = sec % 8;
-        if byte >= self.data_bitmap.len() {
+        let max_bytes = self.data_bitmap_sectors * SECTOR;
+        if byte >= max_bytes {
             return true;
         }
         (self.data_bitmap[byte] & (1u8 << bit)) != 0
@@ -398,7 +438,8 @@ impl VfsState {
     fn bm_set(&mut self, sec: usize, used: bool) {
         let byte = sec / 8;
         let bit = sec % 8;
-        if byte >= self.data_bitmap.len() {
+        let max_bytes = self.data_bitmap_sectors * SECTOR;
+        if byte >= max_bytes {
             return;
         }
         if used {
@@ -412,11 +453,12 @@ impl VfsState {
         if count == 0 {
             return Some(0);
         }
-        let limit = (self.blk_data_sectors as usize).min(self.data_bitmap.len() * 8);
+        let max_bm_secs = self.data_bitmap_sectors * SECTOR * 8;
+        let limit = (self.blk_data_sectors as usize).min(max_bm_secs);
         let need = count as usize;
         let mut run = 0usize;
-        let mut start = DATA_BLOCKS_START as usize;
-        for s in (DATA_BLOCKS_START as usize)..limit {
+        let mut start = self.data_blocks_start as usize;
+        for s in (self.data_blocks_start as usize)..limit {
             if !self.bm_get(s) {
                 if run == 0 {
                     start = s;
@@ -436,7 +478,7 @@ impl VfsState {
     }
 
     fn free_data_sectors(&mut self, start: u32, count: u32) {
-        if start < DATA_BLOCKS_START || count == 0 {
+        if start < self.data_blocks_start || count == 0 {
             return;
         }
         for s in start..(start + count) {
@@ -444,26 +486,27 @@ impl VfsState {
         }
     }
 
-    /// Crash-consistent metadata commit:
-    /// 1) Write bitmap, 2) Write inode table, 3) Increment generation & write primary superblock,
-    /// 4) Write backup superblock.
     fn flush_data_metadata(&mut self) -> Result<(), i64> {
         let Some(cap) = self.blk_data else {
             return Err(E_NOTFOUND);
         };
+        let bm_bytes = self.data_bitmap_sectors * SECTOR;
         if blk_write(
             cap,
-            DATA_BITMAP_START,
-            DATA_BITMAP_SECTORS,
-            &self.data_bitmap,
+            self.data_bitmap_start,
+            self.data_bitmap_sectors,
+            &self.data_bitmap[..bm_bytes],
         ) < 0
         {
             return Err(E_IO);
         }
-        for s in 0..DATA_INODE_SECTORS {
+        for s in 0..self.data_inode_sectors {
             let mut sec = [0u8; SECTOR];
             for k in 0..8 {
                 let idx = s * 8 + k;
+                if idx >= self.data_inodes_cap {
+                    break;
+                }
                 let off = k * 64;
                 let inode = &self.data_inodes[idx];
                 if inode.used {
@@ -498,7 +541,6 @@ impl VfsState {
             if rel.is_empty() || rel.len() > 35 || rel[0] == b'/' || rel[rel.len() - 1] == b'/' {
                 return None;
             }
-            // Reject control bytes, NUL, `..` traversal, and `//`.
             for i in 0..rel.len() {
                 let c = rel[i];
                 if c < 0x20 || c >= 0x7f {
@@ -518,24 +560,24 @@ impl VfsState {
         None
     }
 
-    /// True when `path` targets the V-Mail private storage namespace (`/data/vmail` or `/data/vmail/...`).
     fn is_vmail_private_path(path: &[u8]) -> bool {
-        // Includes the bare `/data/vmail/` form (previously slipped past the ACL).
         libveltrix::vmail_crypto::vfs_path_is_vmail_private(path)
     }
 
-    /// True when `path` targets the Federation private storage namespace (`/data/fed` or `/data/fed/...`).
     fn is_fed_private_path(path: &[u8]) -> bool {
         vfs_path_is_fed_private(path)
     }
 
-    /// True when `path` targets the VTX private ledger storage namespace (`/data/vtx` or `/data/vtx/...`).
     fn is_vtx_private_path(path: &[u8]) -> bool {
         vfs_path_is_vtx_private(path)
     }
 
+    fn is_aurum_private_path(path: &[u8]) -> bool {
+        vfs_path_is_aurum_private(path)
+    }
+
     fn svc_owner_pid(name: &[u8]) -> Option<u32> {
-        for slot in 0..24usize {
+        for slot in 0..48usize {
             let mut si = SvcInfo::empty();
             if sysinfo_service(slot, &mut si) == E_OK && si.used != 0 {
                 let nlen = (si.name_len as usize).min(si.name.len());
@@ -547,7 +589,6 @@ impl VfsState {
         None
     }
 
-    /// Query kernel-verified live owner PID of `"veltrix.vmail"` / `"veltrix.federation"` / `"veltrix.vtx"` via `SYS_SYSINFO`.
     fn check_namespace_acl(sender_pid: u32, path: &[u8]) -> bool {
         if Self::is_vmail_private_path(path) {
             return Self::svc_owner_pid(b"veltrix.vmail") == Some(sender_pid);
@@ -557,6 +598,9 @@ impl VfsState {
         }
         if Self::is_vtx_private_path(path) {
             return Self::svc_owner_pid(b"veltrix.vtx") == Some(sender_pid);
+        }
+        if Self::is_aurum_private_path(path) {
+            return Self::svc_owner_pid(b"veltrix.aurum") == Some(sender_pid);
         }
         true
     }
@@ -577,7 +621,7 @@ impl VfsState {
         if !self.data_ok || self.data_corrupt {
             return None;
         }
-        for i in 0..MAX_DATA_INODES {
+        for i in 0..self.data_inodes_cap {
             if self.data_inodes[i].used && self.data_inodes[i].name_bytes() == rel {
                 return Some(i);
             }
@@ -724,7 +768,6 @@ impl VfsState {
             copied += take;
         }
 
-        // Full-file integrity check when reading entire file from offset 0
         if cursor == 0 && to_read == fsize && fsize > 0 && expected_crc != 0 {
             let actual_crc = crc32(&dst[..to_read]);
             if actual_crc != expected_crc {
@@ -792,7 +835,6 @@ impl VfsState {
         let old_alloc = self.data_inodes[idx].alloc_sectors;
 
         let need_secs = ((write_len + SECTOR - 1) / SECTOR) as u32;
-        // Allocate new extent BEFORE freeing old extent (crash-safe copy-on-write style!)
         let new_start = if need_secs > 0 {
             match self.alloc_data_sectors(need_secs) {
                 Some(s) => s,
@@ -806,14 +848,12 @@ impl VfsState {
             0
         };
 
-        // Step 1: Write all data sectors first
         let mut sec_buf = [0u8; 4 * SECTOR];
         let mut written = 0usize;
         let mut sec_idx = 0u32;
         while written < write_len {
-            let remain = write_len - written;
-            let chunk_secs = ((remain + SECTOR - 1) / SECTOR).min(4);
-            let chunk_bytes = remain.min(chunk_secs * SECTOR);
+            let chunk_bytes = (write_len - written).min(4 * SECTOR);
+            let chunk_secs = (chunk_bytes + SECTOR - 1) / SECTOR;
             sec_buf[..chunk_secs * SECTOR].fill(0);
             sec_buf[..chunk_bytes].copy_from_slice(&src[written..written + chunk_bytes]);
             if blk_write(
@@ -834,7 +874,6 @@ impl VfsState {
 
         let data_crc = if write_len > 0 { crc32(src) } else { 0 };
 
-        // Step 2: Update inode & free old extent, then atomically commit metadata + superblocks
         self.data_inodes[idx].start_sector = new_start;
         self.data_inodes[idx].alloc_sectors = need_secs;
         self.data_inodes[idx].size_bytes = write_len as u32;
@@ -856,7 +895,7 @@ impl VfsState {
             return E_PERM;
         }
         let Some(rel) = Self::strip_data_prefix(path) else {
-            return E_PERM; // Cannot create outside `/data/`
+            return E_PERM;
         };
         if self.data_corrupt {
             return E_IO;
@@ -868,7 +907,7 @@ impl VfsState {
             return E_EXISTS;
         }
         let mut slot = None;
-        for i in 0..MAX_DATA_INODES {
+        for i in 0..self.data_inodes_cap {
             if !self.data_inodes[i].used {
                 slot = Some(i);
                 break;
@@ -908,7 +947,6 @@ impl VfsState {
         if old_alloc > 0 {
             self.free_data_sectors(old_start, old_alloc);
         }
-        // Close any open FDs pointing to this unlinked inode
         for f in 0..MAX_OPEN_FDS {
             if self.fds[f].used && self.fds[f].vol == VolKind::Data && self.fds[f].index == idx {
                 self.fds[f] = OpenFile::empty();
@@ -924,7 +962,6 @@ impl VfsState {
         if !Self::check_namespace_acl(pid, dir) {
             return E_PERM;
         }
-        // Root listing "/" -> virtual mount points
         if dir == b"/" || dir.is_empty() {
             let roots: [&[u8]; 3] = [b"boot", b"bin", b"data"];
             let i = req_idx as usize;
@@ -946,11 +983,11 @@ impl VfsState {
             let is_vmail_owner = Self::check_namespace_acl(pid, b"/data/vmail");
             let is_fed_owner = Self::check_namespace_acl(pid, b"/data/fed");
             let is_vtx_owner = Self::check_namespace_acl(pid, b"/data/vtx");
+            let is_aurum_owner = Self::check_namespace_acl(pid, b"/data/aurum");
             let mut seen = 0u32;
-            for i in 0..MAX_DATA_INODES {
+            for i in 0..self.data_inodes_cap {
                 if self.data_inodes[i].used {
                     let n = self.data_inodes[i].name_bytes();
-                    // Hide private `/data/vmail/*`, `/data/fed/*`, `/data/vtx/*` files from non-owner callers.
                     if !is_vmail_owner
                         && (n == b"vmail" || (n.len() >= 6 && &n[0..6] == b"vmail/"))
                     {
@@ -963,6 +1000,11 @@ impl VfsState {
                     }
                     if !is_vtx_owner
                         && (n == b"vtx" || (n.len() >= 4 && &n[0..4] == b"vtx/"))
+                    {
+                        continue;
+                    }
+                    if !is_aurum_owner
+                        && (n == b"aurum" || (n.len() >= 6 && &n[0..6] == b"aurum/"))
                     {
                         continue;
                     }
@@ -980,89 +1022,52 @@ impl VfsState {
             return E_NOTFOUND;
         }
 
-        if dir == b"/data/vmail" || dir == b"/data/vmail/" {
-            if self.data_corrupt {
-                return E_IO;
-            }
-            let mut seen = 0u32;
-            for i in 0..MAX_DATA_INODES {
-                if self.data_inodes[i].used {
-                    let n = self.data_inodes[i].name_bytes();
-                    if n.len() > 6 && &n[0..6] == b"vmail/" {
-                        if seen == req_idx {
-                            let short = &n[6..];
-                            let nlen = short.len().min(36);
-                            wr_u32(&mut out_msg.data, 0, self.data_inodes[i].size_bytes);
-                            wr_u32(&mut out_msg.data, 4, self.data_inodes[i].flags);
-                            out_msg.data[8..8 + nlen].copy_from_slice(&short[..nlen]);
-                            out_msg.len = (8 + nlen) as u32;
-                            return E_OK;
-                        }
-                        seen += 1;
-                    }
-                }
-            }
-            return E_NOTFOUND;
-        }
-
-        if dir == b"/data/fed" || dir == b"/data/fed/" {
-            if self.data_corrupt {
-                return E_IO;
-            }
-            let mut seen = 0u32;
-            for i in 0..MAX_DATA_INODES {
-                if self.data_inodes[i].used {
-                    let n = self.data_inodes[i].name_bytes();
-                    if n.len() > 4 && &n[0..4] == b"fed/" {
-                        if seen == req_idx {
-                            let short = &n[4..];
-                            let nlen = short.len().min(36);
-                            wr_u32(&mut out_msg.data, 0, self.data_inodes[i].size_bytes);
-                            wr_u32(&mut out_msg.data, 4, self.data_inodes[i].flags);
-                            out_msg.data[8..8 + nlen].copy_from_slice(&short[..nlen]);
-                            out_msg.len = (8 + nlen) as u32;
-                            return E_OK;
-                        }
-                        seen += 1;
-                    }
-                }
-            }
-            return E_NOTFOUND;
-        }
-
-        if dir == b"/data/vtx" || dir == b"/data/vtx/" {
-            if self.data_corrupt {
-                return E_IO;
-            }
-            let mut seen = 0u32;
-            for i in 0..MAX_DATA_INODES {
-                if self.data_inodes[i].used {
-                    let n = self.data_inodes[i].name_bytes();
-                    if n.len() > 4 && &n[0..4] == b"vtx/" {
-                        if seen == req_idx {
-                            let short = &n[4..];
-                            let nlen = short.len().min(36);
-                            wr_u32(&mut out_msg.data, 0, self.data_inodes[i].size_bytes);
-                            wr_u32(&mut out_msg.data, 4, self.data_inodes[i].flags);
-                            out_msg.data[8..8 + nlen].copy_from_slice(&short[..nlen]);
-                            out_msg.len = (8 + nlen) as u32;
-                            return E_OK;
-                        }
-                        seen += 1;
-                    }
-                }
-            }
-            return E_NOTFOUND;
-        }
-
-        // Boot volume prefix match (`/boot`, `/bin`)
-        let prefix: &[u8] = if dir == b"/boot" || dir == b"/boot/" {
-            b"/boot/"
-        } else if dir == b"/bin" || dir == b"/bin/" {
-            b"/bin/"
+        // Generic `/data/<subpath>` prefix listing (respecting ACL already checked above)
+        let dir_trim = if dir.len() > 1 && dir[dir.len() - 1] == b'/' {
+            &dir[..dir.len() - 1]
         } else {
-            return E_NOTFOUND;
+            dir
         };
+        if dir_trim.len() > 6 && &dir_trim[..6] == b"/data/" {
+            if self.data_corrupt {
+                return E_IO;
+            }
+            let sub = &dir_trim[6..];
+            let mut seen = 0u32;
+            for i in 0..self.data_inodes_cap {
+                if self.data_inodes[i].used {
+                    let n = self.data_inodes[i].name_bytes();
+                    if n.len() > sub.len() + 1 && &n[..sub.len()] == sub && n[sub.len()] == b'/' {
+                        let short = &n[sub.len() + 1..];
+                        if seen == req_idx {
+                            let nlen = short.len().min(36);
+                            wr_u32(&mut out_msg.data, 0, self.data_inodes[i].size_bytes);
+                            wr_u32(&mut out_msg.data, 4, self.data_inodes[i].flags);
+                            out_msg.data[8..8 + nlen].copy_from_slice(&short[..nlen]);
+                            out_msg.len = (8 + nlen) as u32;
+                            return E_OK;
+                        }
+                        seen += 1;
+                    }
+                }
+            }
+            return E_NOTFOUND;
+        }
+
+        // Generic boot volume prefix match (`/boot`, `/bin`, `/boot/fonts`, ...)
+        if !(dir_trim == b"/boot"
+            || dir_trim == b"/bin"
+            || (dir_trim.len() > 6 && &dir_trim[..6] == b"/boot/"))
+        {
+            return E_NOTFOUND;
+        }
+        let mut prefix_buf = [0u8; 40];
+        if dir_trim.len() + 1 >= prefix_buf.len() {
+            return E_NOTFOUND;
+        }
+        prefix_buf[..dir_trim.len()].copy_from_slice(dir_trim);
+        prefix_buf[dir_trim.len()] = b'/';
+        let prefix = &prefix_buf[..dir_trim.len() + 1];
 
         let mut seen = 0u32;
         for i in 0..self.boot_count {

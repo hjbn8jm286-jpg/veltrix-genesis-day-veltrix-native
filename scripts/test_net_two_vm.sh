@@ -226,24 +226,34 @@ try:
         B.send('net cfg 10.9.0.2 10.9.0.254 255.255.255.0\n'); check('B static ip applied', B.expect('[net] cfg applied', 15))
         A.expect('veltrix> ', 10); B.expect('veltrix> ', 10)
 
+        A.send('net nstats\n'); a_st0 = A.read_line_after('[net] stats ', 15); A.expect('veltrix> ', 10)
+        B.send('net nstats\n'); b_st0 = B.read_line_after('[net] stats ', 15); B.expect('veltrix> ', 10)
+        m_a0 = re.search(r'socks=(\d+)', a_st0); m_b0 = re.search(r'socks=(\d+)', b_st0)
+        base_socks_a = int(m_a0.group(1)) if m_a0 else 0
+        base_socks_b = int(m_b0.group(1)) if m_b0 else 0
+
         # 1) UDP + ARP + ICMP baseline
-        A.send('net ubind 7001\n'); check('A udp bind 7001', A.expect('udp bound port=7001 sock=0', 15))
-        B.send('net ubind 7002\n'); check('B udp bind 7002', B.expect('udp bound port=7002 sock=0', 15))
+        A.send('net ubind 7001\n')
+        uh_a = A.read_handle_after('udp bound port=7001 sock=', 15)
+        check('A udp bind 7001', bool(uh_a))
+        B.send('net ubind 7002\n')
+        uh_b = B.read_handle_after('udp bound port=7002 sock=', 15)
+        check('B udp bind 7002', bool(uh_b))
         A.expect('veltrix> ', 10); B.expect('veltrix> ', 10)
 
-        B.send('net urecv 0 7000\n'); time.sleep(0.5)
-        A.send('net usend 0 10.9.0.2 7002 hello_from_vm_A\n')
+        B.send(f'net urecv {uh_b} 7000\n'); time.sleep(0.5)
+        A.send(f'net usend {uh_a} 10.9.0.2 7002 hello_from_vm_A\n')
         check('A sends UDP to B (ARP resolved by guests)', A.expect('[net] udp sent bytes=15', 20))
         check('B receives A datagram over the QEMU link', B.expect('[net] udp recv from 10.9.0.1:7001 data=hello_from_vm_A', 20))
         A.expect('veltrix> ', 10); B.expect('veltrix> ', 10)
 
-        A.send('net urecv 0 7000\n'); time.sleep(0.5)
-        B.send('net usend 0 10.9.0.1 7001 reply_from_vm_B\n')
+        A.send(f'net urecv {uh_a} 7000\n'); time.sleep(0.5)
+        B.send(f'net usend {uh_b} 10.9.0.1 7001 reply_from_vm_B\n')
         check('B sends UDP to A', B.expect('[net] udp sent bytes=15', 20))
         check('A receives B datagram over the QEMU link', A.expect('[net] udp recv from 10.9.0.2:7002 data=reply_from_vm_B', 20))
         A.expect('veltrix> ', 10); B.expect('veltrix> ', 10)
 
-        B.send('net urecv 0 4000\n'); time.sleep(0.4)
+        B.send(f'net urecv {uh_b} 4000\n'); time.sleep(0.4)
         A.send('net ping 10.9.0.2\n')
         check('A pings B across the link', A.expect('[net] PING 10.9.0.2 reply rtt=', 20))
         B.expect('veltrix> ', 10); A.expect('veltrix> ', 10)
@@ -253,8 +263,8 @@ try:
         check('both guests report the static address in net info', a_info and b_info)
         A.send('net arp\n'); check('A learned B via ARP', A.expect('[net] arp: ', 15))
         A.expect('veltrix> ', 10); B.expect('veltrix> ', 10)
-        A.send('net uclose 0\n'); A.expect('veltrix> ', 10)
-        B.send('net uclose 0\n'); B.expect('veltrix> ', 10)
+        A.send(f'net uclose {uh_a}\n'); A.expect('veltrix> ', 10)
+        B.send(f'net uclose {uh_b}\n'); B.expect('veltrix> ', 10)
 
         # 2) Multi-connection concurrent bidirectional TCP + graceful 4-way FIN close
         A.send('net nlisten tcp 7401\n')
@@ -369,8 +379,8 @@ try:
         time.sleep(0.45)
         A.send('net nstats\n'); a_st = A.read_line_after('[net] stats ', 15); A.expect('veltrix> ', 10)
         B.send('net nstats\n'); b_st = B.read_line_after('[net] stats ', 15); B.expect('veltrix> ', 10)
-        check('zero leaked sockets/waiters on VM-A after TIME_WAIT', 'socks=0 waiters=0' in a_st)
-        check('zero leaked sockets/waiters on VM-B after TIME_WAIT', 'socks=0 waiters=0' in b_st)
+        check('zero leaked sockets/waiters on VM-A after TIME_WAIT', f'socks={base_socks_a} waiters=0' in a_st)
+        check('zero leaked sockets/waiters on VM-B after TIME_WAIT', f'socks={base_socks_b} waiters=0' in b_st)
         check('zero RST packets across entire two-VM TCP suite', relay.rst_seen == 0)
     A.pump(); B.pump()
 finally:

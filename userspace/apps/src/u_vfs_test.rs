@@ -251,12 +251,13 @@ pub extern "C" fn _start() -> ! {
     // Disk-full / inode-exhaustion check: fill remaining inodes cleanly, verify E_NOSPC, then clean up!
     let mut created_fill = 0u32;
     let mut got_nospc = false;
-    for k in 0..70u32 {
+    for k in 0..140u32 {
         let mut pbuf = [0u8; 24];
         pbuf[0..11].copy_from_slice(b"/data/fill_");
-        pbuf[11] = b'0' + ((k / 10) as u8);
-        pbuf[12] = b'0' + ((k % 10) as u8);
-        let pstr = core::str::from_utf8(&pbuf[..13]).unwrap();
+        pbuf[11] = b'0' + ((k / 100) as u8);
+        pbuf[12] = b'0' + (((k / 10) % 10) as u8);
+        pbuf[13] = b'0' + ((k % 10) as u8);
+        let pstr = core::str::from_utf8(&pbuf[..14]).unwrap();
         let rc = vfs_create(vfs_ep, pstr);
         if rc == E_OK {
             created_fill += 1;
@@ -265,12 +266,13 @@ pub extern "C" fn _start() -> ! {
             break;
         }
     }
-    for k in 0..70u32 {
+    for k in 0..140u32 {
         let mut pbuf = [0u8; 24];
         pbuf[0..11].copy_from_slice(b"/data/fill_");
-        pbuf[11] = b'0' + ((k / 10) as u8);
-        pbuf[12] = b'0' + ((k % 10) as u8);
-        let pstr = core::str::from_utf8(&pbuf[..13]).unwrap();
+        pbuf[11] = b'0' + ((k / 100) as u8);
+        pbuf[12] = b'0' + (((k / 10) % 10) as u8);
+        pbuf[13] = b'0' + ((k % 10) as u8);
+        let pstr = core::str::from_utf8(&pbuf[..14]).unwrap();
         let _ = vfs_unlink(vfs_ep, pstr);
     }
     if !got_nospc {

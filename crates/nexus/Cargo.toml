@@ -8,6 +8,7 @@ description = "Veltrix Native Nexus 0.0.4 + Foundation 0.0.5 — IPC, capabiliti
 [dependencies]
 veltrix-abi = { path = "../abi" }
 veltrix-exception = { path = "../exception" }
+veltrix-heap = { path = "../heap" }
 veltrix-pmm = { path = "../pmm" }
 veltrix-sched = { path = "../sched" }
 veltrix-timer = { path = "../timer" }

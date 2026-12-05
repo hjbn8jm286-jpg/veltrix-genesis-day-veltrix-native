@@ -10,7 +10,7 @@
 
 use libveltrix::*;
 
-const MAX_MANAGED: usize = 12;
+const MAX_MANAGED: usize = 24;
 const MAX_RESTARTS: u32 = 3;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -90,7 +90,7 @@ impl InitState {
     /// F03 V-Loader: Read external ELF64 from V-FS into a V-SHM object and spawn via kernel validator.
     fn load_and_spawn(&mut self, name: &str, path: &str, grants: u64) -> Result<u32, i64> {
         let (fd, size, _flags) = vfs_open(self.vfs_ep, path)?;
-        if size == 0 || size > 640 * 1024 {
+        if size == 0 || size > 1536 * 1024 {
             let _ = vfs_close(self.vfs_ep, fd);
             return Err(E_INVAL);
         }
@@ -294,16 +294,43 @@ pub extern "C" fn _start() -> ! {
     st.start_service(6);
     let _ = wait_for_service("veltrix.vtx", 2000).map(|c| cap_close(c));
 
+    st.svcs[7].set(
+        "svc_pkg",
+        "/bin/svc_pkg",
+        SPAWN_GRANT_SVC_REGISTER | SPAWN_GRANT_SVC_LOOKUP,
+    );
+    st.start_service(7);
+    let _ = wait_for_service(PKG_SVC_NAME, 2000).map(|c| cap_close(c));
+
+    st.svcs[8].set(
+        "svc_aurum",
+        "/bin/svc_aurum",
+        SPAWN_GRANT_SVC_REGISTER | SPAWN_GRANT_SVC_LOOKUP,
+    );
+    st.start_service(8);
+    let _ = wait_for_service(AURUM_SVC_NAME, 2000).map(|c| cap_close(c));
+
+    st.svcs[9].set(
+        "svc_media",
+        "/bin/svc_media",
+        SPAWN_GRANT_SVC_REGISTER | SPAWN_GRANT_SVC_LOOKUP | SPAWN_GRANT_AUDIO,
+    );
+    st.start_service(9);
+    let _ = wait_for_service(MEDIA_SVC_NAME, 2000).map(|c| cap_close(c));
+
     print("[v_init] online (external services booted, restart policy active)\n");
 
     loop {
         st.supervise_once();
         let mut req = IpcMsg::empty();
-        let rcap = ipc_recv(ep_cap, &mut req);
+        let rcap = ipc_try_recv(ep_cap, &mut req);
+        if rcap == E_AGAIN {
+            sleep_ms(10);
+            continue;
+        }
         if rcap < 0 {
             exit(3);
         }
-        st.supervise_once();
         let mut rep = IpcMsg::empty();
         match req.tag {
             INIT_OP_PING => {
@@ -378,6 +405,22 @@ pub extern "C" fn _start() -> ! {
                         rep.len = 12;
                     } else {
                         rep.tag = w as u64;
+                    }
+                }
+            }
+            INIT_OP_KILL_PID => {
+                if req.len < 4 {
+                    rep.tag = E_INVAL as u64;
+                } else {
+                    let pid = u32::from_le_bytes([req.data[0], req.data[1], req.data[2], req.data[3]]);
+                    let is_managed_svc = st.svcs[..MAX_MANAGED]
+                        .iter()
+                        .any(|s| s.state == SvcState::Running && s.pid == pid);
+                    if pid <= 2 || is_managed_svc {
+                        rep.tag = E_PERM as u64;
+                    } else {
+                        let k = proc_kill(st.proc_auth, pid);
+                        rep.tag = if k == E_OK { 0 } else { k as u64 };
                     }
                 }
             }

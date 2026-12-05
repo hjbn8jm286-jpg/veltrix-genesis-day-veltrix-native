@@ -2,6 +2,7 @@
 # Veltrix Native SDK 0.1.0 — Build an external Rust app into an AArch64 ELF64 binary.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+export CARGO_NET_OFFLINE="${CARGO_NET_OFFLINE:-true}"
 APP_DIR="${1:?Usage: veltrix-build-app <app_dir>}"
 ABS_APP="$(cd "$APP_DIR" && pwd)"
 APP_NAME="$(basename "$ABS_APP")"

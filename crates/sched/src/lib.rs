@@ -12,16 +12,19 @@
 use core::arch::global_asm;
 use core::mem::size_of;
 use core::ptr::{addr_of, addr_of_mut};
-use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use veltrix_elf::{parse_elf64, ElfError};
-use veltrix_exception::{irq_restore, irq_save, user_enter_addr, TrapFrame};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use veltrix_elf::{parse_elf64_source, ElfError, ElfSource, PageListSource};
+use veltrix_exception::{
+    irq_restore, irq_save, preempt_disable, preempt_disabled, preempt_enable, user_enter_addr,
+    TrapFrame,
+};
 use veltrix_pmm::{PhysAllocator, PAGE_SIZE};
 use veltrix_timer;
 use veltrix_uart;
 use veltrix_vmm::{activate_ttbr0, kernel_ttbr0, sync_icache_range, AddressSpace, PageFlags};
 
-pub const MAX_PROCS: usize = 32;
-pub const MAX_THREADS: usize = 64;
+pub const MAX_PROCS: usize = 64;
+pub const MAX_THREADS: usize = 128;
 pub const KSTACK_PAGES: usize = 8; // 32 KiB per thread
 pub const USER_STACK_PAGES: usize = 16; // 64 KiB per user process (supports TLS 1.3 stacks safely)
 pub const USER_STACK_TOP: usize = 0x0080_0000;
@@ -35,7 +38,6 @@ pub static PROCS_CREATED: AtomicU64 = AtomicU64::new(0);
 pub static PROCS_FAULTED: AtomicU64 = AtomicU64::new(0);
 
 static INITIALIZED: AtomicBool = AtomicBool::new(false);
-static PREEMPT_LOCK: AtomicU32 = AtomicU32::new(0);
 
 static mut ON_PROC_TERMINATE: Option<fn(u32, bool)> = None;
 
@@ -713,11 +715,34 @@ pub fn spawn_kernel_thread(
     res
 }
 
-/// Load an ELF64 AArch64 executable into a fresh independent PCB + AddressSpace and spawn its EL0 main thread.
-/// Returns `(pid, tid)`.
+/// Load an ELF64 AArch64 executable from a contiguous slice into a fresh independent PCB + AddressSpace.
 pub fn spawn_user_elf(
     name: &str,
     elf_bytes: &[u8],
+    arg0: u64,
+    arg1: u64,
+) -> Result<(u32, u32), SpawnError> {
+    spawn_user_elf_source(name, elf_bytes, arg0, arg1)
+}
+
+/// Load an ELF64 AArch64 executable directly from scattered 4 KiB physical pages (e.g. V-SHM)
+/// without needing any large contiguous PMM allocation.
+pub fn spawn_user_elf_pages(
+    name: &str,
+    pages: &[usize],
+    elf_len: usize,
+    arg0: u64,
+    arg1: u64,
+) -> Result<(u32, u32), SpawnError> {
+    let src = PageListSource { pages, len: elf_len };
+    spawn_user_elf_source(name, &src, arg0, arg1)
+}
+
+/// Generic ELF64 AArch64 user loader over any `ElfSource` (`&[u8]` or scattered V-SHM pages).
+/// Returns `(pid, tid)`.
+pub fn spawn_user_elf_source<S: ElfSource + ?Sized>(
+    name: &str,
+    elf_src: &S,
     arg0: u64,
     arg1: u64,
 ) -> Result<(u32, u32), SpawnError> {
@@ -726,7 +751,7 @@ pub fn spawn_user_elf(
     }
     reap_dead();
 
-    let parsed = parse_elf64(elf_bytes).map_err(SpawnError::Elf)?;
+    let parsed = parse_elf64_source(elf_src).map_err(SpawnError::Elf)?;
     let mut space = AddressSpace::new_user().map_err(|_| SpawnError::NoMemory)?;
 
     // Load all PT_LOAD segments into fresh physical pages with strict W^X permissions.
@@ -762,12 +787,10 @@ pub fn spawn_user_elf(
                 let page_off = (copy_start - page_start) as usize;
                 let file_off = (seg.offset + (copy_start - file_va_start)) as usize;
                 let len = (copy_end - copy_start) as usize;
-                unsafe {
-                    core::ptr::copy_nonoverlapping(
-                        elf_bytes.as_ptr().add(file_off),
-                        (pa + page_off) as *mut u8,
-                        len,
-                    );
+                let dst = unsafe { core::slice::from_raw_parts_mut((pa + page_off) as *mut u8, len) };
+                if !elf_src.read_bytes(file_off, dst) {
+                    space.destroy();
+                    return Err(SpawnError::VmmMapFailed);
                 }
             }
             if flags.exec {
@@ -916,11 +939,11 @@ unsafe fn schedule_locked(from_irq: bool) {
         // Nobody is Ready and current is Sleeping/Blocked/Exited/Faulted:
         // Wait for next timer IRQ safely with preemption locked.
         activate_ttbr0(kernel_ttbr0());
-        PREEMPT_LOCK.fetch_add(1, Ordering::AcqRel);
+        preempt_disable();
         core::arch::asm!("msr daifclr, #2", options(nostack, preserves_flags));
         core::arch::asm!("wfi", options(nostack, preserves_flags));
         core::arch::asm!("msr daifset, #2", options(nostack, preserves_flags));
-        PREEMPT_LOCK.fetch_sub(1, Ordering::AcqRel);
+        preempt_enable();
         let now2 = veltrix_timer::ticks();
         wake_sleepers_locked(s, now2);
     };
@@ -960,7 +983,7 @@ pub fn on_timer_tick() {
     if !INITIALIZED.load(Ordering::Acquire) {
         return;
     }
-    if PREEMPT_LOCK.load(Ordering::Acquire) > 0 {
+    if preempt_disabled() {
         // Still wake sleepers so WFI idle loop sees them immediately!
         unsafe {
             let s = &mut *addr_of_mut!(SCHED);

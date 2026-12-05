@@ -17,6 +17,7 @@ use veltrix_uart;
 pub mod input;
 pub mod net;
 pub mod rng;
+pub mod sound;
 
 pub const VIRTIO_MMIO_BASE: usize = 0x0A00_0000;
 pub const VIRTIO_MMIO_STRIDE: usize = 0x200;
@@ -218,14 +219,20 @@ impl VirtioBlkDev {
         (self.io_dma + PAGE_SIZE) as *mut u8
     }
 
-    fn acquire(&self) {
+    fn acquire(&self) -> bool {
+        let mut spins = 0u64;
         while self
             .busy
             .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
             .is_err()
         {
+            spins += 1;
+            if spins > 50_000_000 {
+                return false;
+            }
             core::hint::spin_loop();
         }
+        true
     }
 
     fn release(&self) {
@@ -394,9 +401,16 @@ impl VirtioBlkDev {
             return Err(BlkError::ReadOnly);
         }
 
-        self.acquire();
-        let res = unsafe { self.do_io_locked(write, lba, buf) };
-        self.release();
+        veltrix_exception::preempt_disable();
+        let res = if self.acquire() {
+            let r = unsafe { self.do_io_locked(write, lba, buf) };
+            self.release();
+            r
+        } else {
+            BLK_ERRORS.fetch_add(1, Ordering::Relaxed);
+            Err(BlkError::Busy)
+        };
+        veltrix_exception::preempt_enable();
         res
     }
 
@@ -659,6 +673,9 @@ pub fn on_irq(irq: u32) -> bool {
         return true;
     }
     if input::on_input_irq(irq) {
+        return true;
+    }
+    if sound::on_sound_irq(irq) {
         return true;
     }
     unsafe {

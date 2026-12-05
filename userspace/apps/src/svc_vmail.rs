@@ -17,15 +17,20 @@ use libveltrix::vmail_crypto::{
 };
 use libveltrix::*;
 
-const MAX_BOXES: usize = 8;
+const MAX_BOXES: usize = 16;
 const MAX_SESSIONS: usize = 16;
-const MAX_MESSAGES: usize = 32;
+const MAX_MESSAGES: usize = 64;
 const MAX_GUARDS: usize = 16;
-const MAX_OUTBOX: usize = 8;
+const MAX_OUTBOX: usize = 16;
+const MAX_CONTACTS: usize = 24;
+const MAX_DEVICES: usize = 16;
 const MAX_OUTBOX_PER_SENDER: usize = 4;
 const MAX_OUTBOX_ATTEMPTS: u32 = 12;
 const QUEUE_MAGIC: [u8; 4] = *b"VMQ1";
 const QUEUE_FILE_HDR: usize = 12;
+
+const CONTACTS_PATH: &str = "/data/vmail/contacts.bin";
+const DEVICES_PATH: &str = "/data/vmail/devices.bin";
 
 const BOXES_PATH: &str = "/data/vmail/boxes.bin";
 const BOXES_MAGIC: [u8; 4] = *b"VMBX";
@@ -173,6 +178,48 @@ impl OutboxJob {
     }
 }
 
+#[derive(Clone, Copy)]
+struct ContactRec {
+    used: bool,
+    owner_box: [u8; VMAIL_MAX_ID_LEN],
+    alias: [u8; VMAIL_MAX_ID_LEN],
+    fp_hex: [u8; 16],
+    verified: u8,
+}
+
+impl ContactRec {
+    const fn empty() -> Self {
+        Self {
+            used: false,
+            owner_box: [0; VMAIL_MAX_ID_LEN],
+            alias: [0; VMAIL_MAX_ID_LEN],
+            fp_hex: [0; 16],
+            verified: 0,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct DeviceRec {
+    used: bool,
+    owner_box: [u8; VMAIL_MAX_ID_LEN],
+    dev_id: [u8; 16],
+    label: [u8; 24],
+    authorized: u8,
+}
+
+impl DeviceRec {
+    const fn empty() -> Self {
+        Self {
+            used: false,
+            owner_box: [0; VMAIL_MAX_ID_LEN],
+            dev_id: [0; 16],
+            label: [0; 24],
+            authorized: 0,
+        }
+    }
+}
+
 struct VmailState {
     vfs_ep: u32,
     owner_pid: u32,
@@ -184,6 +231,9 @@ struct VmailState {
     messages: [MsgIndex; MAX_MESSAGES],
     outbox: [OutboxJob; MAX_OUTBOX],
     guards: [PidGuard; MAX_GUARDS],
+    contacts: [ContactRec; MAX_CONTACTS],
+    devices: [DeviceRec; MAX_DEVICES],
+    aurum_isolation_denies: u32,
     peer_delivered: u32,
     peer_failed_perm: u32,
     peer_tx_bytes: u32,
@@ -267,6 +317,9 @@ static mut STATE: VmailState = VmailState {
     messages: [MsgIndex::empty(); MAX_MESSAGES],
     outbox: [OutboxJob::empty(); MAX_OUTBOX],
     guards: [PidGuard::empty(); MAX_GUARDS],
+    contacts: [ContactRec::empty(); MAX_CONTACTS],
+    devices: [DeviceRec::empty(); MAX_DEVICES],
+    aurum_isolation_denies: 0,
     peer_delivered: 0,
     peer_failed_perm: 0,
     peer_tx_bytes: 0,
@@ -328,7 +381,7 @@ fn format_queue_path(job_id: u32, out: &mut [u8; 24]) -> &str {
 }
 
 fn is_vmail_net_pid(sender_pid: u32) -> bool {
-    for slot in 0..16usize {
+    for slot in 0..48usize {
         let mut si = SvcInfo::empty();
         if sysinfo_service(slot, &mut si) == E_OK && si.used != 0 {
             let nlen = (si.name_len as usize).min(si.name.len());
@@ -341,7 +394,7 @@ fn is_vmail_net_pid(sender_pid: u32) -> bool {
 }
 
 fn vmail_net_is_online() -> bool {
-    for slot in 0..16usize {
+    for slot in 0..48usize {
         let mut si = SvcInfo::empty();
         if sysinfo_service(slot, &mut si) == E_OK && si.used != 0 {
             let nlen = (si.name_len as usize).min(si.name.len());
@@ -354,7 +407,7 @@ fn vmail_net_is_online() -> bool {
 }
 
 fn pid_is_alive(pid: u32) -> bool {
-    for slot in 0..32usize {
+    for slot in 0..64usize {
         let mut pi = ProcInfo::empty();
         if sysinfo_proc(slot, &mut pi) == E_OK && pi.pid == pid && pi.state == 1 {
             return true;
@@ -1176,6 +1229,10 @@ impl VmailState {
             return E_INVAL;
         }
         let name = &payload.mailbox[..nlen];
+        if contains_aurum_private(name) {
+            self.aurum_isolation_denies += 1;
+            return E_PERM;
+        }
         if !valid_mailbox_id(name) {
             return E_INVAL;
         }
@@ -1332,6 +1389,10 @@ impl VmailState {
             return Err(E_PERM);
         }
         let recip_id = id_slice(&hdr.recipient);
+        if contains_aurum_private(recip_id) {
+            self.aurum_isolation_denies += 1;
+            return Err(E_PERM);
+        }
         if !valid_mailbox_id(recip_id) || self.find_box(recip_id).is_none() {
             return Err(E_NOTFOUND);
         }
@@ -1771,9 +1832,10 @@ impl VmailState {
             wipe_slice(&mut wbuf[..total]);
             return Err(E_PERM);
         }
-        if !valid_mailbox_id(id_slice(&ehdr.recipient)) {
+        if !valid_mailbox_id(id_slice(&ehdr.recipient)) || contains_aurum_private(id_slice(&ehdr.recipient)) {
             wipe_slice(&mut wbuf[..total]);
-            return Err(E_INVAL);
+            self.aurum_isolation_denies += 1;
+            return Err(E_PERM);
         }
 
         let mut sender_q = 0usize;
@@ -2195,6 +2257,7 @@ pub extern "C" fn _start() -> ! {
         st.load_boxes();
         st.load_pubkeys();
         st.load_skwrap();
+        st.load_contacts_devices();
         st.scan_messages();
         st.scan_outbox();
     }
@@ -2508,6 +2571,62 @@ pub extern "C" fn _start() -> ! {
                     }
                 }
             }
+            VMAIL_OP_CONTACTS => {
+                let rlen = rd_u32(&req.data, 0);
+                let mlen = rd_u32(&req.data, 4);
+                match st.handle_contacts_shm(req.sender_pid, req.cap, rlen, mlen) {
+                    Ok(n) => {
+                        rep.tag = 0;
+                        wr_u32(&mut rep.data, 0, n);
+                        rep.len = 4;
+                    }
+                    Err(e) => rep.tag = e as u64,
+                }
+            }
+            VMAIL_OP_VERIFY_CONTACT => {
+                let rlen = rd_u32(&req.data, 0);
+                let mlen = rd_u32(&req.data, 4);
+                match st.handle_verify_contact_shm(req.sender_pid, req.cap, rlen, mlen) {
+                    Ok(n) => {
+                        rep.tag = 0;
+                        wr_u32(&mut rep.data, 0, n);
+                        rep.len = 4;
+                    }
+                    Err(e) => rep.tag = e as u64,
+                }
+            }
+            VMAIL_OP_DEVICES => {
+                let rlen = rd_u32(&req.data, 0);
+                let mlen = rd_u32(&req.data, 4);
+                match st.handle_devices_shm(req.sender_pid, req.cap, rlen, mlen) {
+                    Ok(n) => {
+                        rep.tag = 0;
+                        wr_u32(&mut rep.data, 0, n);
+                        rep.len = 4;
+                    }
+                    Err(e) => rep.tag = e as u64,
+                }
+            }
+            VMAIL_OP_SEARCH => {
+                let rlen = rd_u32(&req.data, 0);
+                let mlen = rd_u32(&req.data, 4);
+                match st.handle_search_shm(req.sender_pid, req.cap, rlen, mlen) {
+                    Ok(n) => {
+                        rep.tag = 0;
+                        wr_u32(&mut rep.data, 0, n);
+                        rep.len = 4;
+                    }
+                    Err(e) => rep.tag = e as u64,
+                }
+            }
+            VMAIL_OP_MOVE_FOLDER => {
+                if req.cap != CAP_NONE {
+                    let _ = cap_close(req.cap);
+                }
+                let mid = rd_u32(&req.data, 0);
+                let folder = rd_u32(&req.data, 4);
+                rep.tag = st.handle_move_folder(req.sender_pid, mid, folder) as u64;
+            }
             _ => {
                 if req.cap != CAP_NONE {
                     let _ = cap_close(req.cap);
@@ -2518,5 +2637,403 @@ pub extern "C" fn _start() -> ! {
         if rcap > 0 {
             let _ = ipc_reply(rcap as u32, &rep);
         }
+    }
+}
+
+fn contains_aurum_private(b: &[u8]) -> bool {
+    b.windows(5).any(|w| w.eq_ignore_ascii_case(b"aurum"))
+        || b.windows(8).any(|w| w.eq_ignore_ascii_case(b".private"))
+}
+
+impl VmailState {
+    fn persist_contacts(&self) {
+        let mut buf = [0u8; MAX_CONTACTS * 72];
+        let mut off = 0usize;
+        for c in &self.contacts {
+            if !c.used { continue; }
+            let ob = id_slice(&c.owner_box);
+            let al = id_slice(&c.alias);
+            let line_len = ob.len() + 1 + al.len() + 1 + 16 + 3;
+            if off + line_len > buf.len() { break; }
+            buf[off..off + ob.len()].copy_from_slice(ob);
+            off += ob.len();
+            buf[off] = b'|'; off += 1;
+            buf[off..off + al.len()].copy_from_slice(al);
+            off += al.len();
+            buf[off] = b'|'; off += 1;
+            buf[off..off + 16].copy_from_slice(&c.fp_hex);
+            off += 16;
+            buf[off] = b'|'; off += 1;
+            buf[off] = if c.verified != 0 { b'1' } else { b'0' }; off += 1;
+            buf[off] = b'\n'; off += 1;
+        }
+        let _ = self.vfs_write_file_from_buf(CONTACTS_PATH, &buf[..off]);
+    }
+
+    fn persist_devices(&self) {
+        fn slice_cstr(b: &[u8]) -> &[u8] {
+            let n = b.iter().position(|&c| c == 0).unwrap_or(b.len());
+            &b[..n]
+        }
+        let mut buf = [0u8; MAX_DEVICES * 72];
+        let mut off = 0usize;
+        for d in &self.devices {
+            if !d.used { continue; }
+            let ob = id_slice(&d.owner_box);
+            let did = slice_cstr(&d.dev_id);
+            let lbl = slice_cstr(&d.label);
+            let line_len = ob.len() + 1 + did.len() + 1 + lbl.len() + 3;
+            if off + line_len > buf.len() { break; }
+            buf[off..off + ob.len()].copy_from_slice(ob);
+            off += ob.len();
+            buf[off] = b'|'; off += 1;
+            buf[off..off + did.len()].copy_from_slice(did);
+            off += did.len();
+            buf[off] = b'|'; off += 1;
+            buf[off..off + lbl.len()].copy_from_slice(lbl);
+            off += lbl.len();
+            buf[off] = b'|'; off += 1;
+            buf[off] = if d.authorized != 0 { b'1' } else { b'0' }; off += 1;
+            buf[off] = b'\n'; off += 1;
+        }
+        let _ = self.vfs_write_file_from_buf(DEVICES_PATH, &buf[..off]);
+    }
+
+    fn load_contacts_devices(&mut self) {
+        let mut buf = [0u8; MAX_CONTACTS * 72];
+        if let Ok(n) = self.vfs_read_file_to_buf(CONTACTS_PATH, &mut buf) {
+            if let Ok(s) = core::str::from_utf8(&buf[..n]) {
+                let mut idx = 0usize;
+                for line in s.lines() {
+                    if idx >= MAX_CONTACTS { break; }
+                    let mut p = line.split('|');
+                    if let (Some(ob), Some(al), Some(fp), Some(vf)) = (p.next(), p.next(), p.next(), p.next()) {
+                        let mut c = ContactRec::empty();
+                        c.used = true;
+                        let obb = ob.as_bytes();
+                        c.owner_box[..obb.len().min(VMAIL_MAX_ID_LEN)].copy_from_slice(&obb[..obb.len().min(VMAIL_MAX_ID_LEN)]);
+                        let alb = al.as_bytes();
+                        c.alias[..alb.len().min(VMAIL_MAX_ID_LEN)].copy_from_slice(&alb[..alb.len().min(VMAIL_MAX_ID_LEN)]);
+                        let fpb = fp.as_bytes();
+                        c.fp_hex[..fpb.len().min(16)].copy_from_slice(&fpb[..fpb.len().min(16)]);
+                        c.verified = if vf == "1" { 1 } else { 0 };
+                        self.contacts[idx] = c;
+                        idx += 1;
+                    }
+                }
+            }
+        }
+        let mut dbuf = [0u8; MAX_DEVICES * 72];
+        if let Ok(n) = self.vfs_read_file_to_buf(DEVICES_PATH, &mut dbuf) {
+            if let Ok(s) = core::str::from_utf8(&dbuf[..n]) {
+                let mut idx = 0usize;
+                for line in s.lines() {
+                    if idx >= MAX_DEVICES { break; }
+                    let mut p = line.split('|');
+                    if let (Some(ob), Some(did), Some(lbl), Some(au)) = (p.next(), p.next(), p.next(), p.next()) {
+                        let mut d = DeviceRec::empty();
+                        d.used = true;
+                        let obb = ob.as_bytes();
+                        d.owner_box[..obb.len().min(VMAIL_MAX_ID_LEN)].copy_from_slice(&obb[..obb.len().min(VMAIL_MAX_ID_LEN)]);
+                        let db = did.as_bytes();
+                        d.dev_id[..db.len().min(16)].copy_from_slice(&db[..db.len().min(16)]);
+                        let lb = lbl.as_bytes();
+                        d.label[..lb.len().min(24)].copy_from_slice(&lb[..lb.len().min(24)]);
+                        d.authorized = if au == "1" { 1 } else { 0 };
+                        self.devices[idx] = d;
+                        idx += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    fn shm_rw_helper<F: FnOnce(&mut Self, &[u8], &mut [u8]) -> Result<usize, i64>>(
+        &mut self,
+        shm_cap: u32,
+        req_len: u32,
+        max_out: u32,
+        f: F,
+    ) -> Result<u32, i64> {
+        if shm_cap == CAP_NONE {
+            return Err(E_BADCAP);
+        }
+        let rl = (req_len as usize).min(4096);
+        let mo = (max_out as usize).min(8192);
+        let va = shm_map(shm_cap, 0, SHM_MAP_READ | SHM_MAP_WRITE);
+        if va < 0 {
+            let _ = cap_close(shm_cap);
+            return Err(va);
+        }
+        let mut rbuf = [0u8; 512];
+        let take_r = rl.min(rbuf.len());
+        if take_r > 0 {
+            unsafe { core::ptr::copy_nonoverlapping(va as *const u8, rbuf.as_mut_ptr(), take_r); }
+        }
+        let mut obuf = [0u8; 2048];
+        let res = f(self, &rbuf[..take_r], &mut obuf[..mo.min(2048)]);
+        if let Ok(n) = res {
+            if n > 0 {
+                unsafe { core::ptr::copy_nonoverlapping(obuf.as_ptr(), va as *mut u8, n); }
+            }
+        }
+        let _ = shm_unmap(va as usize);
+        let _ = cap_close(shm_cap);
+        res.map(|n| n as u32)
+    }
+
+    fn handle_contacts_shm(&mut self, sender_pid: u32, shm_cap: u32, rlen: u32, mlen: u32) -> Result<u32, i64> {
+        let Some(bi) = self.find_session_box(sender_pid) else {
+            if shm_cap != CAP_NONE { let _ = cap_close(shm_cap); }
+            return Err(E_PERM);
+        };
+        let mut owner = [0u8; VMAIL_MAX_ID_LEN];
+        let oname = self.boxes[bi].name_bytes();
+        owner[..oname.len()].copy_from_slice(oname);
+        let olen = oname.len();
+        self.shm_rw_helper(shm_cap, rlen, mlen, |st, req, out| {
+            let cmd = core::str::from_utf8(req).unwrap_or("").trim();
+            if cmd == "list" || cmd.is_empty() {
+                let mut w = 0usize;
+                for c in &st.contacts {
+                    if c.used && id_slice(&c.owner_box) == &owner[..olen] {
+                        let al = id_slice(&c.alias);
+                        let tag = if c.verified != 0 { b" [VERIFIED] " } else { b" [UNVER]    " };
+                        let need = al.len() + tag.len() + 17;
+                        if w + need > out.len() { break; }
+                        out[w..w + al.len()].copy_from_slice(al); w += al.len();
+                        out[w..w + tag.len()].copy_from_slice(tag); w += tag.len();
+                        out[w..w + 16].copy_from_slice(&c.fp_hex); w += 16;
+                        out[w] = b'\n'; w += 1;
+                    }
+                }
+                return Ok(w);
+            }
+            if let Some(rest) = cmd.strip_prefix("add|") {
+                let mut p = rest.split('|');
+                let al = p.next().unwrap_or("").trim();
+                let fp = p.next().unwrap_or("0000000000000000").trim();
+                if al.is_empty() || contains_aurum_private(al.as_bytes()) {
+                    st.aurum_isolation_denies += 1;
+                    return Err(E_PERM);
+                }
+                for c in st.contacts.iter_mut() {
+                    if c.used && id_slice(&c.owner_box) == &owner[..olen] && id_slice(&c.alias) == al.as_bytes() {
+                        c.fp_hex = [b'0'; 16];
+                        let fb = fp.as_bytes();
+                        c.fp_hex[..fb.len().min(16)].copy_from_slice(&fb[..fb.len().min(16)]);
+                        st.persist_contacts();
+                        return Ok(0);
+                    }
+                }
+                let Some(slot) = st.contacts.iter_mut().find(|c| !c.used) else { return Err(E_NOSPC); };
+                *slot = ContactRec::empty();
+                slot.used = true;
+                slot.owner_box[..olen].copy_from_slice(&owner[..olen]);
+                let ab = al.as_bytes();
+                slot.alias[..ab.len().min(VMAIL_MAX_ID_LEN)].copy_from_slice(&ab[..ab.len().min(VMAIL_MAX_ID_LEN)]);
+                slot.fp_hex = [b'0'; 16];
+                let fb = fp.as_bytes();
+                slot.fp_hex[..fb.len().min(16)].copy_from_slice(&fb[..fb.len().min(16)]);
+                st.persist_contacts();
+                return Ok(0);
+            }
+            Err(E_INVAL)
+        })
+    }
+
+    fn handle_verify_contact_shm(&mut self, sender_pid: u32, shm_cap: u32, rlen: u32, mlen: u32) -> Result<u32, i64> {
+        let Some(bi) = self.find_session_box(sender_pid) else {
+            if shm_cap != CAP_NONE { let _ = cap_close(shm_cap); }
+            return Err(E_PERM);
+        };
+        let mut owner = [0u8; VMAIL_MAX_ID_LEN];
+        let oname = self.boxes[bi].name_bytes();
+        owner[..oname.len()].copy_from_slice(oname);
+        let olen = oname.len();
+        self.shm_rw_helper(shm_cap, rlen, mlen, |st, req, _| {
+            let cmd = core::str::from_utf8(req).unwrap_or("").trim();
+            let (al, flag) = cmd.split_once('|').ok_or(E_INVAL)?;
+            for c in st.contacts.iter_mut() {
+                if c.used && id_slice(&c.owner_box) == &owner[..olen] && id_slice(&c.alias) == al.trim().as_bytes() {
+                    c.verified = if flag.trim() == "1" { 1 } else { 0 };
+                    st.persist_contacts();
+                    return Ok(0);
+                }
+            }
+            Err(E_NOTFOUND)
+        })
+    }
+
+    fn handle_devices_shm(&mut self, sender_pid: u32, shm_cap: u32, rlen: u32, mlen: u32) -> Result<u32, i64> {
+        let Some(bi) = self.find_session_box(sender_pid) else {
+            if shm_cap != CAP_NONE { let _ = cap_close(shm_cap); }
+            return Err(E_PERM);
+        };
+        let mut owner = [0u8; VMAIL_MAX_ID_LEN];
+        let oname = self.boxes[bi].name_bytes();
+        owner[..oname.len()].copy_from_slice(oname);
+        let olen = oname.len();
+        self.shm_rw_helper(shm_cap, rlen, mlen, |st, req, out| {
+            fn slice_cstr(b: &[u8]) -> &[u8] {
+                let n = b.iter().position(|&c| c == 0).unwrap_or(b.len());
+                &b[..n]
+            }
+            let cmd = core::str::from_utf8(req).unwrap_or("").trim();
+            if cmd == "list" || cmd.is_empty() {
+                let mut w = 0usize;
+                for d in &st.devices {
+                    if d.used && id_slice(&d.owner_box) == &owner[..olen] {
+                        let idb = slice_cstr(&d.dev_id);
+                        let lbl = slice_cstr(&d.label);
+                        let tag: &[u8] = if d.authorized != 0 { b" [AUTH] " } else { b" [REVOKED] " };
+                        let need = idb.len() + tag.len() + lbl.len() + 1;
+                        if w + need > out.len() { break; }
+                        out[w..w + idb.len()].copy_from_slice(idb); w += idb.len();
+                        out[w..w + tag.len()].copy_from_slice(tag); w += tag.len();
+                        out[w..w + lbl.len()].copy_from_slice(lbl); w += lbl.len();
+                        out[w] = b'\n'; w += 1;
+                    }
+                }
+                return Ok(w);
+            }
+            if let Some(rest) = cmd.strip_prefix("auth|") {
+                let (did, lbl) = rest.split_once('|').unwrap_or((rest, "VOS-Device"));
+                for d in st.devices.iter_mut() {
+                    if d.used && id_slice(&d.owner_box) == &owner[..olen] && slice_cstr(&d.dev_id) == did.trim().as_bytes() {
+                        d.authorized = 1;
+                        st.persist_devices();
+                        return Ok(0);
+                    }
+                }
+                let Some(slot) = st.devices.iter_mut().find(|d| !d.used) else { return Err(E_NOSPC); };
+                *slot = DeviceRec::empty();
+                slot.used = true;
+                slot.owner_box[..olen].copy_from_slice(&owner[..olen]);
+                let db = did.trim().as_bytes();
+                slot.dev_id[..db.len().min(16)].copy_from_slice(&db[..db.len().min(16)]);
+                let lb = lbl.trim().as_bytes();
+                slot.label[..lb.len().min(24)].copy_from_slice(&lb[..lb.len().min(24)]);
+                slot.authorized = 1;
+                st.persist_devices();
+                return Ok(0);
+            }
+            if let Some(did) = cmd.strip_prefix("revoke|") {
+                for d in st.devices.iter_mut() {
+                    if d.used && id_slice(&d.owner_box) == &owner[..olen] && slice_cstr(&d.dev_id) == did.trim().as_bytes() {
+                        d.authorized = 0;
+                        st.persist_devices();
+                        return Ok(0);
+                    }
+                }
+                return Err(E_NOTFOUND);
+            }
+            Err(E_INVAL)
+        })
+    }
+
+    fn handle_search_shm(&mut self, sender_pid: u32, shm_cap: u32, rlen: u32, mlen: u32) -> Result<u32, i64> {
+        let Some(bi) = self.find_session_box(sender_pid) else {
+            if shm_cap != CAP_NONE { let _ = cap_close(shm_cap); }
+            return Err(E_PERM);
+        };
+        let mut owner = [0u8; VMAIL_MAX_ID_LEN];
+        let oname = self.boxes[bi].name_bytes();
+        owner[..oname.len()].copy_from_slice(oname);
+        let olen = oname.len();
+        self.shm_rw_helper(shm_cap, rlen, mlen, |st, req, out| {
+            let qraw = core::str::from_utf8(req).unwrap_or("").trim();
+            let (folder_filter, q) = if let Some((f, r)) = qraw.split_once('|') {
+                (f.parse::<u32>().ok(), r.trim())
+            } else {
+                (None, qraw)
+            };
+            let mut w = 0usize;
+            for m in &st.messages {
+                if !m.used { continue; }
+                let is_rcpt = id_slice(&m.recipient) == &owner[..olen];
+                let is_send = id_slice(&m.sender) == &owner[..olen];
+                let folder = (m.flags & VMAIL_FLAG_FOLDER_MASK) >> VMAIL_FLAG_FOLDER_SHIFT;
+                if let Some(want_f) = folder_filter {
+                    if folder != want_f { continue; }
+                    if want_f == VMAIL_FOLDER_SENT || want_f == VMAIL_FOLDER_DRAFTS {
+                        if !is_send { continue; }
+                    } else if !is_rcpt {
+                        continue;
+                    }
+                } else if !is_rcpt && !is_send {
+                    continue;
+                }
+                let s_str = core::str::from_utf8(id_slice(&m.sender)).unwrap_or("");
+                let r_str = core::str::from_utf8(id_slice(&m.recipient)).unwrap_or("");
+                if !q.is_empty() && !s_str.contains(q) && !r_str.contains(q) {
+                    continue;
+                }
+                let line_b = s_str.as_bytes();
+                if w + line_b.len() + 24 > out.len() { break; }
+                // Format: "<msg_id>|<sender>|<flags>\n"
+                let mut tmp = [0u8; 16];
+                let mut mid = m.msg_id;
+                let mut dl = 0usize;
+                if mid == 0 { tmp[0] = b'0'; dl = 1; } else {
+                    while mid > 0 { tmp[dl] = b'0' + (mid % 10) as u8; mid /= 10; dl += 1; }
+                    tmp[..dl].reverse();
+                }
+                out[w..w + dl].copy_from_slice(&tmp[..dl]); w += dl;
+                out[w] = b'|'; w += 1;
+                out[w..w + line_b.len()].copy_from_slice(line_b); w += line_b.len();
+                out[w] = b'|'; w += 1;
+                let att = if (m.flags & VMAIL_FLAG_HAS_ATTACHMENT) != 0 { b'A' } else { b'-' };
+                out[w] = att; w += 1;
+                out[w] = b'\n'; w += 1;
+            }
+            Ok(w)
+        })
+    }
+
+    fn handle_move_folder(&mut self, sender_pid: u32, msg_id: u32, folder: u32) -> i64 {
+        let Some(bi) = self.find_session_box(sender_pid) else {
+            return E_PERM;
+        };
+        let caller = self.boxes[bi].name_bytes();
+        let folder_bits = (folder & 0x3) << VMAIL_FLAG_FOLDER_SHIFT;
+        for i in 0..MAX_MESSAGES {
+            if self.messages[i].used && self.messages[i].msg_id == msg_id {
+                if id_slice(&self.messages[i].recipient) != caller && id_slice(&self.messages[i].sender) != caller {
+                    return E_PERM;
+                }
+                let new_flags = (self.messages[i].flags & !VMAIL_FLAG_FOLDER_MASK) | folder_bits;
+                self.messages[i].flags = new_flags;
+                if self.storage_ok {
+                    let mut pbuf = [0u8; 24];
+                    let path = format_msg_path(msg_id, &mut pbuf);
+                    let work = unsafe { &mut *addr_of_mut!(WORK_BUF) };
+                    if let Ok(n) = self.vfs_read_file_to_buf(path, work) {
+                        if n >= VmailEnvelopeHeader::SIZE {
+                            let mut hdr = VmailEnvelopeHeader::empty();
+                            unsafe {
+                                core::ptr::copy_nonoverlapping(
+                                    work.as_ptr(),
+                                    (&mut hdr as *mut VmailEnvelopeHeader) as *mut u8,
+                                    VmailEnvelopeHeader::SIZE,
+                                );
+                            }
+                            hdr.flags = new_flags;
+                            hdr.envelope_crc32 = compute_envelope_crc32(&hdr, &work[VmailEnvelopeHeader::SIZE..n]);
+                            unsafe {
+                                core::ptr::copy_nonoverlapping(
+                                    (&hdr as *const VmailEnvelopeHeader) as *const u8,
+                                    work.as_mut_ptr(),
+                                    VmailEnvelopeHeader::SIZE,
+                                );
+                            }
+                            let _ = self.vfs_write_file_from_buf(path, &work[..n]);
+                        }
+                    }
+                }
+                return E_OK;
+            }
+        }
+        E_NOTFOUND
     }
 }

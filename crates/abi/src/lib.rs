@@ -58,6 +58,12 @@ pub const SYS_RTC_READ: u64 = 66;
 pub const SYS_POWER: u64 = 67;
 pub const SYS_TTY_CTL: u64 = 68;
 
+// ---- Horizon 0.3.0: Native VirtIO-Sound Audio syscalls ----
+pub const SYS_AUDIO_INFO: u64 = 69;
+pub const SYS_AUDIO_CTL: u64 = 70;
+pub const SYS_AUDIO_WRITE: u64 = 71;
+pub const SYS_AUDIO_READ: u64 = 72;
+
 // ---- Standard negative errno values ----
 pub const E_OK: i64 = 0;
 pub const E_NOSYS: i64 = -1;
@@ -93,6 +99,7 @@ pub const RIGHT_NET_RX: u32 = 1 << 12;
 pub const RIGHT_NET_TX: u32 = 1 << 13;
 pub const RIGHT_DISPLAY: u32 = 1 << 14;
 pub const RIGHT_POWER: u32 = 1 << 15;
+pub const RIGHT_AUDIO: u32 = 1 << 16;
 
 pub const RIGHT_ALL: u32 = RIGHT_SEND
     | RIGHT_RECV
@@ -109,7 +116,8 @@ pub const RIGHT_ALL: u32 = RIGHT_SEND
     | RIGHT_NET_RX
     | RIGHT_NET_TX
     | RIGHT_DISPLAY
-    | RIGHT_POWER;
+    | RIGHT_POWER
+    | RIGHT_AUDIO;
 
 pub const CAP_NONE: u32 = u32::MAX;
 
@@ -126,12 +134,15 @@ pub const SPAWN_GRANT_BLK1_RW: u64 = 1 << 4;
 pub const SPAWN_GRANT_NET0: u64 = 1 << 5;
 pub const SPAWN_GRANT_DISPLAY: u64 = 1 << 6;
 pub const SPAWN_GRANT_POWER: u64 = 1 << 7;
+pub const SPAWN_GRANT_AUDIO: u64 = 1 << 8;
 
 // ---- SYS_SYSINFO kinds ----
 pub const SYSINFO_MEM: u64 = 1;
 pub const SYSINFO_PROC: u64 = 2;
 pub const SYSINFO_SERVICE: u64 = 3;
 pub const SYSINFO_VERSION: u64 = 4;
+pub const SYSINFO_HEAP: u64 = 5;
+pub const SYSINFO_KERNEL_STATS: u64 = 6;
 
 /// Fixed-size zero-allocation IPC message envelope passed across EL0 <-> EL1.
 #[repr(C)]
@@ -322,6 +333,66 @@ impl VersionInfo {
     }
 }
 
+/// Live kernel heap telemetry returned by `SYS_SYSINFO(SYSINFO_HEAP, ...)`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct HeapInfo {
+    pub live_bytes: u64,
+    pub peak_bytes: u64,
+    pub pages_held: u64,
+    pub pages_reclaimed: u64,
+    pub alloc_ops: u64,
+    pub free_ops: u64,
+    pub coalesces: u64,
+    pub ooms: u64,
+}
+
+impl HeapInfo {
+    pub const fn empty() -> Self {
+        Self {
+            live_bytes: 0,
+            peak_bytes: 0,
+            pages_held: 0,
+            pages_reclaimed: 0,
+            alloc_ops: 0,
+            free_ops: 0,
+            coalesces: 0,
+            ooms: 0,
+        }
+    }
+}
+
+/// Live kernel subsystem & SMP honesty telemetry returned by `SYS_SYSINFO(SYSINFO_KERNEL_STATS, ...)`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct KernelStatsInfo {
+    pub active_cores: u32,
+    pub smp_enabled: u32,
+    pub pt_pages_alloc: u64,
+    pub pt_pages_reclaimed: u64,
+    pub ipc_calls: u64,
+    pub cap_denies: u64,
+    pub fault_cleanups: u64,
+    pub shm_created: u64,
+    pub shm_reclaimed: u64,
+}
+
+impl KernelStatsInfo {
+    pub const fn empty() -> Self {
+        Self {
+            active_cores: 1,
+            smp_enabled: 0,
+            pt_pages_alloc: 0,
+            pt_pages_reclaimed: 0,
+            ipc_calls: 0,
+            cap_denies: 0,
+            fault_cleanups: 0,
+            shm_created: 0,
+            shm_reclaimed: 0,
+        }
+    }
+}
+
 // ---- V-FS IPC protocol opcodes (userspace service "veltrix.vfs") ----
 pub const VFS_OP_OPEN: u64 = 1;
 pub const VFS_OP_READ_SHM: u64 = 2;
@@ -348,6 +419,7 @@ pub const INIT_OP_SVC_STATE: u64 = 3;
 pub const INIT_OP_PING: u64 = 4;
 pub const INIT_OP_SPAWN_ELF: u64 = 5;
 pub const INIT_OP_WAIT_CHILD: u64 = 6;
+pub const INIT_OP_KILL_PID: u64 = 7;
 
 // ---- Awakening 0.1.0 VirtIO Network metadata & IPC opcodes ("veltrix.net") ----
 #[repr(C)]
@@ -605,9 +677,23 @@ pub const VMAIL_TRANSPORT_FEDERATION: u8 = 4;  // Reserved -> E_NOSYS
 /// Mandatory magic header for synthetic plaintext transport tests (prevents real user mail over plaintext).
 pub const VMAIL_SYNTH_MAGIC: [u8; 8] = *b"VMSYNTH1";
 
+/// Inline V-Mail Public/Private domain separation + folder & contacts/devices opcodes (Horizon 0.3.0).
+pub const VMAIL_OP_CONTACTS: u64 = 24;       // SHM(RW: "list" | "add|name|pk_b64|fp" | "del|name")
+pub const VMAIL_OP_VERIFY_CONTACT: u64 = 25; // SHM(RW: "name|verified_flag|fp")
+pub const VMAIL_OP_DEVICES: u64 = 26;        // SHM(RW: "list" | "auth|dev_id|label" | "revoke|dev_id")
+pub const VMAIL_OP_SEARCH: u64 = 27;         // SHM(RW: "[folder|]query") -> matching rows
+pub const VMAIL_OP_MOVE_FOLDER: u64 = 28;    // data=[msg_id:u32, folder:u32]
+
 pub const VMAIL_FLAG_SEALED: u32 = 1 << 0;
 pub const VMAIL_FLAG_OFFLINE_LOCAL: u32 = 1 << 1;
 pub const VMAIL_FLAG_TLS_PEER: u32 = 1 << 2;
+pub const VMAIL_FLAG_HAS_ATTACHMENT: u32 = 1 << 3;
+pub const VMAIL_FLAG_FOLDER_SHIFT: u32 = 8;
+pub const VMAIL_FLAG_FOLDER_MASK: u32 = 0x3 << VMAIL_FLAG_FOLDER_SHIFT;
+pub const VMAIL_FOLDER_INBOX: u32 = 0;
+pub const VMAIL_FOLDER_SENT: u32 = 1;
+pub const VMAIL_FOLDER_DRAFTS: u32 = 2;
+pub const VMAIL_FOLDER_ARCHIVE: u32 = 3;
 pub const VMAIL_MAX_SNI_LEN: usize = 64;
 
 pub const VMAIL_MAX_ID_LEN: usize = 24;
@@ -833,6 +919,12 @@ pub const FED_OP_MAIL_ROUTE: u64 = 17;      // SHM(RW: "to[|policy[|sec]]" -> "R
 pub const FED_OP_MAIL_SEND: u64 = 18;       // SHM(RW: "mode|to|subj|body" -> "SENT|...") (SEND)
 pub const FED_OP_MAIL_INBOX: u64 = 19;      // SHM(RW: "[mailbox|q:...]" -> unified inbox lines) (RECV)
 pub const FED_OP_MAIL_READ: u64 = 20;       // SHM(RW: "msg_id" -> full decrypted/verified email) (RECV)
+// ---- Horizon 0.3.0 Federation Native Deepening ops ----
+pub const FED_OP_DISCOVER: u64 = 21;        // SHM(RW: "ip:port[|udp_port]" -> signed node card) (DIR|ADMIN)
+pub const FED_OP_TRUST_NODE: u64 = 22;      // SHM(RW: "node_id|domain|ip:port|ed_b64|hpke_b64|sig_b64") (ADMIN)
+pub const FED_OP_FORWARD_SEALED: u64 = 23;  // SHM(RW: "domain_scope|target_node|kind|ciphertext") (SEND)
+pub const FED_OP_REMOTE_CALL: u64 = 24;     // SHM(RW: "target_node|svc|payload") (SEND|RECV)
+pub const FED_OP_NODE_LIST: u64 = 25;       // SHM(RW: "") -> trusted & discovered nodes list (DIR|RECV|SEND|ADMIN)
 
 /// Per-application Federation capability bitmask (default-deny).
 pub const FED_CAP_STATUS: u32 = 1 << 0;
@@ -938,6 +1030,7 @@ pub const EV_ABS: u16 = 0x03;
 
 pub const REL_X: u16 = 0x00;
 pub const REL_Y: u16 = 0x01;
+pub const REL_WHEEL: u16 = 0x08;
 pub const ABS_X: u16 = 0x00;
 pub const ABS_Y: u16 = 0x01;
 pub const BTN_LEFT: u16 = 0x110;
@@ -978,18 +1071,183 @@ pub const TTY_OP_DETACH: u64 = 4;
 
 /// Native EL0 Window Manager / Compositor IPC service (`"veltrix.wm"`).
 pub const WM_SVC_NAME: &str = "veltrix.wm";
-pub const WM_OP_CREATE_WIN: u64 = 1; // data=[w:u32,h:u32,flags:u32,tlen:u32,title[..32]], cap=SHM(R) -> [win_id:u32]
+pub const WM_OP_CREATE_WIN: u64 = 1; // data=[w:u32,h:u32,flags:u32,tlen:u32,title[..32]], cap=SHM(R) -> [win_id:u32, fmt:u32]
 pub const WM_OP_PRESENT: u64 = 2;    // data=[win_id:u32,x:u32,y:u32,w:u32,h:u32] -> E_OK
 pub const WM_OP_POLL_EVENT: u64 = 3; // data=[win_id:u32] -> [kind:u32, a:i32, b:i32, c:u32, d:u32]
 pub const WM_OP_CLOSE_WIN: u64 = 4;  // data=[win_id:u32] -> E_OK
 pub const WM_OP_LAUNCH_APP: u64 = 5; // data=[path...] -> E_OK
+// Horizon 0.3.0 Window Manager extensions
+pub const WM_OP_SET_WIN_SHM: u64 = 6;   // data=[win_id:u32,w:u32,h:u32], cap=SHM(R) -> E_OK
+pub const WM_OP_HEARTBEAT: u64 = 7;     // data=[win_id:u32] -> E_OK (ANR keepalive)
+pub const WM_OP_NOTIFY: u64 = 8;        // data=[level:u32,tlen:u32,blen:u32,title+body[..36]] -> E_OK
+pub const WM_OP_CLIPBOARD_SET: u64 = 9; // data=[len:u32,inline...], optional cap=SHM(R) -> E_OK
+pub const WM_OP_CLIPBOARD_GET: u64 = 10;// data=[max_len:u32], optional cap=SHM(RW) -> [len:u32,inline...]
+pub const WM_OP_GET_THEME: u64 = 11;    // -> [dark_mode:u32, fb_w:u32, fb_h:u32]
+pub const WM_OP_SET_THEME: u64 = 12;    // data=[dark_mode:u32] -> E_OK
+pub const WM_OP_GET_FONT_SHM: u64 = 13; // -> rep.cap=RO SHM, data=[size_bytes:u32]
+pub const WM_OP_SCREEN_CAPTURE: u64 = 14;// data=[req_w:u32,req_h:u32], cap=SHM(RW) -> [out_w:u32,out_h:u32,bytes:u32]
+pub const WM_OP_WIN_ACTION: u64 = 15;   // data=[win_id:u32,action:u32] (1=min,2=max,3=focus,4=close)
+
+pub const WM_WIN_ACT_MINIMIZE: u32 = 1;
+pub const WM_WIN_ACT_MAXIMIZE: u32 = 2;
+pub const WM_WIN_ACT_FOCUS: u32 = 3;
+pub const WM_WIN_ACT_CLOSE: u32 = 4;
 
 pub const WM_EVT_NONE: u32 = 0;
-pub const WM_EVT_KEY: u32 = 1;        // a=ascii_or_keycode, b=pressed(1)/released(0), c=evdev_code, d=mods
-pub const WM_EVT_MOUSE_DOWN: u32 = 2; // a=local_x, b=local_y, c=button
-pub const WM_EVT_MOUSE_UP: u32 = 3;   // a=local_x, b=local_y, c=button
-pub const WM_EVT_MOUSE_MOVE: u32 = 4; // a=local_x, b=local_y
-pub const WM_EVT_CLOSE_REQ: u32 = 5;  // user clicked window close button
+pub const WM_EVT_KEY: u32 = 1;           // a=ascii_or_keycode, b=pressed(1)/released(0), c=evdev_code, d=mods
+pub const WM_EVT_MOUSE_DOWN: u32 = 2;    // a=local_x, b=local_y, c=button
+pub const WM_EVT_MOUSE_UP: u32 = 3;      // a=local_x, b=local_y, c=button
+pub const WM_EVT_MOUSE_MOVE: u32 = 4;    // a=local_x, b=local_y
+pub const WM_EVT_CLOSE_REQ: u32 = 5;     // user clicked window close button
+pub const WM_EVT_RESIZE: u32 = 6;        // a=new_client_w, b=new_client_h
+pub const WM_EVT_THEME_CHANGED: u32 = 7; // a=dark_mode(1/0)
+pub const WM_EVT_FOCUS: u32 = 8;         // a=focused(1/0)
+pub const WM_EVT_MOUSE_WHEEL: u32 = 9;   // a=delta_y (+1 up / -1 down), b=local_y, c=local_x
+
+pub const WM_KEY_MOD_SHIFT: u32 = 1 << 0;
+pub const WM_KEY_MOD_CTRL: u32 = 1 << 1;
+pub const WM_KEY_MOD_ALT: u32 = 1 << 2;
+pub const WM_KEY_MOD_SUPER: u32 = 1 << 3;
+
+pub const WM_KEY_UP: i32 = 0x100;
+pub const WM_KEY_DOWN: i32 = 0x101;
+pub const WM_KEY_LEFT: i32 = 0x102;
+pub const WM_KEY_RIGHT: i32 = 0x103;
+pub const WM_KEY_HOME: i32 = 0x104;
+pub const WM_KEY_END: i32 = 0x105;
+pub const WM_KEY_PGUP: i32 = 0x106;
+pub const WM_KEY_PGDN: i32 = 0x107;
+pub const WM_KEY_DELETE: i32 = 0x108;
+
+/// Horizon 0.3.0 Package Manager service (`"veltrix.pkg"`, format VPK1).
+pub const PKG_SVC_NAME: &str = "veltrix.pkg";
+pub const VPK_MAGIC: [u8; 4] = *b"VPK1";
+pub const VPK_OP_LIST: u64 = 1;
+pub const VPK_OP_INSTALL_SHM: u64 = 2;
+pub const VPK_OP_UNINSTALL: u64 = 3;
+pub const VPK_OP_ROLLBACK: u64 = 4;
+pub const VPK_OP_LAUNCH: u64 = 5;
+pub const VPK_OP_INFO: u64 = 6;
+pub const VPK_OP_VERIFY: u64 = 7;
+
+/// Horizon 0.3.0 Native Media SDK & VirtIO-Sound kernel metadata.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct AudioInfo {
+    pub present: u32,
+    pub device_id: u32,
+    pub sample_rate: u32,
+    pub channels: u16,
+    pub bits: u16,
+    pub tx_bytes: u64,
+    pub rx_bytes: u64,
+    pub active: u32,
+    pub _pad: u32,
+}
+
+impl AudioInfo {
+    pub const fn empty() -> Self {
+        Self {
+            present: 0,
+            device_id: 0,
+            sample_rate: 48_000,
+            channels: 2,
+            bits: 16,
+            tx_bytes: 0,
+            rx_bytes: 0,
+            active: 0,
+            _pad: 0,
+        }
+    }
+}
+
+pub const AUDIO_CTL_PREPARE: u64 = 1;
+pub const AUDIO_CTL_START_TX: u64 = 2;
+pub const AUDIO_CTL_STOP_TX: u64 = 3;
+pub const AUDIO_CTL_START_RX: u64 = 4;
+pub const AUDIO_CTL_STOP_RX: u64 = 5;
+
+pub const MEDIA_SVC_NAME: &str = "veltrix.media";
+pub const MEDIA_OP_CAPS: u64 = 1;
+pub const MEDIA_OP_AUDIO_PERM: u64 = 2;
+pub const MEDIA_OP_PLAY_TONE: u64 = 3;
+pub const MEDIA_OP_PLAY_PCM_SHM: u64 = 4;
+pub const MEDIA_OP_CAP_START: u64 = 5;
+pub const MEDIA_OP_CAP_STOP: u64 = 6;
+pub const MEDIA_OP_CAPTURE_SCREEN: u64 = 7;
+pub const MEDIA_OP_FRAME_SUBMIT: u64 = 8;
+pub const MEDIA_OP_FRAME_POLL: u64 = 9;
+pub const MEDIA_OP_MIC_TEST: u64 = 10;
+pub const MEDIA_OP_AUDIO_STATUS: u64 = 11;
+pub const MEDIA_OP_NET_FRAME_SEND: u64 = 12;
+pub const MEDIA_OP_NET_FRAME_RECV: u64 = 13;
+
+/// Horizon 0.3.0 AURUM IV Native EL0 service (`"veltrix.aurum"`).
+pub const AURUM_SVC_NAME: &str = "veltrix.aurum";
+pub const AURUM_SHM_MAX: usize = 32768;
+pub const AURUM_OP_STATUS: u64 = 1;
+pub const AURUM_OP_VERIFY_BINDING: u64 = 2;
+pub const AURUM_OP_EXPORT_DATA: u64 = 3;
+pub const AURUM_OP_BOOK_STATUS: u64 = 4;
+pub const AURUM_OP_CHAT_SEND: u64 = 5;
+pub const AURUM_OP_CHAT_LIST: u64 = 6;
+pub const AURUM_OP_LETTER_SEND: u64 = 7;
+pub const AURUM_OP_LETTER_LIST: u64 = 8;
+pub const AURUM_OP_MEMORY_ADD: u64 = 9;
+pub const AURUM_OP_MEMORY_LIST: u64 = 10;
+pub const AURUM_OP_OLM_PREKEY: u64 = 11;
+pub const AURUM_OP_OLM_RECV: u64 = 12;
+pub const AURUM_OP_BOOK_COMPILE: u64 = 13;
+pub const AURUM_OP_CLAIM_OWNER: u64 = 14;
+pub const AURUM_OP_AUTHORIZE_PID: u64 = 15;
+pub const AURUM_OP_INIT_ID: u64 = 16;
+pub const AURUM_OP_BIND: u64 = 17;
+pub const AURUM_OP_UNBIND: u64 = 18;
+pub const AURUM_OP_DOMAIN_ALIAS: u64 = 19;
+pub const AURUM_OP_SEAL_MSG: u64 = 20;
+pub const AURUM_OP_OPEN_MSG: u64 = 21;
+pub const AURUM_OP_NET_SEND: u64 = 22;
+pub const AURUM_OP_NET_RECV: u64 = 23;
+pub const AURUM_OP_FED_SEND: u64 = 24;
+pub const AURUM_OP_FED_POLL: u64 = 25;
+pub const AURUM_OP_DIAGNOSTICS: u64 = 26;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct AurumStatus {
+    pub initialized: u32,
+    pub bound: u32,
+    pub msg_count: u32,
+    pub letter_count: u32,
+    pub memory_count: u32,
+    pub auth_denies: u32,
+    pub vault_persisted: u32,
+    pub olm_ratchet_tx: u32,
+    pub olm_ratchet_rx: u32,
+    pub olm_otk_count: u32,
+    pub retired_domains: u32,
+    pub production_clearance: u32,
+}
+
+impl AurumStatus {
+    pub const SIZE: usize = core::mem::size_of::<Self>();
+    pub const fn empty() -> Self {
+        Self {
+            initialized: 0,
+            bound: 0,
+            msg_count: 0,
+            letter_count: 0,
+            memory_count: 0,
+            auth_denies: 0,
+            vault_persisted: 0,
+            olm_ratchet_tx: 0,
+            olm_ratchet_rx: 0,
+            olm_otk_count: 0,
+            retired_domains: 0,
+            production_clearance: 0,
+        }
+    }
+}
 
 // ---- VTX Genesis 0.0.1 native EL0 service protocol (userspace service "veltrix.vtx") ----
 // Strictly isolated test quota exchange & double-entry integer ledger (live_market_enabled = 0).
@@ -1014,6 +1272,9 @@ pub const VTX_OP_BURN: u64 = 13;
 pub const VTX_OP_VERIFY: u64 = 14;
 pub const VTX_OP_AUDIT_GET: u64 = 15;
 pub const VTX_OP_ASSET_INFO: u64 = 16;
+pub const VTX_OP_METER_SYNC: u64 = 17;
+pub const VTX_OP_BUDGET_SET: u64 = 18;
+pub const VTX_OP_RESOURCE_LOG: u64 = 19;
 
 /// VTX error codes (negative i64, distinct from generic kernel errnos via -100..-127).
 pub const VTX_ERR_UNAUTH: i64 = -101;
@@ -1051,6 +1312,13 @@ pub fn vfs_path_is_vtx_private(path: &[u8]) -> bool {
     path == b"/data/vtx"
         || path == b"/data/vtx/"
         || (path.len() >= 10 && &path[0..10] == b"/data/vtx/")
+}
+
+/// True when `path` targets the AURUM IV private storage namespace (`/data/aurum` or `/data/aurum/...`).
+pub fn vfs_path_is_aurum_private(path: &[u8]) -> bool {
+    path == b"/data/aurum"
+        || path == b"/data/aurum/"
+        || (path.len() >= 12 && &path[0..12] == b"/data/aurum/")
 }
 
 /// Live status summary returned inline by `VTX_OP_STATUS` (48 bytes, fits in `IpcMsg.data`).

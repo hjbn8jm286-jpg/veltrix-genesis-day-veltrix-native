@@ -1,7 +1,8 @@
 #![cfg_attr(not(test), no_std)]
 
-//! Strict ELF64 AArch64 executable parser & validator (Life 0.0.3).
-//! Zero heap allocation; validates all offsets, alignment, W^X, and user VA bounds.
+//! Strict ELF64 AArch64 executable parser & validator (Life 0.0.3 + Horizon 0.3.0).
+//! Supports both contiguous slice parsing and scattered 4 KiB page parsing without
+//! requiring contiguous PMM allocations for large ELF64 binaries.
 
 pub const ELF_MAGIC: [u8; 4] = [0x7f, b'E', b'L', b'F'];
 pub const ELFCLASS64: u8 = 2;
@@ -86,6 +87,67 @@ impl ParsedElf {
     }
 }
 
+/// Abstract byte reader over contiguous memory or scattered 4 KiB physical pages.
+pub trait ElfSource {
+    fn total_len(&self) -> usize;
+    fn read_bytes(&self, offset: usize, dst: &mut [u8]) -> bool;
+}
+
+impl ElfSource for [u8] {
+    fn total_len(&self) -> usize {
+        self.len()
+    }
+    fn read_bytes(&self, offset: usize, dst: &mut [u8]) -> bool {
+        let Some(end) = offset.checked_add(dst.len()) else {
+            return false;
+        };
+        if end > self.len() {
+            return false;
+        }
+        dst.copy_from_slice(&self[offset..end]);
+        true
+    }
+}
+
+/// Scattered 4 KiB physical-page source (used to load ELF64 directly from V-SHM pages).
+pub struct PageListSource<'a> {
+    pub pages: &'a [usize],
+    pub len: usize,
+}
+
+impl<'a> ElfSource for PageListSource<'a> {
+    fn total_len(&self) -> usize {
+        self.len
+    }
+    fn read_bytes(&self, offset: usize, dst: &mut [u8]) -> bool {
+        let Some(end) = offset.checked_add(dst.len()) else {
+            return false;
+        };
+        if end > self.len {
+            return false;
+        }
+        let mut copied = 0usize;
+        while copied < dst.len() {
+            let cur = offset + copied;
+            let pidx = cur >> 12;
+            let poff = cur & 0xfff;
+            if pidx >= self.pages.len() || self.pages[pidx] == 0 {
+                return false;
+            }
+            let chunk = (dst.len() - copied).min(4096 - poff);
+            unsafe {
+                core::ptr::copy_nonoverlapping(
+                    (self.pages[pidx] + poff) as *const u8,
+                    dst.as_mut_ptr().add(copied),
+                    chunk,
+                );
+            }
+            copied += chunk;
+        }
+        true
+    }
+}
+
 pub fn is_valid_user_range(start: u64, end: u64) -> bool {
     if end <= start {
         return false;
@@ -120,32 +182,41 @@ fn read_u64(buf: &[u8], off: usize) -> u64 {
 }
 
 pub fn parse_elf64(bytes: &[u8]) -> Result<ParsedElf, ElfError> {
-    if bytes.len() < 64 {
+    parse_elf64_source(bytes)
+}
+
+pub fn parse_elf64_source<S: ElfSource + ?Sized>(src: &S) -> Result<ParsedElf, ElfError> {
+    let total_len = src.total_len();
+    if total_len < 64 {
         return Err(ElfError::TooSmall);
     }
-    if bytes[0..4] != ELF_MAGIC {
+    let mut ehdr = [0u8; 64];
+    if !src.read_bytes(0, &mut ehdr) {
+        return Err(ElfError::TooSmall);
+    }
+    if ehdr[0..4] != ELF_MAGIC {
         return Err(ElfError::BadMagic);
     }
-    if bytes[4] != ELFCLASS64 {
+    if ehdr[4] != ELFCLASS64 {
         return Err(ElfError::UnsupportedClass);
     }
-    if bytes[5] != ELFDATA2LSB {
+    if ehdr[5] != ELFDATA2LSB {
         return Err(ElfError::UnsupportedEndian);
     }
-    let e_type = read_u16(bytes, 16);
+    let e_type = read_u16(&ehdr, 16);
     if e_type != ET_EXEC {
         return Err(ElfError::UnsupportedType);
     }
-    let e_machine = read_u16(bytes, 18);
+    let e_machine = read_u16(&ehdr, 18);
     if e_machine != EM_AARCH64 {
         return Err(ElfError::UnsupportedMachine);
     }
-    let e_entry = read_u64(bytes, 24);
-    let e_phoff = read_u64(bytes, 32) as usize;
-    let e_phentsize = read_u16(bytes, 54) as usize;
-    let e_phnum = read_u16(bytes, 56) as usize;
+    let e_entry = read_u64(&ehdr, 24);
+    let e_phoff = read_u64(&ehdr, 32) as usize;
+    let e_phentsize = read_u16(&ehdr, 54) as usize;
+    let e_phnum = read_u16(&ehdr, 56) as usize;
 
-    if e_phentsize < 56 || e_phnum == 0 {
+    if e_phentsize < 56 || e_phnum == 0 || e_phnum > 64 {
         return Err(ElfError::BadProgramHeaderTable);
     }
     let ph_end = e_phoff
@@ -155,7 +226,7 @@ pub fn parse_elf64(bytes: &[u8]) -> Result<ParsedElf, ElfError> {
                 .ok_or(ElfError::BadProgramHeaderTable)?,
         )
         .ok_or(ElfError::BadProgramHeaderTable)?;
-    if ph_end > bytes.len() {
+    if ph_end > total_len {
         return Err(ElfError::BadProgramHeaderTable);
     }
 
@@ -163,18 +234,22 @@ pub fn parse_elf64(bytes: &[u8]) -> Result<ParsedElf, ElfError> {
     let mut page_ranges = [(0u64, 0u64); MAX_LOAD_SEGMENTS];
     let mut num_segments = 0usize;
     let mut entry_valid = false;
+    let mut phdr = [0u8; 56];
 
     for i in 0..e_phnum {
         let off = e_phoff + i * e_phentsize;
-        let p_type = read_u32(bytes, off);
+        if !src.read_bytes(off, &mut phdr) {
+            return Err(ElfError::BadProgramHeaderTable);
+        }
+        let p_type = read_u32(&phdr, 0);
         if p_type != PT_LOAD {
             continue;
         }
-        let p_flags = read_u32(bytes, off + 4);
-        let p_offset = read_u64(bytes, off + 8);
-        let p_vaddr = read_u64(bytes, off + 16);
-        let p_filesz = read_u64(bytes, off + 32);
-        let p_memsz = read_u64(bytes, off + 40);
+        let p_flags = read_u32(&phdr, 4);
+        let p_offset = read_u64(&phdr, 8);
+        let p_vaddr = read_u64(&phdr, 16);
+        let p_filesz = read_u64(&phdr, 32);
+        let p_memsz = read_u64(&phdr, 40);
 
         if p_memsz == 0 {
             continue;
@@ -185,7 +260,7 @@ pub fn parse_elf64(bytes: &[u8]) -> Result<ParsedElf, ElfError> {
         let file_end = p_offset
             .checked_add(p_filesz)
             .ok_or(ElfError::SegmentOutOfBounds)?;
-        if file_end as usize > bytes.len() {
+        if file_end > total_len as u64 {
             return Err(ElfError::SegmentOutOfBounds);
         }
         let va_start = p_vaddr & !0xfff;
@@ -254,20 +329,19 @@ mod tests {
         buf[18..20].copy_from_slice(&EM_AARCH64.to_le_bytes());
         buf[20..24].copy_from_slice(&1u32.to_le_bytes());
         buf[24..32].copy_from_slice(&entry.to_le_bytes());
-        buf[32..40].copy_from_slice(&64u64.to_le_bytes()); // e_phoff
-        buf[52..54].copy_from_slice(&64u16.to_le_bytes()); // e_ehsize
-        buf[54..56].copy_from_slice(&56u16.to_le_bytes()); // e_phentsize
-        buf[56..58].copy_from_slice(&1u16.to_le_bytes()); // e_phnum
+        buf[32..40].copy_from_slice(&64u64.to_le_bytes());
+        buf[52..54].copy_from_slice(&64u16.to_le_bytes());
+        buf[54..56].copy_from_slice(&56u16.to_le_bytes());
+        buf[56..58].copy_from_slice(&1u16.to_le_bytes());
 
-        // Program header at offset 64
         buf[64..68].copy_from_slice(&PT_LOAD.to_le_bytes());
         buf[68..72].copy_from_slice(&flags.to_le_bytes());
-        buf[72..80].copy_from_slice(&128u64.to_le_bytes()); // p_offset
-        buf[80..88].copy_from_slice(&vaddr.to_le_bytes()); // p_vaddr
-        buf[88..96].copy_from_slice(&vaddr.to_le_bytes()); // p_paddr
-        buf[96..104].copy_from_slice(&16u64.to_le_bytes()); // p_filesz
-        buf[104..112].copy_from_slice(&16u64.to_le_bytes()); // p_memsz
-        buf[112..120].copy_from_slice(&4096u64.to_le_bytes()); // p_align
+        buf[72..80].copy_from_slice(&128u64.to_le_bytes());
+        buf[80..88].copy_from_slice(&vaddr.to_le_bytes());
+        buf[88..96].copy_from_slice(&vaddr.to_le_bytes());
+        buf[96..104].copy_from_slice(&16u64.to_le_bytes());
+        buf[104..112].copy_from_slice(&16u64.to_le_bytes());
+        buf[112..120].copy_from_slice(&4096u64.to_le_bytes());
         buf
     }
 
@@ -309,19 +383,19 @@ mod tests {
     #[test]
     fn rejects_wrong_arch_x86_64() {
         let mut img = build_minimal_elf(0x0040_0000, 0x0040_0000, PF_R | PF_X);
-        img[18..20].copy_from_slice(&62u16.to_le_bytes()); // EM_X86_64
+        img[18..20].copy_from_slice(&62u16.to_le_bytes());
         assert_eq!(parse_elf64(&img).unwrap_err(), ElfError::UnsupportedMachine);
     }
 
     #[test]
     fn rejects_truncated_segment_and_filesz_gt_memsz() {
         let mut img = build_minimal_elf(0x0040_0000, 0x0040_0000, PF_R | PF_X);
-        img[96..104].copy_from_slice(&4096u64.to_le_bytes()); // p_filesz > file len
+        img[96..104].copy_from_slice(&4096u64.to_le_bytes());
         img[104..112].copy_from_slice(&4096u64.to_le_bytes());
         assert_eq!(parse_elf64(&img).unwrap_err(), ElfError::SegmentOutOfBounds);
 
         let mut img2 = build_minimal_elf(0x0040_0000, 0x0040_0000, PF_R | PF_X);
-        img2[96..104].copy_from_slice(&32u64.to_le_bytes()); // filesz > memsz
+        img2[96..104].copy_from_slice(&32u64.to_le_bytes());
         img2[104..112].copy_from_slice(&16u64.to_le_bytes());
         assert_eq!(parse_elf64(&img2).unwrap_err(), ElfError::SegmentFileszGtMemsz);
     }
@@ -340,9 +414,8 @@ mod tests {
         buf[32..40].copy_from_slice(&64u64.to_le_bytes());
         buf[52..54].copy_from_slice(&64u16.to_le_bytes());
         buf[54..56].copy_from_slice(&56u16.to_le_bytes());
-        buf[56..58].copy_from_slice(&2u16.to_le_bytes()); // 2 PT_LOAD segments
+        buf[56..58].copy_from_slice(&2u16.to_le_bytes());
 
-        // Segment 0: RX at 0x0040_0000
         buf[64..68].copy_from_slice(&PT_LOAD.to_le_bytes());
         buf[68..72].copy_from_slice(&(PF_R | PF_X).to_le_bytes());
         buf[72..80].copy_from_slice(&200u64.to_le_bytes());
@@ -350,7 +423,6 @@ mod tests {
         buf[96..104].copy_from_slice(&16u64.to_le_bytes());
         buf[104..112].copy_from_slice(&16u64.to_le_bytes());
 
-        // Segment 1: RW overlapping same 4K page at 0x0040_0100
         let off = 64 + 56;
         buf[off..off + 4].copy_from_slice(&PT_LOAD.to_le_bytes());
         buf[off + 4..off + 8].copy_from_slice(&(PF_R | PF_W).to_le_bytes());
@@ -374,7 +446,7 @@ mod tests {
     #[test]
     fn rejects_filesz_gt_memsz() {
         let mut img = build_minimal_elf(0x0040_0000, 0x0040_0000, PF_R | PF_X);
-        img[96..104].copy_from_slice(&32u64.to_le_bytes()); // filesz=32 > memsz=16
+        img[96..104].copy_from_slice(&32u64.to_le_bytes());
         assert_eq!(
             parse_elf64(&img).unwrap_err(),
             ElfError::SegmentFileszGtMemsz
@@ -399,7 +471,6 @@ mod tests {
                 0 => (next_rng(&mut state) as usize) % 256,
                 _ => 256,
             };
-            // Mutate 1..8 random bytes
             let mutations = 1 + ((next_rng(&mut state) as usize) % 8);
             for _ in 0..mutations {
                 let idx = (next_rng(&mut state) as usize) % 256;
@@ -408,7 +479,6 @@ mod tests {
             }
             if let Ok(parsed) = parse_elf64(&buf[..len]) {
                 accepted += 1;
-                // Every accepted ELF MUST strictly obey W^X, non-overlap, user VA bounds, and entry inside RX seg!
                 assert!(parsed.num_segments >= 1 && parsed.num_segments <= MAX_LOAD_SEGMENTS);
                 let mut entry_ok = false;
                 let segs = parsed.segments();
@@ -431,7 +501,6 @@ mod tests {
                 assert!(entry_ok, "entry outside executable segment");
             }
         }
-        // Sanity: fuzzer exercised both valid & rejected inputs without any panic
         assert!(accepted > 0);
     }
 }

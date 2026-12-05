@@ -339,11 +339,13 @@ impl VirtioNetDev {
         if !self.present || frame.len() < 14 || frame.len() > MAX_FRAME_LEN {
             return Err(());
         }
+        veltrix_exception::preempt_disable();
         if self
             .busy
             .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
             .is_err()
         {
+            veltrix_exception::preempt_enable();
             return Err(());
         }
 
@@ -380,6 +382,7 @@ impl VirtioNetDev {
             spins = spins.wrapping_add(1);
             if spins > 5_000_000 {
                 self.busy.store(false, Ordering::Release);
+                veltrix_exception::preempt_enable();
                 return Err(());
             }
             core::hint::spin_loop();
@@ -394,6 +397,7 @@ impl VirtioNetDev {
         NET_TX_PACKETS.fetch_add(1, Ordering::Relaxed);
         NET_TX_BYTES.fetch_add(frame.len() as u64, Ordering::Relaxed);
         self.busy.store(false, Ordering::Release);
+        veltrix_exception::preempt_enable();
         Ok(frame.len())
     }
 
@@ -443,6 +447,7 @@ impl VirtioNetDev {
         if !self.present || self.rx_desc_pa == 0 || self.tx_desc_pa == 0 {
             return false;
         }
+        veltrix_exception::preempt_disable();
         // Take exclusive ownership of device registers (force-claim if TX hung)
         let _ = self.busy.swap(true, Ordering::Acquire);
         let ver = self.version;
@@ -484,6 +489,7 @@ impl VirtioNetDev {
             if (self.r32(REG_STATUS) & STATUS_FEATURES_OK) == 0 {
                 self.w32(REG_STATUS, 0);
                 self.busy.store(false, Ordering::Release);
+                veltrix_exception::preempt_enable();
                 return false;
             }
         }
@@ -549,6 +555,7 @@ impl VirtioNetDev {
 
         NET_RESETS.fetch_add(1, Ordering::Relaxed);
         self.busy.store(false, Ordering::Release);
+        veltrix_exception::preempt_enable();
         true
     }
 }

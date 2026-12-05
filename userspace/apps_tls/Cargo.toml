@@ -11,8 +11,10 @@ libveltrix-tls = { path = "../libveltrix_tls" }
 libveltrix-fed = { path = "../libveltrix_fed" }
 veltrix-tls = { path = "../../crates/tls" }
 veltrix-federation-sdk = { path = "../../crates/federation-sdk" }
+vos-olm = { path = "../../crates/vos_olm" }
 base64ct = { version = "1.8.3", default-features = false, features = ["alloc"] }
 ed25519-dalek = { version = "3.0.0", default-features = false, features = ["zeroize"] }
+sha2 = { version = "0.11", default-features = false }
 signature = { version = "3.0.0", default-features = false }
 
 [[bin]]
@@ -30,4 +32,16 @@ path = "src/svc_vmail_net.rs"
 [[bin]]
 name = "svc_federation"
 path = "src/svc_federation.rs"
+
+[[bin]]
+name = "svc_pkg"
+path = "src/svc_pkg.rs"
+
+[[bin]]
+name = "svc_aurum"
+path = "src/svc_aurum.rs"
+
+[[bin]]
+name = "u_aurum_gui"
+path = "src/u_aurum_gui.rs"
 

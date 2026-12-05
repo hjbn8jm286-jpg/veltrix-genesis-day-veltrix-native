@@ -1,0 +1,45 @@
+=== Task 7: VOS Federation SDK Verification (20261204-232954) ===
+[1/5] Host unit & security tests (veltrix-federation-sdk)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.07s
+     Running unittests src/lib.rs (target/aarch64-apple-darwin/debug/build/veltrix-federation-sdk/43a5277682f9808f/out/veltrix_federation_sdk-43a5277682f9808f)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/sdk_security_and_compat.rs (target/aarch64-apple-darwin/debug/build/veltrix-federation-sdk/ebb526ca56d73011/out/sdk_security_and_compat-ebb526ca56d73011)
+
+running 9 tests
+test canonical_json_matches_python_sort_keys_compact ... ok
+test identity_challenge_and_treaty_handshake_signing_strings ... ok
+test security_boundaries_ssrf_plaintext_and_governance_invariants ... ok
+test pulse_envelope_digest_and_fast_size_limit ... ok
+test federation_envelope_validation_digest_and_tamper_rejection ... ok
+test descriptor_signature_and_non_transitive_trust_anchors ... ok
+test vmail_vcp_bridge_honestly_reports_security_mode_and_eval_matrix ... ok
+test rfc9180_base_x25519_chacha20poly1305_kat_and_adversarial_negatives ... ok
+test native_hpke_seal_open_aad_binding_and_fail_closed_entropy ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+   Doc-tests veltrix_federation_sdk
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+[2/5] Bare-metal #![no_std] cross-checks (aarch64-unknown-none)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.06s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.09s
+[3/5] Building external SDK ELF64 app (sdk_federation_check)
+    Finished `release` profile [optimized] target(s) in 0.10s
+[veltrix-sdk] built /Users/dangzihao/Veltrix-Horizon/Veltrix-Native/target/sdk-apps/sdk_federation_check.elf (123320 bytes)
+sdk_federation_check.elf bytes=123320
+PASS elf64_wx_and_size size=123320 phnum=3
+[4/5] Read-only VCP wire cross-compatibility against veltrix-federation
+PASS python_vcp_cross_compat (identity + vault + pulse + treaty verified read-only)
+[5/5] Building distribution & executing sdk_federation_check inside real QEMU AArch64 EL0
+PASS qemu_el0_with_rng (with_rng=True)
+PASS qemu_el0_no_rng_failclosed (with_rng=False)
+FEDERATION_SDK_ALL_PASS

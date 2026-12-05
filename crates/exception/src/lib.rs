@@ -3,7 +3,7 @@
 //! ARM64 exception vectors (Pulse 0.0.2 + Life 0.0.3 full GPR+SIMD TrapFrame, EL0/EL1 & hooks).
 
 use core::arch::{asm, global_asm};
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use veltrix_uart;
 
 pub static SYNC_COUNT: AtomicU64 = AtomicU64::new(0);
@@ -15,6 +15,23 @@ pub static USER_FAULT_COUNT: AtomicU64 = AtomicU64::new(0);
 pub static LAST_ESR: AtomicU64 = AtomicU64::new(0);
 pub static LAST_FAR: AtomicU64 = AtomicU64::new(0);
 pub static LAST_ELR: AtomicU64 = AtomicU64::new(0);
+pub static PREEMPT_DISABLE: AtomicU32 = AtomicU32::new(0);
+
+#[inline(always)]
+pub fn preempt_disable() {
+    PREEMPT_DISABLE.fetch_add(1, Ordering::AcqRel);
+}
+
+#[inline(always)]
+pub fn preempt_enable() {
+    let prev = PREEMPT_DISABLE.fetch_sub(1, Ordering::AcqRel);
+    debug_assert!(prev > 0);
+}
+
+#[inline(always)]
+pub fn preempt_disabled() -> bool {
+    PREEMPT_DISABLE.load(Ordering::Acquire) > 0
+}
 
 static mut IRQ_HANDLER: Option<fn(u32)> = None;
 static mut POST_IRQ_HOOK: Option<fn()> = None;
@@ -352,7 +369,12 @@ pub extern "C" fn exception_dispatch(frame: *mut TrapFrame) {
             if ec == 0x15 {
                 SYSCALL_COUNT.fetch_add(1, Ordering::Relaxed);
                 if let Some(h) = unsafe { SYSCALL_HANDLER } {
+                    // Unmask IRQs during EL1 syscall execution so long syscalls (block I/O,
+                    // ELF load, RNG) remain preemptible and never deadlock on driver locks;
+                    // mask again before returning to veltrix_trap_return/eret.
+                    unsafe { enable_irq(); }
                     h(f);
+                    unsafe { disable_irq(); }
                 } else {
                     f.x[0] = (-1i64) as u64;
                 }
