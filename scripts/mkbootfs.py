@@ -135,6 +135,7 @@ def build_bootfs(root: Path, out_img: Path) -> None:
         "u_pid_outsider",
         "svc_vtx",
         "u_vtx_test",
+        "u_vtx_mercatus",
         "u_vtx_worker",
         "v_desktop",
         "u_vmail_gui",

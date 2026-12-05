@@ -18,12 +18,23 @@
 
 pub mod codec;
 pub mod ledger;
+pub mod mercatus;
+pub mod passport;
 #[cfg(feature = "std")]
 pub mod store;
 
 pub use codec::{
     decode_snapshot_into, decode_wal_stream_into, encode_snapshot, encode_wal_frame,
     WalOpRecord, WalRecoveryStats, SNAP_MAGIC, WAL_MAGIC,
+};
+pub use mercatus::{
+    AgentLifecycleState, BotExecEnv, FundingMode, HireMode, LicenseGrantKind, MercatusEngine,
+    UsageMetrics, UsageSource, BOT_CAP_AUDIT_VERIFY, BOT_CAP_CODE_EXEC, BOT_CAP_LOCAL_MODEL,
+    BOT_CAP_MEETING_PARTICIPANT, BOT_CAP_PLUGIN_BIND, BOT_CAP_REASONING, BOT_CAP_TOOL_USE,
+};
+pub use passport::{
+    PPERM_BUDGET_DEBIT, PPERM_FORBIDDEN_AURUM_PRIVATE, PPERM_FORBIDDEN_HIRE_OTHER_BOT,
+    PPERM_MEETING_JOIN, PPERM_MEETING_SPEAK, PPERM_PLUGIN_TOOLS, PPERM_TASK_EXECUTE,
 };
 pub use ledger::{
     Account, AccountRole, AssetDef, AuditOp, AuditOutcome, AuditRecord, AuditVerifyReport,
@@ -39,7 +50,9 @@ use veltrix_abi::{
     VTX_ASSET_FLAG_ISOLATED_TEST, VTX_ASSET_FLAG_REAL_FUNDS, VTX_ASSET_FLAG_THIRD_PARTY_SUB,
     VTX_ENV_ISOLATED_TEST, VTX_ERR_AUDIT_BROKEN, VTX_ERR_CAPACITY, VTX_ERR_CONSERVATION,
     VTX_ERR_EXISTS, VTX_ERR_FORBIDDEN_ASSET, VTX_ERR_IDEM_CONFLICT, VTX_ERR_INSUFFICIENT,
-    VTX_ERR_INVALID, VTX_ERR_NOT_FOUND, VTX_ERR_OVERFLOW, VTX_ERR_STORAGE, VTX_ERR_SUPPLY_CAP,
+    VTX_ERR_BUDGET_EXHAUSTED, VTX_ERR_INVALID, VTX_ERR_MARKET_DISABLED, VTX_ERR_NOT_FOUND,
+    VTX_ERR_OVERFLOW, VTX_ERR_PASSPORT_INVALID, VTX_ERR_PASSPORT_REVOKED, VTX_ERR_PRIV_ESCALATION,
+    VTX_ERR_PROMPT_ONLY_BOT, VTX_ERR_RATE_LIMITED, VTX_ERR_STORAGE, VTX_ERR_SUPPLY_CAP,
     VTX_ERR_SUSPENDED, VTX_ERR_UNAUTH, VTX_MAX_CODE_LEN, VTX_MAX_SYMBOL_LEN, VTX_MAX_UNIT_LEN,
     VTX_VERSION_STR,
 };
@@ -100,6 +113,13 @@ pub enum VtxError {
     CapacityExceeded,
     AccountSuspended,
     StorageCorrupt,
+    RateLimited,
+    MarketDisabled,
+    BudgetExhausted,
+    PassportInvalid,
+    PassportRevoked,
+    PromptOnlyBot,
+    PrivilegeEscalation,
 }
 
 impl VtxError {
@@ -119,6 +139,13 @@ impl VtxError {
             Self::CapacityExceeded => VTX_ERR_CAPACITY,
             Self::AccountSuspended => VTX_ERR_SUSPENDED,
             Self::StorageCorrupt => VTX_ERR_STORAGE,
+            Self::RateLimited => VTX_ERR_RATE_LIMITED,
+            Self::MarketDisabled => VTX_ERR_MARKET_DISABLED,
+            Self::BudgetExhausted => VTX_ERR_BUDGET_EXHAUSTED,
+            Self::PassportInvalid => VTX_ERR_PASSPORT_INVALID,
+            Self::PassportRevoked => VTX_ERR_PASSPORT_REVOKED,
+            Self::PromptOnlyBot => VTX_ERR_PROMPT_ONLY_BOT,
+            Self::PrivilegeEscalation => VTX_ERR_PRIV_ESCALATION,
         }
     }
 
@@ -138,6 +165,13 @@ impl VtxError {
             Self::CapacityExceeded => "capacity_exceeded",
             Self::AccountSuspended => "account_suspended",
             Self::StorageCorrupt => "storage_corrupt",
+            Self::RateLimited => "rate_limited",
+            Self::MarketDisabled => "market_disabled",
+            Self::BudgetExhausted => "budget_exhausted",
+            Self::PassportInvalid => "passport_invalid",
+            Self::PassportRevoked => "passport_revoked",
+            Self::PromptOnlyBot => "prompt_only_bot",
+            Self::PrivilegeEscalation => "privilege_escalation",
         }
     }
 }

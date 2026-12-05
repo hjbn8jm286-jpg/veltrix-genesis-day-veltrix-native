@@ -27,13 +27,15 @@ def main():
     work = tempfile.mkdtemp(prefix="qemu-sovereignty-soak-", dir=os.path.join(ROOT, "target"))
     h.WORK = work
     vm = h.Vm("soak", h.spawn_vm("soak", h.fresh_disk("soak"), with_sound=False))
-    report = os.path.join(ROOT, "reports", "sovereignty-soak.txt")
+    report = os.path.join(ROOT, "reports", sys.argv[1] if len(sys.argv) > 1 else "sovereignty-soak.txt")
     lines = [
         "sovereignty image stability",
-        "image=current sovereignty horizon build",
-        "final_unified_image=false",
+        "image=horizon build with /bin/u_vtx_mercatus",
+        "mercatus_in_image=true",
         "production_clearance=false",
         "live_market=0",
+        "ops_17_19=meter budget resource",
+        "ops_20_31=bot market",
     ]
     try:
         if not vm.expect("veltrix> ", 180):

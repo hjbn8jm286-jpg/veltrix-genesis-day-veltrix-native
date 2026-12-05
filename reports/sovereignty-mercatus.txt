@@ -1,0 +1,13 @@
+sovereignty mercatus guest
+image=horizon build
+binary=/bin/u_vtx_mercatus
+live_market=0
+production_clearance=false
+ops_17_19=unchanged meter budget resource
+ops_20_31=bot market engine in the guest
+prompt_only=denied
+bot=registered
+serial=[mercatus] live_market=0 prompt_only=denied bot=registered
+shell=ran /bin/u_vtx_mercatus pid=20 exit=0 faulted=0
+result=MERCATUS_GUEST_OK
+note=host mercatus_suite 3/3 on the copied engine. Mercatus tree was not edited.

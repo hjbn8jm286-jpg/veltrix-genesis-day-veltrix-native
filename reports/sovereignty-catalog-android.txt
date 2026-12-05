@@ -1,0 +1,12 @@
+catalog protocol on Android emulator
+avd=vos-catalog
+image=android-35 default arm64-v8a
+release=15
+abi=arm64-v8a
+source=scripts/catalog_check.sh
+stdout=CATALOG_OK rows=1
+exit=0
+secret_row=rejected
+scope=public catalog rule on the emulator
+not=a full Android federation SDK
+production_clearance=false

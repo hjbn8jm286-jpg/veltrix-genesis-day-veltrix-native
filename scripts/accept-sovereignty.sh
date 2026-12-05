@@ -10,4 +10,5 @@ env -u CARGO_TARGET_DIR python3 scripts/test_sovereignty_aurum.py
 env -u CARGO_TARGET_DIR python3 scripts/test_sovereignty_phase2_local.py
 env -u CARGO_TARGET_DIR python3 scripts/test_sovereignty_fed_gui.py
 env -u CARGO_TARGET_DIR python3 scripts/test_sovereignty_faults.py
+env -u CARGO_TARGET_DIR python3 scripts/test_sovereignty_mercatus.py
 echo "[accept] OK"

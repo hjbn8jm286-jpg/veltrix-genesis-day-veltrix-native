@@ -221,6 +221,10 @@ name = "u_vtx_test"
 path = "src/u_vtx_test.rs"
 
 [[bin]]
+name = "u_vtx_mercatus"
+path = "src/u_vtx_mercatus.rs"
+
+[[bin]]
 name = "u_vtx_worker"
 path = "src/u_vtx_worker.rs"
 

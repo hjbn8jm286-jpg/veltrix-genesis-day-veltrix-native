@@ -69,9 +69,11 @@ Ran after that local proof:
 
 - Live Bridge gate to UTM Ubuntu Desktop at `ubuntu@192.168.64.3` (`ubuntu-desktop`). The SSH config host `ubuntu` (`10.211.55.5`) timed out and was not used. Windows `10.211.55.3` and `macos-vm` `192.168.64.2` did not accept SSH. The gate read `/tmp/vos-bridge-accept/readable.txt`, and the guest rejected a write to the mode-444 file, `ls /root`, and `sudo -n true`. Closing the master and deleting the short-lived credential made the old credential replay return `CREDENTIAL_REJECTED`. Evidence `reports/sovereignty-bridge.txt`, SHA-256 `de7847c1af7155daf2d289c419673357ac11347711693cf8bf4883a3e2540497`. The inner endpoint is the host `DomainRegistry`; VOS has no SSH client, so this is not an in-guest socket.
 - Three separate processes, meeting `3aae9fdb7bcc`: Linux pid 39501 read the authorized file, plugin pid 39502 hashed those bytes, and Ollama `gpt-oss-20b:latest` pid 39503 returned `MODEL_ACK` from its own HTTP request. The credential was then removed. Evidence `reports/sovereignty-meeting.txt`, SHA-256 `0d4cbcf85778ced32a9f05527f40af6e2176cc509a093ca014faae1b79108925`. Budgets are test credits. `live_market=0`.
-- MERCATUS `vtx_suite` passed 6/6 in `~/Veltrix-Mercatus/Veltrix-Native`, including concurrent conservation and WAL recovery. Those opcodes were not copied. Their 17..19 collide with this branch's meter, budget, and resource operations. The dirty tree was not edited or committed.
+- MERCATUS `vtx_suite` passed 6/6 in `~/Veltrix-Mercatus/Veltrix-Native`. That dirty tree was not edited or committed. Opcodes 17..19 stay this branch's meter, budget, and resource operations. The bot-market engine was copied onto opcodes 20..31. Host `mercatus_suite` passed 3/3. The guest `/bin/u_vtx_mercatus` printed `live_market=0 prompt_only=denied bot=registered` and exited 0. Evidence `reports/sovereignty-mercatus.txt`, SHA-256 `642cd94c192843b00f6d11146eb931e9eabf824fdad62db81c69cd73d4618f42`. `live_market` stays 0.
 - Native Federation window `/bin/u_fed_gui` calls `FED_OP_DOMAIN_DISCOVER` and showed public domain `4d89d14edca7e812e69f55f6f34b5533|bridgegate`. Diagnostics start folded. `production_clearance=false`. Screenshot `reports/sovereignty-fed-gui.png`, SHA-256 `9806f9714ae3be9eefae84d861b92040802f1c8392a7390b96d8112a7bdeca18`.
-- The same public-catalog fixture passed on macOS and on the Ubuntu guest. The private id was absent. Evidence `reports/sovereignty-catalog-interop.txt`, SHA-256 `c21522fd579c9bdaef24628e34b609af4297efd156217de6f77b829c5f4a717e`. iOS, Android, and Windows SDKs were not run.
+- The same public-catalog fixture passed on macOS and on the Ubuntu guest. The private id was absent. Evidence `reports/sovereignty-catalog-interop.txt`, SHA-256 `c21522fd579c9bdaef24628e34b609af4297efd156217de6f77b829c5f4a717e`.
+- The same fixture passed on the iPhone 17e simulator (`B24CF111-B3CE-47ED-88C9-7F6E17F6D43C`) through `scripts/catalog_check.c`: `CATALOG_OK rows=1`. Evidence `reports/sovereignty-catalog-ios.txt`, SHA-256 `f7e94b5c314f2364858c912d921a56c065b564f712f3e624c0fa6580fc2983be`.
+- The same fixture passed on Android 15 emulator `vos-catalog` (`arm64-v8a`) through `scripts/catalog_check.sh`: `CATALOG_OK rows=1`. A row containing `secret` was rejected. Evidence `reports/sovereignty-catalog-android.txt`, SHA-256 `c96ab15a14baf6649fb9142995efb7d517f7b42c9b589f1e83f59a2dae500ac1`. These two runs are the catalog rule on those systems, not full federation SDKs.
 - HORIZON end-to-end regression on this image: 32 passed, 0 failed. Report `reports/horizon-e2e-20261205-210200.txt`, SHA-256 `d6ab423d0e5d930abca48836945f7ba60c6f59472e576a3df60eb93289999ca9`.
 - Framebuffer check: 1280x720 and 1920x1080 matched the request. `9999x9999` fell back to 1024x768. `reports/sovereignty-display/verified.json`, SHA-256 `7f0d15d6cd1ca891e09d69c3f89b1e3d2020c2b9786c4a5f172615fa3db5ec8a`.
 
@@ -84,9 +86,10 @@ Ran on the next image:
 
 Still not passed, and not counted as passed:
 
-- Windows `10.211.55.3` and `macos-vm` `192.168.64.2` still do not accept SSH.
-- iOS, Android, and Windows federation SDKs.
-- A two-hour run of a final unified image. The current sovereignty image answered `echo` and `domain list` for 118 samples across 7178 seconds (`reports/sovereignty-soak.txt`, SHA-256 `f0658c360a46e5f7168ba9b1eff92e9d867db7f75e130f57c510fe8c58131cb7`). QEMU host RSS started near 768 MiB and later fell to about 34 MiB while the guest kept answering. Guest memory counters were not sampled. This image does not include the uncommitted MERCATUS tree, and opcodes 17..19 still collide.
+- Windows 11 in Parallels is running and reports `10.211.55.3`, with guest tools installed. TCP/22 is closed. `prlctl exec` is refused on this edition (`available only in Parallels Desktop for Mac Pro or Business Edition`), so the catalog check did not run inside Windows.
+- `macos-vm` `192.168.64.2` still does not accept SSH. The VirtualBuddy guests were not started.
+- iOS, Android, and Windows federation SDKs. The iOS simulator and Android emulator ran the catalog rule only.
+- A finished two-hour run of the image that contains `/bin/u_vtx_mercatus`. The earlier 118-sample, 7178-second log (`reports/sovereignty-soak.txt`, SHA-256 `f0658c360a46e5f7168ba9b1eff92e9d867db7f75e130f57c510fe8c58131cb7`) is the previous image and does not include that binary. A new soak of the Mercatus image is running and is not counted until it finishes.
 - `production_clearance` stays false. Status stays `native-component`. No version tag was created.
 
 ## Reproduce

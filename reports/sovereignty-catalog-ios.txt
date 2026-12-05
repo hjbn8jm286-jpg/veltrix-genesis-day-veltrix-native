@@ -1,0 +1,10 @@
+catalog protocol on iPhone 17e simulator
+udid=B24CF111-B3CE-47ED-88C9-7F6E17F6D43C
+sdk=iphonesimulator arm64
+binary=/tmp/catalog_check_ios
+source=scripts/catalog_check.c
+stdout=CATALOG_OK rows=1
+exit=0
+scope=public catalog rule on the simulator
+not=a full iOS federation SDK
+production_clearance=false

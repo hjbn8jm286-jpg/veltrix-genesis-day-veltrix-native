@@ -1296,8 +1296,20 @@ pub const VTX_OP_ASSET_INFO: u64 = 16;
 pub const VTX_OP_METER_SYNC: u64 = 17;
 pub const VTX_OP_BUDGET_SET: u64 = 18;
 pub const VTX_OP_RESOURCE_LOG: u64 = 19;
+/// Bot market operations. These numbers stay clear of meter, budget, and resource ops 17..=19.
+pub const VTX_OP_BOT_REGISTER: u64 = 20;
+pub const VTX_OP_BOT_QUERY: u64 = 21;
+pub const VTX_OP_BOT_HIRE: u64 = 22;
+pub const VTX_OP_CONTRACT_TRANSITION: u64 = 23;
+pub const VTX_OP_BUDGET_ALLOC: u64 = 24;
+pub const VTX_OP_BUDGET_METER: u64 = 25;
+pub const VTX_OP_PASSPORT_ISSUE: u64 = 26;
+pub const VTX_OP_PASSPORT_VERIFY: u64 = 27;
+pub const VTX_OP_PASSPORT_REVOKE: u64 = 28;
+pub const VTX_OP_MARKET_SUMMARY: u64 = 29;
+pub const VTX_OP_CONTRACT_SETTLE: u64 = 30;
+pub const VTX_OP_PLUGIN_BIND: u64 = 31;
 /// No arguments. Inline little-endian reply: PID, active cores, SMP flag (3 x u32), scheduler ticks (u64).
-// Keep 20..=31 reserved for the MERCATUS bot market ABI.
 pub const VTX_OP_CALLER_CPU: u64 = 40;
 
 /// VTX error codes (negative i64, distinct from generic kernel errnos via -100..-127).
@@ -1315,6 +1327,37 @@ pub const VTX_ERR_INVALID: i64 = -111;
 pub const VTX_ERR_CAPACITY: i64 = -112;
 pub const VTX_ERR_SUSPENDED: i64 = -113;
 pub const VTX_ERR_STORAGE: i64 = -114;
+pub const VTX_ERR_RATE_LIMITED: i64 = -115;
+pub const VTX_ERR_SESSION_STALE: i64 = -116;
+pub const VTX_ERR_ARCHIVE: i64 = -117;
+pub const VTX_ERR_MARKET_DISABLED: i64 = -118;
+pub const VTX_ERR_BUDGET_EXHAUSTED: i64 = -119;
+pub const VTX_ERR_PASSPORT_INVALID: i64 = -120;
+pub const VTX_ERR_PASSPORT_REVOKED: i64 = -121;
+pub const VTX_ERR_PROMPT_ONLY_BOT: i64 = -122;
+pub const VTX_ERR_PRIV_ESCALATION: i64 = -123;
+
+pub const VTX_FUNDING_SELF: u8 = 1;
+pub const VTX_FUNDING_USER: u8 = 2;
+pub const VTX_FUNDING_BUDGETED: u8 = 3;
+pub const VTX_FUNDING_HYBRID: u8 = 4;
+
+pub const VTX_HIRE_SINGLE_MEETING: u8 = 1;
+pub const VTX_HIRE_SINGLE_TASK: u8 = 2;
+pub const VTX_HIRE_TIMED: u8 = 3;
+pub const VTX_HIRE_SUBSCRIPTION: u8 = 4;
+pub const VTX_HIRE_LONG_LICENSE: u8 = 5;
+pub const VTX_HIRE_PRIVATE_BOT: u8 = 6;
+pub const VTX_HIRE_ORG_DEDICATED: u8 = 7;
+pub const VTX_HIRE_APP_PLUGIN: u8 = 8;
+
+pub const VTX_AGENT_STATE_REGISTERED: u8 = 1;
+pub const VTX_AGENT_STATE_HIRED: u8 = 2;
+pub const VTX_AGENT_STATE_AUTHORIZED: u8 = 3;
+pub const VTX_AGENT_STATE_ACTIVE: u8 = 4;
+pub const VTX_AGENT_STATE_SUSPENDED: u8 = 5;
+pub const VTX_AGENT_STATE_COMPLETED: u8 = 6;
+pub const VTX_AGENT_STATE_TERMINATED: u8 = 7;
 
 pub const VTX_ROLE_ISSUER_ADMIN: u8 = 1;
 pub const VTX_ROLE_STANDARD: u8 = 2;
