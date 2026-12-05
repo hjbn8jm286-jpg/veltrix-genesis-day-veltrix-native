@@ -284,6 +284,7 @@ struct Scheduler {
     current_slot: usize,
     next_pid: u32,
     next_tid: u32,
+    reuse_pid: u32,
 }
 
 impl Scheduler {
@@ -296,11 +297,28 @@ impl Scheduler {
             current_slot: 0,
             next_pid: 1,
             next_tid: 1,
+            reuse_pid: 0,
         }
     }
 
     /// Allocate a non-zero PID that does not collide with any currently live/occupied process slot.
     fn alloc_pid(&mut self) -> u32 {
+        if self.reuse_pid != 0 {
+            let want = self.reuse_pid;
+            self.reuse_pid = 0;
+            let alive = self.procs.iter().any(|p| p.state == ProcessState::Alive && p.pid == want);
+            if !alive && want != 0 {
+                for p in &mut self.procs {
+                    if p.pid == want && p.state != ProcessState::Alive && p.state != ProcessState::Empty {
+                        if !p.resources_freed {
+                            p.space.destroy();
+                        }
+                        *p = Process::empty();
+                    }
+                }
+                return want;
+            }
+        }
         loop {
             let cand = self.next_pid;
             self.next_pid = self.next_pid.wrapping_add(1);
@@ -346,6 +364,28 @@ impl Scheduler {
             }
         }
     }
+}
+
+/// The next spawned process receives `pid` when no live process still holds it.
+pub fn arm_pid_reuse(pid: u32) -> i64 {
+    if pid == 0 {
+        return veltrix_abi::E_INVAL;
+    }
+    reap_dead();
+    let daif = irq_save();
+    let res = unsafe {
+        let s = &mut *addr_of_mut!(SCHED);
+        if !INITIALIZED.load(Ordering::Acquire) {
+            veltrix_abi::E_NOSYS
+        } else if s.procs.iter().any(|p| p.state == ProcessState::Alive && p.pid == pid) {
+            veltrix_abi::E_BUSY
+        } else {
+            s.reuse_pid = pid;
+            veltrix_abi::E_OK
+        }
+    };
+    irq_restore(daif);
+    res
 }
 
 static mut SCHED: Scheduler = Scheduler::new();

@@ -2474,6 +2474,7 @@ impl FedDaemon {
     // ---- IPC Dispatch with Guaranteed SHM Cleanup ----
 
     fn handle_ipc(&mut self, req: &IpcMsg) -> IpcMsg {
+        self.sweep_dead_grants();
         let mut rep = IpcMsg::empty();
         let pid = req.sender_pid;
 

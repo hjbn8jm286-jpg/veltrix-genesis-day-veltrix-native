@@ -1,0 +1,7 @@
+package upgrade power loss
+guest=current sovereignty horizon image
+observed=real disk write #374, journal present and new resource published
+cold_boot=previous release and user data restored
+inode_exhaustion=previous executable, resources, manifest and user data survive
+sector_exhaustion=153600 bytes free, old executable and resource survive reboot
+result=PASS

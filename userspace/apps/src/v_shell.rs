@@ -4633,6 +4633,30 @@ fn domain_ensure_create(fed_ep: u32) -> bool {
     fed_grant_app(fed_ep, getpid(), FED_CAP_ALL | FED_CAP_DOMAIN_CREATE, 0) == E_OK
 }
 
+fn spawn_elf(init_ep: u32, path: &[u8]) -> Option<u32> {
+    let req = IpcMsg::from_bytes(INIT_OP_SPAWN_ELF, path);
+    let mut rep = IpcMsg::empty();
+    if ipc_call(init_ep, &req, &mut rep) < 0 || rep.tag != 0 || rep.len < 4 {
+        None
+    } else {
+        Some(u32::from_le_bytes([rep.data[0], rep.data[1], rep.data[2], rep.data[3]]))
+    }
+}
+
+fn wait_elf(init_ep: u32, pid: u32) -> i32 {
+    let mut wreq = IpcMsg::empty();
+    wreq.tag = INIT_OP_WAIT_CHILD;
+    wreq.len = 4;
+    wreq.data[0..4].copy_from_slice(&pid.to_le_bytes());
+    let mut wrep = IpcMsg::empty();
+    let wrc = ipc_call(init_ep, &wreq, &mut wrep);
+    if wrc >= 0 && wrep.tag == 0 && wrep.len >= 8 {
+        u32::from_le_bytes([wrep.data[4], wrep.data[5], wrep.data[6], wrep.data[7]]) as i32
+    } else {
+        -1
+    }
+}
+
 fn domain_spawn(fed_ep: u32, init_ep: u32, path: &[u8], caps: u32) {
     let req = IpcMsg::from_bytes(INIT_OP_SPAWN_ELF, path);
     let mut rep = IpcMsg::empty();
@@ -4745,6 +4769,70 @@ fn cmd_domain(vfs_ep: u32, init_ep: u32, arg: &[u8]) {
                 domain_call(fed_ep, FED_OP_DOMAIN_TREATY, &req);
             }
         }
+        b"race" => {
+            let parent = trim_ascii(rest);
+            if parent.is_empty() {
+                print("usage: domain race <parent_id>\n");
+            } else if vfs_write_file(vfs_ep, "/data/domain_race", parent) < 0 {
+                print("domain: failed to write race job\n");
+            } else {
+                let mut pids = [0u32; 2];
+                let mut spawned = true;
+                for slot in 0..2 {
+                    match spawn_elf(init_ep, b"/bin/u_domain_racer") {
+                        Some(pid) => pids[slot] = pid,
+                        None => {
+                            spawned = false;
+                            break;
+                        }
+                    }
+                }
+                if spawned {
+                    sleep_ms(30);
+                    for pid in pids {
+                        let granted = fed_grant_app(fed_ep, pid, FED_CAP_DOMAIN_CREATE, 0);
+                        print("domain: racer pid=");
+                        print_u64(pid as u64);
+                        print(" grant=");
+                        print_i64(granted);
+                        print("\n");
+                    }
+                    for pid in pids {
+                        print("domain: racer exit=");
+                        print_i64(wait_elf(init_ep, pid) as i64);
+                        print("\n");
+                    }
+                } else {
+                    print("domain: racer spawn failed\n");
+                }
+            }
+        }
+        b"pidreuse" => {
+            if let Some(holder) = spawn_elf(init_ep, b"/bin/u_pid_holder") {
+                sleep_ms(30);
+                let granted = fed_grant_app(fed_ep, holder, FED_CAP_ALL | FED_CAP_DOMAIN_CREATE, 0);
+                print("domain: holder pid=");
+                print_u64(holder as u64);
+                print(" grant=");
+                print_i64(granted);
+                print(" exit=");
+                print_i64(wait_elf(init_ep, holder) as i64);
+                print("\n");
+                domain_call(fed_ep, FED_OP_DOMAIN_DISCOVER, b"");
+                print("domain: pid reuse arm=");
+                print_i64(arm_pid_reuse(holder));
+                print("\n");
+                if let Some(outsider) = spawn_elf(init_ep, b"/bin/u_pid_outsider") {
+                    print("domain: outsider exit=");
+                    print_i64(wait_elf(init_ep, outsider) as i64);
+                    print("\n");
+                } else {
+                    print("domain: outsider spawn failed\n");
+                }
+            } else {
+                print("domain: holder spawn failed\n");
+            }
+        }
         b"outsider" => {
             let id = trim_ascii(rest);
             if id.is_empty() {
@@ -4755,7 +4843,7 @@ fn cmd_domain(vfs_ep: u32, init_ep: u32, arg: &[u8]) {
                 domain_spawn(fed_ep, init_ep, b"/bin/u_domain_outsider", FED_CAP_STATUS);
             }
         }
-        _ => print("usage: domain create|discover|list|read|children|member|child|outsider|restrict|treaty\n"),
+        _ => print("usage: domain create|discover|list|read|children|member|child|outsider|restrict|treaty|race|pidreuse\n"),
     }
     let _ = cap_close(fed_ep);
 }

@@ -19,7 +19,7 @@ use veltrix_abi::*;
 use veltrix_exception::{irq_restore, irq_save, TrapFrame};
 use veltrix_pmm::{PhysAllocator, PAGE_SIZE};
 use veltrix_sched::{
-    active_counts, block_current_locked, current_pid, current_tid, kill_process, poll_process_exit,
+    active_counts, arm_pid_reuse, block_current_locked, current_pid, current_tid, kill_process, poll_process_exit,
     proc_info, process_state, reap_dead, sleep_ticks, spawn_user_elf_pages, wake_thread,
     with_current_address_space, with_current_address_space_mut, with_process_address_space_mut,
     SpawnError,
@@ -880,6 +880,7 @@ pub fn handle_syscall(nr: u64, frame: &mut TrapFrame) -> Option<i64> {
         SYS_AUDIO_CTL => sys_audio_ctl(frame.x[0]),
         SYS_AUDIO_WRITE => sys_audio_write(frame.x[0] as usize, frame.x[1] as usize),
         SYS_AUDIO_READ => sys_audio_read(frame.x[0] as usize, frame.x[1] as usize),
+        SYS_PID_REUSE => arm_pid_reuse(frame.x[0] as u32),
         _ => return None,
     };
     Some(res)

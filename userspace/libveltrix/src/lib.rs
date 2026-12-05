@@ -201,6 +201,11 @@ pub fn getpid() -> u32 {
     syscall0(SYS_GETPID) as u32
 }
 
+/// Ask the scheduler to give `pid` to the next process, only when it is not alive.
+pub fn arm_pid_reuse(pid: u32) -> i64 {
+    syscall1(SYS_PID_REUSE, pid as u64)
+}
+
 pub fn gettid() -> u32 {
     syscall0(SYS_GETTID) as u32
 }

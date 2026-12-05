@@ -199,6 +199,18 @@ path = "src/u_domain_child.rs"
 name = "u_domain_outsider"
 path = "src/u_domain_outsider.rs"
 
+[[bin]]
+name = "u_domain_racer"
+path = "src/u_domain_racer.rs"
+
+[[bin]]
+name = "u_pid_holder"
+path = "src/u_pid_holder.rs"
+
+[[bin]]
+name = "u_pid_outsider"
+path = "src/u_pid_outsider.rs"
+
 # ---- VTX Genesis 0.0.1 native EL0 token exchange & double-entry ledger service ----
 [[bin]]
 name = "svc_vtx"

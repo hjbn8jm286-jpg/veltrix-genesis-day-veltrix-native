@@ -75,12 +75,18 @@ Ran after that local proof:
 - HORIZON end-to-end regression on this image: 32 passed, 0 failed. Report `reports/horizon-e2e-20261205-210200.txt`, SHA-256 `d6ab423d0e5d930abca48836945f7ba60c6f59472e576a3df60eb93289999ca9`.
 - Framebuffer check: 1280x720 and 1920x1080 matched the request. `9999x9999` fell back to 1024x768. `reports/sovereignty-display/verified.json`, SHA-256 `7f0d15d6cd1ca891e09d69c3f89b1e3d2020c2b9786c4a5f172615fa3db5ec8a`.
 
+Ran on the next image:
+
+- Managed `svc_crash_demo` faulted, was restarted as pids 6, 7, 8 and 9, then hit `RESTART_CAPPED`. The shell still cannot kill a managed service. After the cap, `domain create` succeeded, so federation was still up. Evidence `reports/sovereignty-faults.txt`, SHA-256 `d8bda8bf0f117f351c2e04d6e482385e60d4effa89bc7f47f62a08fb9d419e17`.
+- Two `u_domain_racer` processes spent the same parent budget of 1. One returned `RACE_OK`, the other `RACE_NOSPC`, and the parent kept one child (`7cc98635defd98242830837e521d1a3d`).
+- Pid 22 was given to the next process after its holder exited. That process's domain create was denied, so the holder's grant did not survive. Federation now drops grants for dead pids at the start of every call.
+- Signed package upgrade was cut after disk write 374, while the journal and the new resource were on the virtual disk. The next cold boot restored the previous release and the user file. Inode exhaustion and a 153600-byte-free sector exhaustion also kept the old package. Evidence `reports/sovereignty-power-loss.txt`, SHA-256 `4353848451947ef7969f8000a160f3b5c044ce6b491160dec8c4d8905711dd6d`.
+
 Still not passed, and not counted as passed:
 
-- Service-crash recovery. The shell cannot kill a managed service, so that fault was not induced.
-- PID reuse, concurrent domain edits, and install power-loss.
-- A two-hour run of a final unified image. The current sovereignty image answered `echo` and `domain list` for 118 samples across 7178 seconds (`reports/sovereignty-soak.txt`, SHA-256 `f0658c360a46e5f7168ba9b1eff92e9d867db7f75e130f57c510fe8c58131cb7`). QEMU host RSS started near 768 MiB and later fell to about 34 MiB while the guest kept answering. Guest memory counters were not sampled. This image does not include the uncommitted MERCATUS tree.
+- Windows `10.211.55.3` and `macos-vm` `192.168.64.2` still do not accept SSH.
 - iOS, Android, and Windows federation SDKs.
+- A two-hour run of a final unified image. The current sovereignty image answered `echo` and `domain list` for 118 samples across 7178 seconds (`reports/sovereignty-soak.txt`, SHA-256 `f0658c360a46e5f7168ba9b1eff92e9d867db7f75e130f57c510fe8c58131cb7`). QEMU host RSS started near 768 MiB and later fell to about 34 MiB while the guest kept answering. Guest memory counters were not sampled. This image does not include the uncommitted MERCATUS tree, and opcodes 17..19 still collide.
 - `production_clearance` stays false. Status stays `native-component`. No version tag was created.
 
 ## Reproduce

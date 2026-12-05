@@ -63,6 +63,8 @@ pub const SYS_AUDIO_INFO: u64 = 69;
 pub const SYS_AUDIO_CTL: u64 = 70;
 pub const SYS_AUDIO_WRITE: u64 = 71;
 pub const SYS_AUDIO_READ: u64 = 72;
+/// Test-only: the next spawned process may reuse a pid that is no longer alive.
+pub const SYS_PID_REUSE: u64 = 73;
 
 // ---- Standard negative errno values ----
 pub const E_OK: i64 = 0;

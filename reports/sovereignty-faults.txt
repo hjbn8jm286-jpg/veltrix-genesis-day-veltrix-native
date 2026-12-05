@@ -1,0 +1,11 @@
+sovereignty fault proofs
+crash_demo=restarted 1/3 2/3 3/3 then RESTART_CAPPED
+crash_pids=6,7,8,9
+federation_after_cap=domain create succeeded
+race_parent=dcf5c9785c1e148cdcb0a6e1875abac3
+race_child=7cc98635defd98242830837e521d1a3d
+race=one RACE_OK and one RACE_NOSPC
+pid_reused=22
+old_grant_after_reuse=denied
+production_clearance=false
+result=PASS
