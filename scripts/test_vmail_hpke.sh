@@ -10,15 +10,9 @@ echo "[test_vmail_hpke] 1) Host unit tests (abi + federation-sdk HPKE V-Mail env
 (cd "$ROOT" && cargo test -p veltrix-abi --target aarch64-apple-darwin --quiet)
 (cd "$ROOT" && cargo test -p veltrix-federation-sdk --target aarch64-apple-darwin --quiet)
 
-echo "[test_vmail_hpke] 2) Build dist image"
-"$ROOT/scripts/mkdist.sh" >/dev/null
-DIST="$ROOT/target/dist/veltrix-0.1.0-alpha-aarch64"
-WORK="$ROOT/target/qemu-vmail-hpke"
-rm -rf "$WORK"; mkdir -p "$WORK" "$ROOT/reports"
-trap 'rm -rf "$WORK"' EXIT
-
+source "$ROOT/scripts/test-dist-env.sh"
 STAMP="$(date +%Y%m%d-%H%M%S)"
-REPORT="$ROOT/reports/vmail-hpke-$STAMP.txt"
+REPORT="$REPORT_DIR/vmail-hpke-$STAMP.txt"
 export VELTRIX_QEMU VELTRIX_EFI VELTRIX_EFI_VARS DIST WORK REPORT
 
 python3 - "$REPORT" <<'PYEOF'

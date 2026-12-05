@@ -24,10 +24,13 @@ use sha2::{Digest, Sha256};
 #[global_allocator]
 static HEAP: CoalescingHeap<{ 384 * 1024 }> = CoalescingHeap::new();
 
+mod pkg_transaction;
+
 const MAX_PKGS: usize = 16;
 const VPK_HDR_LEN: usize = 224;
 const REG_PATH: &str = "/data/apps/reg.bin";
 const REC_SIZE: usize = 112;
+const PREV_SIZE: usize = REC_SIZE + 64;
 
 #[derive(Clone, Copy)]
 struct PkgRecord {
@@ -225,7 +228,10 @@ fn verify_vpk<'a>(raw: &'a [u8], trust_pub: &[u8; 32]) -> Result<ParsedVpk<'a>, 
     let vk = VerifyingKey::from_bytes(trust_pub).map_err(|_| E_PERM)?;
     let sig_bytes: [u8; 64] = raw[160..224].try_into().map_err(|_| E_INVAL)?;
     let sig = Signature::from_bytes(&sig_bytes);
-    let mut signed_msg = Vec::with_capacity(160 + elf.len() + res.len());
+    let mut signed_msg = Vec::new();
+    signed_msg
+        .try_reserve_exact(160 + elf.len() + res.len())
+        .map_err(|_| E_NOMEM)?;
     signed_msg.extend_from_slice(&raw[0..160]);
     signed_msg.extend_from_slice(elf);
     signed_msg.extend_from_slice(res);
@@ -268,7 +274,11 @@ fn read_vfs_all(vfs_ep: u32, path: &str) -> Result<Vec<u8>, i64> {
     let res = vfs_read_shm(vfs_ep, fd, size as u32, shm_cap);
     let _ = vfs_close(vfs_ep, fd);
     let got = match res {
-        Ok(n) => (n as usize).min(size),
+        Ok(n) if n as usize == size => size,
+        Ok(_) => {
+            let _ = cap_close(shm_cap);
+            return Err(E_IO);
+        }
         Err(e) => {
             let _ = cap_close(shm_cap);
             return Err(e);
@@ -279,7 +289,13 @@ fn read_vfs_all(vfs_ep: u32, path: &str) -> Result<Vec<u8>, i64> {
         let _ = cap_close(shm_cap);
         return Err(E_FAULT);
     }
-    let mut out = vec![0u8; got];
+    let mut out = Vec::new();
+    if out.try_reserve_exact(got).is_err() {
+        let _ = shm_unmap(va as usize);
+        let _ = cap_close(shm_cap);
+        return Err(E_NOMEM);
+    }
+    out.resize(got, 0);
     unsafe {
         core::ptr::copy_nonoverlapping(va as usize as *const u8, out.as_mut_ptr(), got);
     }
@@ -288,18 +304,13 @@ fn read_vfs_all(vfs_ep: u32, path: &str) -> Result<Vec<u8>, i64> {
     Ok(out)
 }
 
-fn write_vfs_replace(vfs_ep: u32, path: &str, data: &[u8]) -> i64 {
-    let _ = vfs_unlink(vfs_ep, path);
-    let rc = vfs_write_file(vfs_ep, path, data);
-    if rc < 0 { rc } else { E_OK }
-}
-
 struct PkgState {
     vfs_ep: u32,
     init_ep: u32,
     log_ep: u32,
     trust_pub: [u8; 32],
     has_trust: bool,
+    needs_recovery: bool,
     recs: [PkgRecord; MAX_PKGS],
 }
 
@@ -311,6 +322,7 @@ impl PkgState {
             log_ep: 0,
             trust_pub: [0; 32],
             has_trust: false,
+            needs_recovery: true,
             recs: [PkgRecord::empty(); MAX_PKGS],
         }
     }
@@ -329,27 +341,60 @@ impl PkgState {
         let _ = vfs_mkdir(self.vfs_ep, "/data/apps");
         let _ = vfs_mkdir(self.vfs_ep, "/data/ad");
         let _ = vfs_mkdir(self.vfs_ep, "/data/inbox");
-        if let Ok(buf) = read_vfs_all(self.vfs_ep, REG_PATH) {
-            for i in 0..MAX_PKGS {
-                let off = i * REC_SIZE;
-                if off + REC_SIZE <= buf.len() {
-                    self.recs[i] = PkgRecord::decode(&buf[off..off + REC_SIZE]);
+        self.needs_recovery = true;
+        if pkg_transaction::recover(self.vfs_ep).is_err() {
+            return;
+        }
+        match read_vfs_all(self.vfs_ep, REG_PATH) {
+            Ok(buf) if buf.len() == MAX_PKGS * REC_SIZE => {
+                for (r, data) in self.recs.iter_mut().zip(buf.chunks_exact(REC_SIZE)) {
+                    *r = PkgRecord::decode(data);
+                    // Legacy builds retained only prev_version, not previous
+                    // permissions/dependencies/digest. Do not invent metadata.
+                    if r.used && r.has_prev {
+                        let p = format!("/data/app/{}/old.rec", r.id_str());
+                        match vfs_stat(self.vfs_ep, &p) {
+                            Err(E_NOTFOUND) => {
+                                r.has_prev = false;
+                                r.prev_version = 0;
+                            }
+                            Ok((n, _, _)) if n as usize == PREV_SIZE => (),
+                            _ => return,
+                        }
+                    }
                 }
             }
+            Err(E_NOTFOUND) => self.recs.fill(PkgRecord::empty()),
+            _ => return,
         }
+        self.needs_recovery = false;
     }
 
-    fn save_registry(&self) -> i64 {
-        if self.vfs_ep == 0 {
-            return E_NOTFOUND;
+    fn transaction(
+        &mut self,
+        id: &str,
+        slot: usize,
+        apply: impl FnOnce(&mut Self) -> Result<(), i64>,
+    ) -> Result<(), i64> {
+        let previous = self.recs[slot];
+        self.needs_recovery = true;
+        let run = (|| {
+            pkg_transaction::prepare(self.vfs_ep, id)?;
+            apply(self)?;
+            let mut buf = vec![0u8; MAX_PKGS * REC_SIZE];
+            for (r, dst) in self.recs.iter().zip(buf.chunks_exact_mut(REC_SIZE)) {
+                r.encode(dst);
+            }
+            pkg_transaction::write(self.vfs_ep, REG_PATH, &buf)?;
+            pkg_transaction::finish(self.vfs_ep)
+        })();
+        if let Err(e) = run {
+            self.recs[slot] = previous;
+            self.load_registry();
+            return Err(e);
         }
-        let mut buf = vec![0u8; MAX_PKGS * REC_SIZE];
-        for i in 0..MAX_PKGS {
-            self.recs[i].encode(&mut buf[i * REC_SIZE..(i + 1) * REC_SIZE]);
-        }
-        let rc = write_vfs_replace(self.vfs_ep, REG_PATH, &buf);
-        let _ = vfs_sync(self.vfs_ep);
-        rc
+        self.needs_recovery = false;
+        Ok(())
     }
 
     fn find_slot(&self, id: &str) -> Option<usize> {
@@ -384,130 +429,161 @@ impl PkgState {
             return Err(E_NOTFOUND);
         }
 
-        let dir = format!("/data/app/{}", parsed.app_id);
-        let _ = vfs_mkdir(self.vfs_ep, &dir);
-        let cur_path = format!("/data/app/{}/cur.elf", parsed.app_id);
-        let prv_path = format!("/data/app/{}/prv.elf", parsed.app_id);
-        let res_path = format!("/data/app/{}/res.bin", parsed.app_id);
-        let prs_path = format!("/data/app/{}/prs.bin", parsed.app_id);
-        let dat_path = format!("/data/ad/{}.dat", parsed.app_id);
-
-        let existing = self.find_slot(parsed.app_id);
-        let mut upgraded = 0u32;
-        let slot = if let Some(s) = existing {
-            // Preserve previous version for rollback
-            if let Ok(old_elf) = read_vfs_all(self.vfs_ep, &cur_path) {
-                let _ = write_vfs_replace(self.vfs_ep, &prv_path, &old_elf);
+        let id = parsed.app_id;
+        let dir = format!("/data/app/{}", id);
+        let cur = format!("{}/cur.elf", dir);
+        let res = format!("{}/res.bin", dir);
+        let existing = self.find_slot(id);
+        let slot = existing
+            .or_else(|| self.recs.iter().position(|r| !r.used))
+            .ok_or(E_NOSPC)?;
+        self.transaction(id, slot, |st| {
+            let ep = st.vfs_ep;
+            match vfs_mkdir(ep,&dir) {
+                E_OK | E_EXISTS => (),
+                e => return Err(e),
             }
-            if let Ok(old_res) = read_vfs_all(self.vfs_ep, &res_path) {
-                if !old_res.is_empty() {
-                    let _ = write_vfs_replace(self.vfs_ep, &prs_path, &old_res);
+            let mut r = PkgRecord::empty();
+            if existing.is_some() {
+                let mut old = st.recs[slot];
+                let old_elf = read_vfs_all(ep, &cur)?;
+                if old_elf.len() != old.elf_len as usize {
+                    return Err(E_IO);
                 }
+                let mut record = [0u8; PREV_SIZE];
+                record[REC_SIZE..REC_SIZE + 32].copy_from_slice(&Sha256::digest(&old_elf));
+                pkg_transaction::write(ep, &format!("{}/prv.elf", dir), &old_elf)?;
+                drop(old_elf);
+                let prs = format!("{}/prs.bin", dir);
+                if old.res_len > 0 {
+                    let data = read_vfs_all(ep, &res)?;
+                    if data.len() != old.res_len as usize {
+                        return Err(E_IO);
+                    }
+                    record[REC_SIZE + 32..].copy_from_slice(&Sha256::digest(&data));
+                    pkg_transaction::write(ep, &prs, &data)?;
+                } else {
+                    pkg_transaction::remove(ep, &prs)?;
+                }
+                old.has_prev = false;
+                old.prev_version = 0;
+                old.encode(&mut record[..REC_SIZE]);
+                pkg_transaction::write(ep, &format!("{}/old.rec", dir), &record)?;
+                r.has_prev = true;
+                r.prev_version = old.version;
             }
-            self.recs[s].prev_version = self.recs[s].version;
-            self.recs[s].has_prev = true;
-            upgraded = 1;
-            s
-        } else {
-            let Some(free_s) = (0..MAX_PKGS).find(|&i| !self.recs[i].used) else {
-                return Err(E_NOSPC);
-            };
-            self.recs[free_s] = PkgRecord::empty();
-            free_s
-        };
-
-        if write_vfs_replace(self.vfs_ep, &cur_path, parsed.elf) != E_OK {
-            return Err(E_IO);
-        }
-        if !parsed.res.is_empty() {
-            let _ = write_vfs_replace(self.vfs_ep, &res_path, parsed.res);
-        } else {
-            let _ = vfs_unlink(self.vfs_ep, &res_path);
-        }
-
-        // Initialize appdata ONLY if missing (never overwrite across upgrades!)
-        if vfs_stat(self.vfs_ep, &dat_path).is_err() {
-            let init_dat = format!("runs=0\ninstalled_v={}\n", parsed.version);
-            let _ = vfs_write_file(self.vfs_ep, &dat_path, init_dat.as_bytes());
-        }
-
-        let r = &mut self.recs[slot];
-        r.used = true;
-        r.version = parsed.version;
-        r.perm_mask = parsed.perm_mask;
-        r.elf_len = parsed.elf.len() as u32;
-        r.res_len = parsed.res.len() as u32;
-        let idb = parsed.app_id.as_bytes();
-        r.id.fill(0);
-        r.id[..idb.len()].copy_from_slice(idb);
-        r.id_len = idb.len();
-        let db = parsed.deps.as_bytes();
-        r.deps.fill(0);
-        r.deps[..db.len()].copy_from_slice(db);
-        r.deps_len = db.len();
-        r.sha256 = parsed.sha256;
-
-        let _ = self.save_registry();
+            pkg_transaction::write(ep, &cur, parsed.elf)?;
+            if parsed.res.is_empty() {
+                pkg_transaction::remove(ep, &res)?;
+            } else {
+                pkg_transaction::write(ep, &res, parsed.res)?;
+            }
+            let dat = format!("/data/ad/{}.dat", id);
+            match vfs_stat(ep, &dat) {
+                Ok(_) => (),
+                Err(E_NOTFOUND) => pkg_transaction::write(
+                    ep,
+                    &dat,
+                    format!("runs=0\ninstalled_v={}\n", parsed.version).as_bytes(),
+                )?,
+                Err(e) => return Err(e),
+            }
+            r.used = true;
+            r.version = parsed.version;
+            r.perm_mask = parsed.perm_mask;
+            r.elf_len = parsed.elf.len() as u32;
+            r.res_len = parsed.res.len() as u32;
+            r.id_len = id.len();
+            r.id[..id.len()].copy_from_slice(id.as_bytes());
+            r.deps_len = parsed.deps.len();
+            r.deps[..r.deps_len].copy_from_slice(parsed.deps.as_bytes());
+            r.sha256 = parsed.sha256;
+            st.recs[slot] = r;
+            Ok(())
+        })?;
         self.audit(
             1,
-            if upgraded == 1 {
+            if existing.is_some() {
                 "vpk upgraded native app (rollback ready)"
             } else {
                 "vpk installed signed native app"
             },
         );
-        Ok((parsed.version, upgraded))
+        Ok((parsed.version, existing.is_some() as u32))
     }
 
-    fn rollback_pkg(&mut self, app_id: &str) -> Result<u32, i64> {
-        let Some(slot) = self.find_slot(app_id) else {
-            return Err(E_NOTFOUND);
-        };
+    fn rollback_pkg(&mut self, id: &str) -> Result<u32, i64> {
+        let slot = self.find_slot(id).ok_or(E_NOTFOUND)?;
         if !self.recs[slot].has_prev {
             return Err(E_NOTFOUND);
         }
-        let cur_path = format!("/data/app/{}/cur.elf", app_id);
-        let prv_path = format!("/data/app/{}/prv.elf", app_id);
-        let res_path = format!("/data/app/{}/res.bin", app_id);
-        let prs_path = format!("/data/app/{}/prs.bin", app_id);
-
-        let prev_elf = read_vfs_all(self.vfs_ep, &prv_path)?;
-        if !validate_elf64_wx(&prev_elf) {
-            return Err(E_INVAL);
-        }
-        if write_vfs_replace(self.vfs_ep, &cur_path, &prev_elf) != E_OK {
+        let dir = format!("/data/app/{}", id);
+        let meta_path = format!("{}/old.rec", dir);
+        let meta = read_vfs_all(self.vfs_ep, &meta_path)?;
+        if meta.len() != PREV_SIZE {
             return Err(E_IO);
         }
-        if let Ok(prev_res) = read_vfs_all(self.vfs_ep, &prs_path) {
-            let _ = write_vfs_replace(self.vfs_ep, &res_path, &prev_res);
-        } else {
-            let _ = vfs_unlink(self.vfs_ep, &res_path);
+        let old = PkgRecord::decode(&meta);
+        if !old.used
+            || old.id_str() != id
+            || old.version != self.recs[slot].prev_version
+            || old.has_prev
+        {
+            return Err(E_IO);
         }
-        let _ = vfs_unlink(self.vfs_ep, &prv_path);
-        let _ = vfs_unlink(self.vfs_ep, &prs_path);
-
-        let restored_ver = self.recs[slot].prev_version;
-        self.recs[slot].version = restored_ver;
-        self.recs[slot].prev_version = 0;
-        self.recs[slot].has_prev = false;
-        self.recs[slot].elf_len = prev_elf.len() as u32;
-        let _ = self.save_registry();
+        self.transaction(id, slot, |st| {
+            let ep = st.vfs_ep;
+            let prev = format!("{}/prv.elf", dir);
+            let bytes = read_vfs_all(ep, &prev)?;
+            if bytes.len() != old.elf_len as usize
+                || !validate_elf64_wx(&bytes)
+                || Sha256::digest(&bytes).as_slice() != &meta[REC_SIZE..REC_SIZE + 32]
+            {
+                return Err(E_IO);
+            }
+            pkg_transaction::write(ep, &format!("{}/cur.elf", dir), &bytes)?;
+            drop(bytes);
+            let res = format!("{}/res.bin", dir);
+            let prs = format!("{}/prs.bin", dir);
+            if old.res_len == 0 {
+                pkg_transaction::remove(ep, &res)?;
+            } else {
+                let data = read_vfs_all(ep, &prs)?;
+                if data.len() != old.res_len as usize
+                    || Sha256::digest(&data).as_slice() != &meta[REC_SIZE + 32..]
+                {
+                    return Err(E_IO);
+                }
+                pkg_transaction::write(ep, &res, &data)?;
+            }
+            for p in [&prev, &prs, &meta_path] {
+                pkg_transaction::remove(ep, p)?;
+            }
+            st.recs[slot] = old;
+            Ok(())
+        })?;
         self.audit(1, "vpk rolled back app to previous version");
-        Ok(restored_ver)
+        Ok(old.version)
     }
 
-    fn uninstall_pkg(&mut self, app_id: &str) -> i64 {
-        let Some(slot) = self.find_slot(app_id) else {
+    fn uninstall_pkg(&mut self, id: &str) -> i64 {
+        let Some(slot) = self.find_slot(id) else {
             return E_NOTFOUND;
         };
-        for f in ["cur.elf", "prv.elf", "res.bin", "prs.bin"] {
-            let p = format!("/data/app/{}/{}", app_id, f);
-            let _ = vfs_unlink(self.vfs_ep, &p);
+        match self.transaction(id, slot, |st| {
+            for name in ["cur.elf", "res.bin", "prv.elf", "prs.bin", "old.rec"] {
+                pkg_transaction::remove(st.vfs_ep, &format!("/data/app/{}/{}", id, name))?;
+            }
+            pkg_transaction::remove_empty_directory(st.vfs_ep,id)?;
+            st.recs[slot] = PkgRecord::empty();
+            Ok(())
+        }) {
+            Ok(()) => {
+                self.audit(1, "vpk uninstalled app");
+                E_OK
+            }
+            Err(e) => e,
         }
-        self.recs[slot] = PkgRecord::empty();
-        let _ = self.save_registry();
-        self.audit(1, "vpk uninstalled app");
-        E_OK
     }
 
     fn launch_pkg(&self, app_id: &str) -> Result<u32, i64> {
@@ -579,6 +655,19 @@ pub extern "C" fn _start() -> ! {
         let reply_cap = if rc > 0 { Some(rc as u32) } else { None };
         let mut rep = IpcMsg::empty();
 
+        if st.needs_recovery {
+            st.load_registry();
+        }
+        if st.needs_recovery {
+            if req.cap != CAP_NONE {
+                let _ = cap_close(req.cap);
+            }
+            rep.tag = E_IO as u64;
+            if let Some(rcap) = reply_cap {
+                let _ = ipc_reply(rcap, &rep);
+            }
+            continue;
+        }
         match req.tag {
             VPK_OP_LIST => {
                 if req.cap != CAP_NONE {
@@ -627,12 +716,21 @@ pub extern "C" fn _start() -> ! {
                         let _ = cap_close(cap_in);
                         rep.tag = E_INVAL as u64;
                     } else {
-                        let va = shm_map(cap_in, 0, SHM_MAP_READ);
+                        let mut info = ShmInfo::empty();
+                        let va = if shm_info(cap_in, &mut info) == E_OK
+                            && sz <= info.size_bytes as usize
+                        {
+                            shm_map(cap_in, 0, SHM_MAP_READ)
+                        } else {
+                            E_INVAL
+                        };
                         if va <= 0 {
                             let _ = cap_close(cap_in);
                             rep.tag = E_FAULT as u64;
                         } else {
-                            let raw = unsafe { core::slice::from_raw_parts(va as usize as *const u8, sz) };
+                            let raw = unsafe {
+                                core::slice::from_raw_parts(va as usize as *const u8, sz)
+                            };
                             if req.tag == VPK_OP_VERIFY {
                                 if !st.has_trust {
                                     rep.tag = E_PERM as u64;

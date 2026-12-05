@@ -7,6 +7,7 @@
 //!           write, rm, mkdir, stat, sync, exit.
 
 extern crate alloc;
+mod system_snapshot;
 
 use core::cell::UnsafeCell;
 use core::ptr::{addr_of_mut, write_volatile};
@@ -970,23 +971,9 @@ fn cmd_config(vfs_ep: u32, log_ep: Option<u32>, arg: &[u8]) {
     }
 }
 
-fn crc32_slice(data: &[u8]) -> u32 {
-    let mut crc = 0xFFFF_FFFFu32;
-    for &b in data {
-        crc ^= b as u32;
-        for _ in 0..8 {
-            let m = (crc & 1).wrapping_neg();
-            crc = (crc >> 1) ^ (0xEDB8_8320 & m);
-        }
-    }
-    !crc
-}
-
 fn cmd_sys(vfs_ep: u32, log_ep: Option<u32>, arg: &[u8]) {
     let (sub, _) = split_first(arg);
-    const SNAP: &str = "/data/backup/sys_snapshot.vdb";
-    const CONF: &str = "/data/etc/horizon.conf";
-    const REG: &str = "/data/apps/reg.bin";
+    use system_snapshot::{CONF, PATH as SNAP};
     match sub {
         b"" | b"info" => {
             print("[sys] disk_scope=virtio-virtual-only (VFS0 RO + VFSW RW)\n");
@@ -1023,76 +1010,22 @@ fn cmd_sys(vfs_ep: u32, log_ep: Option<u32>, arg: &[u8]) {
             print("[sys] virtual disk /data layout initialized\n");
         }
         b"backup" => {
-            let _ = vfs_mkdir(vfs_ep, "/data/backup");
-            let mut conf = [0u8; 256];
-            let cn = read_small_file(vfs_ep, CONF, &mut conf);
-            let mut reg = [0u8; 2048];
-            let rn = read_small_file(vfs_ep, REG, &mut reg);
-            let mut buf = [0u8; 2400];
-            buf[0..4].copy_from_slice(b"VSBK");
-            buf[4..8].copy_from_slice(&1u32.to_le_bytes());
-            buf[8..12].copy_from_slice(&(cn as u32).to_le_bytes());
-            buf[12..16].copy_from_slice(&(rn as u32).to_le_bytes());
-            let mut pos = 20usize;
-            buf[pos..pos + cn].copy_from_slice(&conf[..cn]);
-            pos += cn;
-            buf[pos..pos + rn].copy_from_slice(&reg[..rn]);
-            pos += rn;
-            let crc = crc32_slice(&buf[0..16]) ^ crc32_slice(&buf[20..pos]);
-            buf[16..20].copy_from_slice(&crc.to_le_bytes());
-            let _ = vfs_unlink(vfs_ep, SNAP);
-            let rc = vfs_write_file(vfs_ep, SNAP, &buf[..pos]);
-            let _ = vfs_sync(vfs_ep);
-            print(if rc >= 0 { "[sys] snapshot saved OK\n" } else { "[sys] snapshot FAILED\n" });
+            print(if system_snapshot::save(vfs_ep).is_ok() { "[sys] snapshot saved OK\n" } else { "[sys] snapshot FAILED\n" });
         }
-        b"verify" => {
-            let mut buf = [0u8; 2400];
-            let n = read_small_file(vfs_ep, SNAP, &mut buf);
-            if n < 20 || &buf[0..4] != b"VSBK" {
-                print("[sys] verify FAILED (missing or bad magic)\n");
-                return;
-            }
-            let cn = u32::from_le_bytes([buf[8], buf[9], buf[10], buf[11]]) as usize;
-            let rn = u32::from_le_bytes([buf[12], buf[13], buf[14], buf[15]]) as usize;
-            let scrc = u32::from_le_bytes([buf[16], buf[17], buf[18], buf[19]]);
-            let calc = crc32_slice(&buf[0..16]) ^ crc32_slice(&buf[20..n]);
-            if 20 + cn + rn == n && calc == scrc {
+        b"verify" => match system_snapshot::verify(vfs_ep) {
+            Ok(n) => {
                 print("[sys] snapshot CRC32 VERIFIED bytes=");
                 print_u64(n as u64);
                 print("\n");
-            } else {
-                print("[sys] verify FAILED (CRC mismatch)\n");
             }
-        }
+            Err(_) => print("[sys] verify FAILED (snapshot unreadable or invalid)\n"),
+        },
         b"restore" => {
-            let mut buf = [0u8; 2400];
-            let n = read_small_file(vfs_ep, SNAP, &mut buf);
-            if n < 20 || &buf[0..4] != b"VSBK" {
-                print("[sys] restore FAILED (no snapshot)\n");
+            if system_snapshot::restore(vfs_ep).is_err() {
+                print("[sys] restore FAILED (check snapshot and volume)\n");
                 return;
             }
-            let cn = u32::from_le_bytes([buf[8], buf[9], buf[10], buf[11]]) as usize;
-            let rn = u32::from_le_bytes([buf[12], buf[13], buf[14], buf[15]]) as usize;
-            let scrc = u32::from_le_bytes([buf[16], buf[17], buf[18], buf[19]]);
-            let calc = crc32_slice(&buf[0..16]) ^ crc32_slice(&buf[20..n]);
-            if 20 + cn + rn != n || calc != scrc {
-                print("[sys] restore ABORTED (CRC mismatch)\n");
-                return;
-            }
-            let _ = vfs_mkdir(vfs_ep, "/data/etc");
-            let _ = vfs_mkdir(vfs_ep, "/data/apps");
-            if cn > 0 {
-                let _ = vfs_unlink(vfs_ep, CONF);
-                let _ = vfs_write_file(vfs_ep, CONF, &buf[20..20 + cn]);
-            }
-            if rn > 0 {
-                let _ = vfs_unlink(vfs_ep, REG);
-                let _ = vfs_write_file(vfs_ep, REG, &buf[20 + cn..20 + cn + rn]);
-            }
-            let _ = vfs_sync(vfs_ep);
-            if let Some(lep) = log_ep {
-                let _ = syslog(lep, LOG_LEVEL_INFO, "sys snapshot restored");
-            }
+            if let Some(lep) = log_ep { let _ = syslog(lep, LOG_LEVEL_INFO, "sys snapshot restored"); }
             print("[sys] snapshot restored OK\n");
         }
         b"check" => {

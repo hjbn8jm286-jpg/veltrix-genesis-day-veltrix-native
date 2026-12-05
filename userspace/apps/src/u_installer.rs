@@ -5,6 +5,8 @@
 //! Strictly scoped to QEMU virtual block volumes (`VFS0` read-only boot + `VFSW` writable `/data`).
 //! NEVER touches host MacBook partitions, Apple SIP, or physical firmware settings.
 
+mod system_snapshot;
+use system_snapshot::{CONF as CONF_PATH, PATH as SNAPSHOT_PATH};
 use core::cell::UnsafeCell;
 use libveltrix::font::{draw_text_utf8, draw_u64_utf8};
 use libveltrix::heap::CoalescingHeap;
@@ -15,11 +17,6 @@ use libveltrix::*;
 
 #[global_allocator]
 static HEAP: CoalescingHeap<{ 16 * 1024 }> = CoalescingHeap::new();
-
-const SNAPSHOT_PATH: &str = "/data/backup/sys_snapshot.vdb";
-const CONF_PATH: &str = "/data/etc/horizon.conf";
-const REG_PATH: &str = "/data/apps/reg.bin";
-const SNAP_MAGIC: [u8; 4] = *b"VSBK";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PendingOp {
@@ -103,7 +100,7 @@ impl InstallerState {
         if let Ok((sz, _fl, _crc)) = vfs_stat(self.vfs_ep, SNAPSHOT_PATH) {
             self.snap_ok = true;
             self.snap_size = sz;
-            self.snap_crc_ok = self.verify_snapshot_inner().is_ok();
+            self.snap_crc_ok = system_snapshot::verify(self.vfs_ep).is_ok();
         }
         self.dirty = true;
     }
@@ -129,61 +126,13 @@ impl InstallerState {
     }
 
     fn create_snapshot(&mut self) {
-        if self.vfs_ep == 0 {
-            return;
-        }
-        let _ = vfs_mkdir(self.vfs_ep, "/data/backup");
-        let mut conf = [0u8; 256];
-        let conf_n = self.read_small(CONF_PATH, &mut conf);
-        let mut reg = [0u8; 2048];
-        let reg_n = self.read_small(REG_PATH, &mut reg);
-
-        let mut buf = [0u8; 2400];
-        buf[0..4].copy_from_slice(&SNAP_MAGIC);
-        buf[4..8].copy_from_slice(&1u32.to_le_bytes());
-        buf[8..12].copy_from_slice(&(conf_n as u32).to_le_bytes());
-        buf[12..16].copy_from_slice(&(reg_n as u32).to_le_bytes());
-        let mut pos = 20usize;
-        buf[pos..pos + conf_n].copy_from_slice(&conf[..conf_n]);
-        pos += conf_n;
-        buf[pos..pos + reg_n].copy_from_slice(&reg[..reg_n]);
-        pos += reg_n;
-        let crc = crc32(&buf[0..16]) ^ crc32(&buf[20..pos]);
-        buf[16..20].copy_from_slice(&crc.to_le_bytes());
-
-        let _ = vfs_unlink(self.vfs_ep, SNAPSHOT_PATH);
-        let rc = vfs_write_file(self.vfs_ep, SNAPSHOT_PATH, &buf[..pos]);
-        let _ = vfs_sync(self.vfs_ep);
+        let ok = system_snapshot::save(self.vfs_ep).is_ok();
         self.refresh();
-        if rc >= 0 {
-            self.set_status(true, "System snapshot backed up to /data/backup/sys_snapshot.vdb");
-        } else {
-            self.set_status(false, "Snapshot write failed");
-        }
-    }
-
-    fn verify_snapshot_inner(&self) -> Result<(usize, usize, [u8; 2400]), i64> {
-        let mut buf = [0u8; 2400];
-        let n = self.read_small(SNAPSHOT_PATH, &mut buf);
-        if n < 20 || &buf[0..4] != &SNAP_MAGIC {
-            return Err(E_INVAL);
-        }
-        let ver = u32::from_le_bytes([buf[4], buf[5], buf[6], buf[7]]);
-        let conf_n = u32::from_le_bytes([buf[8], buf[9], buf[10], buf[11]]) as usize;
-        let reg_n = u32::from_le_bytes([buf[12], buf[13], buf[14], buf[15]]) as usize;
-        let stored_crc = u32::from_le_bytes([buf[16], buf[17], buf[18], buf[19]]);
-        if ver != 1 || 20 + conf_n + reg_n != n {
-            return Err(E_INVAL);
-        }
-        let calc = crc32(&buf[0..16]) ^ crc32(&buf[20..n]);
-        if calc != stored_crc {
-            return Err(E_PERM);
-        }
-        Ok((conf_n, reg_n, buf))
+        self.set_status(ok, if ok { "Saved config and package registry" } else { "Snapshot save failed" });
     }
 
     fn verify_snapshot(&mut self) {
-        match self.verify_snapshot_inner() {
+        match system_snapshot::verify(self.vfs_ep) {
             Ok(_) => {
                 self.snap_crc_ok = true;
                 self.set_status(true, "Snapshot CRC32 & format verified clean");
@@ -197,23 +146,9 @@ impl InstallerState {
     }
 
     fn restore_snapshot(&mut self) {
-        let Ok((conf_n, reg_n, buf)) = self.verify_snapshot_inner() else {
-            self.set_status(false, "Restore aborted: snapshot missing or CRC mismatch");
-            return;
-        };
-        let _ = vfs_mkdir(self.vfs_ep, "/data/etc");
-        let _ = vfs_mkdir(self.vfs_ep, "/data/apps");
-        if conf_n > 0 {
-            let _ = vfs_unlink(self.vfs_ep, CONF_PATH);
-            let _ = vfs_write_file(self.vfs_ep, CONF_PATH, &buf[20..20 + conf_n]);
-        }
-        if reg_n > 0 {
-            let _ = vfs_unlink(self.vfs_ep, REG_PATH);
-            let _ = vfs_write_file(self.vfs_ep, REG_PATH, &buf[20 + conf_n..20 + conf_n + reg_n]);
-        }
-        let _ = vfs_sync(self.vfs_ep);
+        let ok = system_snapshot::restore(self.vfs_ep).is_ok();
         self.refresh();
-        self.set_status(true, "Restored config + package registry from snapshot");
+        self.set_status(ok, if ok { "Restored config and package registry" } else { "Snapshot restore failed; check the volume and retry" });
     }
 
     fn check_disk_rw(&mut self) {
@@ -383,18 +318,6 @@ fn read_small_vfs(vfs_ep: u32, path: &str, out: &mut [u8]) -> usize {
     }
     let _ = cap_close(shm as u32);
     got
-}
-
-fn crc32(data: &[u8]) -> u32 {
-    let mut crc = 0xFFFF_FFFFu32;
-    for &b in data {
-        crc ^= b as u32;
-        for _ in 0..8 {
-            let m = (crc & 1).wrapping_neg();
-            crc = (crc >> 1) ^ (0xEDB8_8320 & m);
-        }
-    }
-    !crc
 }
 
 struct SyncState(UnsafeCell<InstallerState>);

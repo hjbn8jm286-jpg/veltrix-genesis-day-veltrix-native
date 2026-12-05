@@ -1,0 +1,31 @@
+{
+  "passed": true,
+  "client": "V-Mail",
+  "geometry_units": "guest pixels (x, y, width, height)",
+  "opened": [
+    198,
+    124,
+    722,
+    530
+  ],
+  "dragged": [
+    118,
+    159,
+    722,
+    530
+  ],
+  "maximized": [
+    4,
+    36,
+    1016,
+    666
+  ],
+  "restored": [
+    118,
+    159,
+    722,
+    530
+  ],
+  "kernel_sha256": "d7be9e2c79b2a48d1f5892d4e788ee93b6b93641533bdd90fff8cf6b0e88e01e",
+  "bootfs_sha256": "39a14df1681c3dd12a309e6692f318ed2f9700744b44fee26b17e3ef8c1e6a4d"
+}

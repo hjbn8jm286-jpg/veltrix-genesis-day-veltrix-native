@@ -1,0 +1,4 @@
+a9045cb8324eb50f4545691c9f41fe8e13c8798c3562713174a22a2886e81b3b  ../vpk-transaction.patch
+d7be9e2c79b2a48d1f5892d4e788ee93b6b93641533bdd90fff8cf6b0e88e01e  esp/EFI/BOOT/BOOTAA64.EFI
+676b61d83a525c28a68563ede10f9fbdf05c47bfab376b6de8ae77076d1d6230  target/disks/bootfs.img
+7004492b33fdb8e55a4ff2e690e6a0ca588d71236e265f3ac682c3124fa3ea81  userspace/target/aarch64-unknown-none/release/svc_pkg

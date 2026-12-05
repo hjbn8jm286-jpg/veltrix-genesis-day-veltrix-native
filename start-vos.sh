@@ -11,6 +11,8 @@ FRESH_DATA=0
 QMP_SOCK=""
 SERIAL_OVERRIDE=""
 EXTRA_ARGS=()
+RESOLUTION=""
+GUEST_OPTIONS=()
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -21,6 +23,20 @@ while [[ $# -gt 0 ]]; do
     --no-gui)
       MODE="nogui"
       shift
+      ;;
+    --resolution|--resolution=*)
+      if [[ "$1" == --resolution=* ]]; then
+        RESOLUTION="${1#--resolution=}"
+        shift
+      else
+        RESOLUTION="${2:-}"
+        shift
+        if [[ $# -gt 0 ]]; then shift; fi
+      fi
+      case "$RESOLUTION" in
+        800x600|1024x768|1280x720|1920x1080) ;;
+        *) echo "Expected --resolution 800x600, 1024x768, 1280x720, or 1920x1080" >&2; exit 2 ;;
+      esac
       ;;
     --serial-file)
       SERIAL_OVERRIDE="$2"
@@ -43,6 +59,7 @@ while [[ $# -gt 0 ]]; do
 Usage: ./start-vos.sh [OPTIONS] [-- EXTRA_QEMU_ARGS...]
   --headless     Run without GUI window (serial recovery console on stdio)
   --no-gui       Run without GUI window, logging serial to file
+  --resolution MODE  Set this boot only: 800x600, 1024x768, 1280x720, 1920x1080
   --serial-file  Override serial log file path
   --tcg          Force QEMU software TCG emulation (-accel tcg -cpu max)
   --fresh-data   Reset writable data.img before booting
@@ -63,15 +80,12 @@ USAGE
 done
 
 resolve_first() {
-  local p m
+  local p
   for p in "$@"; do
-    # shellcheck disable=SC2086
-    for m in $p; do
-      if [[ -n "$m" && ( -x "$m" || -f "$m" ) ]]; then
-        echo "$m"
-        return 0
-      fi
-    done
+    if [[ -n "$p" && -f "$p" ]]; then
+      echo "$p"
+      return 0
+    fi
   done
   return 1
 }
@@ -134,15 +148,12 @@ if [[ ! -f "$BOOTFS" ]]; then
   exit 1
 fi
 
-if [[ -f "$ROOT/data.img" || ! -d "$ROOT/target" ]]; then
+if [[ -f "$ROOT/bootfs.img" || -f "$ROOT/data.img" || ! -d "$ROOT/target" ]]; then
   DATAFS="${VELTRIX_DATAFS:-$ROOT/data.img}"
 else
   DATAFS="${VELTRIX_DATAFS:-$ROOT/target/disks/data.img}"
 fi
 mkdir -p "$(dirname "$DATAFS")"
-if [[ "$FRESH_DATA" -eq 1 || ! -f "$DATAFS" ]]; then
-  dd if=/dev/zero of="$DATAFS" bs=512 count=32768 status=none
-fi
 
 WORKDIR="${VELTRIX_QEMU_WORKDIR:-$ROOT/target/qemu-run}"
 mkdir -p "$WORKDIR" "$ROOT/reports"
@@ -205,7 +216,13 @@ if [[ "${VELTRIX_NO_SOUND:-0}" != "1" ]] && "$QEMU_BIN" -device help 2>/dev/null
   SOUND_ARGS=(-audiodev "${AUD_BACKEND},id=snd0" -device "virtio-sound-device,audiodev=snd0")
 fi
 
-exec "$QEMU_BIN" \
+ESP_DRIVE_PATH="$ESP_DIR"
+if [[ -n "$RESOLUTION" ]]; then
+  GUEST_OPTIONS=(--resolution "$RESOLUTION" --esp "$ESP_DIR")
+  ESP_DRIVE_PATH="@VOS_PRIVATE_ESP@"
+  echo "  Display: $RESOLUTION (this boot)"
+fi
+exec python3 -B "$ROOT/scripts/horizon_guest_disk.py" ${GUEST_OPTIONS[@]+"${GUEST_OPTIONS[@]}"} "$DATAFS" "$FRESH_DATA" "$QEMU_BIN" \
   -name "Veltrix OS 0.3.0 — HORIZON" \
   -machine virt,gic-version=3 \
   ${ACCEL_ARGS[@]+"${ACCEL_ARGS[@]}"} \
@@ -214,7 +231,7 @@ exec "$QEMU_BIN" \
   -global virtio-mmio.force-legacy=false \
   -drive "if=pflash,format=raw,readonly=on,file=$EFI_CODE" \
   -drive "if=pflash,format=raw,file=$VARS_RW" \
-  -drive "file=fat:rw:$ESP_DIR,format=raw,if=none,id=esp" \
+  -drive "file=fat:rw:$ESP_DRIVE_PATH,format=raw,if=none,id=esp" \
   -device virtio-blk-device,drive=esp \
   -drive "if=none,id=bootdisk,format=raw,readonly=on,file=$BOOTFS" \
   -device virtio-blk-device,drive=bootdisk \

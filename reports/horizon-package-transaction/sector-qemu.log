@@ -1,0 +1,3 @@
+[mkvpk] wrote /var/folders/p0/4mydp2x97t904qgfrpg4s3y00000gn/T/vos-vpk-disk-full-wpv3icfw/packages/old.vpk id=space_demo v=1 elf=13248 res=3 total=13475 tampered=False
+[mkvpk] wrote /var/folders/p0/4mydp2x97t904qgfrpg4s3y00000gn/T/vos-vpk-disk-full-wpv3icfw/packages/new.vpk id=space_demo v=2 elf=13248 res=196608 total=210080 tampered=False
+PASS VFSW sector exhaustion with 153600 bytes free and 103 available inodes; old executable and resource survive reboot

@@ -7,13 +7,9 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "$ROOT/scripts/env.sh"
 
-echo "[test_rng_failclosed] building dist (interactive) image"
-"$ROOT/scripts/mkdist.sh" >/dev/null 2>&1
-DIST="$ROOT/target/dist/veltrix-0.1.0-alpha-aarch64"
-WORK="$ROOT/target/qemu-rng-test"
-rm -rf "$WORK"; mkdir -p "$WORK" "$ROOT/reports"
+source "$ROOT/scripts/test-dist-env.sh"
 STAMP="$(date +%Y%m%d-%H%M%S)"
-REPORT="$ROOT/reports/rng-failclosed-$STAMP.txt"
+REPORT="$REPORT_DIR/rng-failclosed-$STAMP.txt"
 export VELTRIX_QEMU VELTRIX_EFI VELTRIX_EFI_VARS DIST WORK
 
 python3 - "$REPORT" <<'PYEOF'

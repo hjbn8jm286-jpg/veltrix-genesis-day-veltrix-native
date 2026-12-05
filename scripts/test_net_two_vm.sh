@@ -13,13 +13,9 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "$ROOT/scripts/env.sh"
 
-echo "[test_net_two_vm] building dist (interactive) image"
-"$ROOT/scripts/mkdist.sh" >/dev/null 2>&1
-DIST="$ROOT/target/dist/veltrix-0.1.0-alpha-aarch64"
-WORK="$ROOT/target/qemu-net2vm"
-rm -rf "$WORK"; mkdir -p "$WORK" "$ROOT/reports"
+source "$ROOT/scripts/test-dist-env.sh"
 STAMP="$(date +%Y%m%d-%H%M%S)"
-REPORT="$ROOT/reports/net-two-vm-tcp-$STAMP.txt"
+REPORT="$REPORT_DIR/net-two-vm-tcp-$STAMP.txt"
 export VELTRIX_QEMU VELTRIX_EFI VELTRIX_EFI_VARS DIST WORK
 
 python3 - "$REPORT" <<'PYEOF'

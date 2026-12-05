@@ -133,6 +133,9 @@ fn main() -> Status {
 }
 
 #[cfg(feature = "horizon")]
+mod ramfb;
+
+#[cfg(feature = "horizon")]
 fn display_preference() -> Option<(usize, usize)> {
     use uefi::proto::media::file::{File, FileAttribute, FileMode};
 
@@ -244,6 +247,14 @@ fn probe_uefi_gop() -> Option<FbDescriptor> {
     };
     let (w, h) = mi.resolution();
     let stride = mi.stride();
+    #[cfg(feature = "horizon")]
+    if let Some((want_w, want_h)) = preferred.filter(|mode| *mode != (w, h)) {
+        if let Some(fb) = ramfb::configure(handle, want_w, want_h) {
+            veltrix_uart::print("[ramfb] native scanout configured\r\n");
+            log_framebuffer(&fb);
+            return Some(fb);
+        }
+    }
     let mut fb = gop.frame_buffer();
     let phys = fb.as_mut_ptr() as usize;
     let size = fb.size();
@@ -260,21 +271,7 @@ fn probe_uefi_gop() -> Option<FbDescriptor> {
         }
     }
 
-    veltrix_uart::print("[gop] res=");
-    print_u64(w as u64);
-    veltrix_uart::print("x");
-    print_u64(h as u64);
-    veltrix_uart::print(" stride=");
-    print_u64(stride as u64);
-    veltrix_uart::print(" fmt=");
-    print_u64(fmt as u64);
-    veltrix_uart::print(" pa=");
-    print_hex_u64(phys as u64);
-    veltrix_uart::print(" size=");
-    print_u64(size as u64);
-    veltrix_uart::print("\r\n");
-
-    Some(FbDescriptor {
+    let fb = FbDescriptor {
         phys_base: phys,
         size_bytes: size,
         width: w as u32,
@@ -282,7 +279,26 @@ fn probe_uefi_gop() -> Option<FbDescriptor> {
         stride_pixels: stride as u32,
         pixel_format: fmt,
         in_ram: phys >= 0x4000_0000,
-    })
+    };
+    log_framebuffer(&fb);
+    Some(fb)
+}
+
+#[cfg(feature = "pulse")]
+fn log_framebuffer(fb: &FbDescriptor) {
+    veltrix_uart::print("[gop] res=");
+    print_u64(fb.width as u64);
+    veltrix_uart::print("x");
+    print_u64(fb.height as u64);
+    veltrix_uart::print(" stride=");
+    print_u64(fb.stride_pixels as u64);
+    veltrix_uart::print(" fmt=");
+    print_u64(fb.pixel_format as u64);
+    veltrix_uart::print(" pa=");
+    print_hex_u64(fb.phys_base as u64);
+    veltrix_uart::print(" size=");
+    print_u64(fb.size_bytes as u64);
+    veltrix_uart::print("\r\n");
 }
 
 #[cfg(feature = "pulse")]

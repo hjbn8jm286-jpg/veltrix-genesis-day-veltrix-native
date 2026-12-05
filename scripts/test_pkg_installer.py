@@ -47,15 +47,18 @@ class QuietHandler(http.server.SimpleHTTPRequestHandler):
 
 
 class QemuHarness:
-    def __init__(self, tmp: Path) -> None:
+    def __init__(self, tmp: Path, existing_data: Path | None = None, *, qmp: Path | None = None) -> None:
         qemu, efi, vars_fd = find_qemu()
         self.vars = tmp / "vars.fd"
         shutil.copy2(vars_fd, self.vars)
         self.esp = tmp / "esp"
         shutil.copytree(ROOT / "esp", self.esp)
-        self.data_img = tmp / "data.img"
-        with open(self.data_img, "wb") as f:
-            f.truncate(16 * 1024 * 1024)
+        self.data_img = existing_data or tmp / "data.img"
+        if existing_data is None:
+            with self.data_img.open("xb") as f:
+                f.truncate(16 * 1024 * 1024)
+        elif not self.data_img.is_file():
+            raise ValueError("existing data image is missing")
         bootfs = ROOT / "target" / "disks" / "bootfs.img"
         assert bootfs.is_file(), f"missing {bootfs}"
 
@@ -74,12 +77,14 @@ class QemuHarness:
             "-drive", f"format=raw,file=fat:rw:{self.esp}",
             "-drive", f"if=none,id=bootdisk,format=raw,readonly=on,file={bootfs}",
             "-device", "virtio-blk-device,drive=bootdisk",
-            "-drive", f"if=none,id=datablk,format=raw,file={self.data_img}",
+            "-drive", f"if=none,id=datablk,format=raw,file={'blkdebug::' if qmp else ''}{self.data_img}",
             "-device", "virtio-blk-device,drive=datablk",
             "-device", "virtio-rng-device",
             "-netdev", "user,id=n0",
             "-device", "virtio-net-device,netdev=n0,mac=52:54:00:30:30:01",
         ]
+        if qmp:
+            cmd += ["-qmp", f"unix:{qmp},server=on,wait=off"]
         self.p = subprocess.Popen(
             cmd,
             stdin=subprocess.PIPE,
