@@ -1,0 +1,19 @@
+   Compiling sdk_horizon_demo v0.1.0 (/Users/dangzihao/Veltrix-Horizon-Continue/Veltrix-Native/sdk/templates/sdk_horizon_demo)
+    Finished `release` profile [optimized] target(s) in 0.38s
+[veltrix-sdk] built /Users/dangzihao/Veltrix-Horizon-Continue/Veltrix-Native/target/sdk-apps/sdk_horizon_demo.elf (13248 bytes)
+   Compiling sdk_horizon_demo v0.1.0 (/Users/dangzihao/Veltrix-Horizon-Continue/Veltrix-Native/sdk/templates/sdk_horizon_demo)
+    Finished `release` profile [optimized] target(s) in 0.18s
+[veltrix-sdk] built /Users/dangzihao/Veltrix-Horizon-Continue/Veltrix-Native/target/sdk-apps/sdk_horizon_demo.elf (13248 bytes)
+[mkvpk] wrote /Users/dangzihao/Veltrix-Horizon-Continue/Veltrix-Native/target/vpk/sdk_horizon_demo_v1.vpk id=sdk_horizon_demo v=1 elf=13248 res=0 total=13472 tampered=False
+[mkvpk] wrote /Users/dangzihao/Veltrix-Horizon-Continue/Veltrix-Native/target/vpk/sdk_horizon_demo_tampered.vpk id=sdk_horizon_demo v=1 elf=13248 res=0 total=13472 tampered=True
+[mkvpk] wrote /Users/dangzihao/Veltrix-Horizon-Continue/Veltrix-Native/target/vpk/sdk_horizon_demo_v2.vpk id=sdk_horizon_demo v=2 elf=13248 res=0 total=13472 tampered=False
+[test_pkg_installer] HTTP VPK repo listening on 127.0.0.1:57365
+[PASS] boot + svc_pkg online + v_shell ready
+[PASS] sys init / check / backup / verify
+[PASS] tampered VPK rejected by Ed25519/SHA256 verification
+[PASS] signed v1 pulled over HTTP & executed (runs=1)
+[PASS] signed v2 upgrade & appdata preserved (runs=2)
+[PASS] rollback v2->v1 verified with appdata preserved (runs=3)
+[PASS] system snapshot restore after config corruption
+[PASS] warm reboot persistence verified (v=1 runs=4)
+ALL PHASE 3 TESTS PASSED!

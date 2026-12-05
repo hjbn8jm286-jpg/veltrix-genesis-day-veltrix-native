@@ -1,0 +1,56 @@
+{
+  "source_sha256": {
+    "kernel": "442f47f9402dfd8926931cab63d856d7971e2a77106909e682ea96d2aee2567a",
+    "bootfs": "eecf274ae8ecb7642653a00da5ea79621c1932de0ea049b8756bc365db6aaf3c"
+  },
+  "capture": "guest QMP screendump / VirtIO tablet",
+  "writable_storage": "fresh disposable data.img + private ESP and firmware variables",
+  "frames": 177,
+  "fps": 6,
+  "wall_seconds": 29.85,
+  "screens": [
+    {
+      "seconds": 0.5,
+      "screen": "desktop"
+    },
+    {
+      "seconds": 6.0,
+      "screen": "approval-required"
+    },
+    {
+      "seconds": 10.01,
+      "screen": "vlens-agents"
+    },
+    {
+      "seconds": 13.5,
+      "screen": "vlens-media"
+    },
+    {
+      "seconds": 16.0,
+      "screen": "vlens-audit"
+    },
+    {
+      "seconds": 20.0,
+      "screen": "vmail"
+    },
+    {
+      "seconds": 24.0,
+      "screen": "vtx"
+    },
+    {
+      "seconds": 28.01,
+      "screen": "aurum"
+    }
+  ],
+  "changed_body_pixels": {
+    "vlens-agents -> vlens-media": 39665,
+    "vlens-media -> vlens-audit": 33478
+  },
+  "video_sha256": "b12c48a4bec0b906d5aa1b0159cff44505deda006a6114010cdb442fda246936",
+  "compositor_frame_bytes": 28800,
+  "worker_pids": [
+    22,
+    23
+  ],
+  "approval_required": true
+}

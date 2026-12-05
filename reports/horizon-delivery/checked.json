@@ -1,0 +1,16 @@
+{
+  "packaging_commit": "9c81ddb50f64677063ee53a115bc067db55ad5a7",
+  "manifest_sha256": "dbd67ce71bfadca78a681c3424f84d4e1d133dcecc32b4dc392fa32f3bf8ecdc",
+  "verified_files": 11,
+  "efi": "442f47f9402dfd8926931cab63d856d7971e2a77106909e682ea96d2aee2567a",
+  "bootfs": "eecf274ae8ecb7642653a00da5ea79621c1932de0ea049b8756bc365db6aaf3c",
+  "launch_modes": {
+    "1280x720": "1280x720",
+    "1920x1080": "1920x1080",
+    "9999x9999": "1024x768",
+    "default": "1024x768"
+  },
+  "vmail_gui_confirmed": true,
+  "frames_recorded": 177,
+  "transaction_regressions_passed": 9
+}

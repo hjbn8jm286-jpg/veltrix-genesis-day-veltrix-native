@@ -1,0 +1,27 @@
+QEMU=/Users/dangzihao/Veltrix-Native-tools/cellar/qemu/11.1.3/bin/qemu-system-aarch64
+EFI=/Users/dangzihao/Veltrix-Native-tools/cellar/qemu/11.1.3/share/qemu/edk2-aarch64-code.fd
+VARS=/Users/dangzihao/Veltrix-Native-tools/cellar/qemu/11.1.3/share/qemu/edk2-arm-vars.fd
+BUILD-INFO: OK
+QUICKSTART.md: OK
+bootfs.img: OK
+esp/EFI/BOOT/BOOTAA64.EFI: OK
+firmware/edk2-aarch64-code.fd: OK
+firmware/edk2-arm-vars.fd: OK
+firmware/edk2-licenses.txt: OK
+start-vos.sh: OK
+PASS Case A (with VirtIO-RNG): reaches v_shell
+PASS Case A: kernel reports CSPRNG online (virtio_rng=1)
+PASS Case A: rng info reports seeded=1 hw_sources=2
+PASS Case A: getrandom returns 2 distinct non-zero 16B samples
+PASS Case A: TCP listen succeeds with trusted entropy
+PASS Case A: V-Mail seals & sends using CSPRNG nonce
+PASS Case B (NO entropy device): reaches v_shell
+PASS Case B: kernel logs CSPRNG FAIL-CLOSED
+PASS Case B: rng info reports seeded=0 hw_sources=0
+PASS Case B: SYS_GETRANDOM fails closed with E_NOTFOUND (-6)
+PASS Case B: TCP listen REFUSED without trusted entropy
+PASS Case B: TCP connect REFUSED without trusted entropy
+PASS Case B: V-Mail REFUSES sealing without trusted entropy
+PASS Case B: TLS 1.3 handshake REFUSED without trusted entropy
+PASS no PANIC in either boot
+rng_pass=15 rng_fail=0 report=/Users/dangzihao/Veltrix-Horizon-Continue/Veltrix-Native/reports/horizon-dist/regression/rng-failclosed-20261205-130037.txt

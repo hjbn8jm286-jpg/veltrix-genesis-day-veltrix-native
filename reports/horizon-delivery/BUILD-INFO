@@ -1,0 +1,5 @@
+product=HORIZON
+version=0.3.0
+channel=development-snapshot
+packaging_checkout_head=9c81ddb50f64677063ee53a115bc067db55ad5a7
+runtime=native-qemu

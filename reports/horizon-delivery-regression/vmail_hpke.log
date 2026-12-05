@@ -1,0 +1,72 @@
+QEMU=/Users/dangzihao/Veltrix-Native-tools/cellar/qemu/11.1.3/bin/qemu-system-aarch64
+EFI=/Users/dangzihao/Veltrix-Native-tools/cellar/qemu/11.1.3/share/qemu/edk2-aarch64-code.fd
+VARS=/Users/dangzihao/Veltrix-Native-tools/cellar/qemu/11.1.3/share/qemu/edk2-arm-vars.fd
+[test_vmail_hpke] 1) Host unit tests (abi + federation-sdk HPKE V-Mail envelope)
+
+running 11 tests
+...........
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.15s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 9 tests
+.........
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 3 tests
+...
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 5 tests
+.....
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+BUILD-INFO: OK
+QUICKSTART.md: OK
+Start HORIZON.command: OK
+bootfs.img: OK
+esp/EFI/BOOT/BOOTAA64.EFI: OK
+firmware/edk2-aarch64-code.fd: OK
+firmware/edk2-arm-vars.fd: OK
+firmware/edk2-licenses.txt: OK
+scripts/horizon_guest_disk.py: OK
+scripts/horizon_volume.py: OK
+start-vos.sh: OK
+PASS Boot VM-A shell+vmail-net
+PASS Boot VM-B shell+vmail-net
+PASS Register/login alice on A
+PASS Register/login bob on B
+PASS Alice keygen produced 64-hex pk
+PASS Bob keygen produced 64-hex pk
+PASS Alice trusts Bob pk
+PASS Bob trusts Alice pk
+PASS Local bob keygen ok
+PASS Alice login restores wrapped sk
+PASS Same-host HPKE send
+PASS Bob-local login restores wrapped sk
+PASS Same-host HPKE open subject+body
+PASS Alice re-login restores sk for dual-VM
+PASS Dual-VM queue HPKE+TLS mail A->B
+PASS Dual-VM TLS transport ok
+PASS Bob inbox shows alice
+PASS Bob opens HPKE without passphrase
+PASS Wire 7525 has no plaintext secrets/body
+PASS A dmesg dump has no HPKE secrets/body
+PASS B dmesg dump has no HPKE secrets/body
+vmail_hpke_pass=21 vmail_hpke_fail=0

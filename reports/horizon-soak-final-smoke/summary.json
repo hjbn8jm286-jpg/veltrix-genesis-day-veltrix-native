@@ -1,0 +1,26 @@
+{
+  "status": "passed",
+  "requested_seconds": 90,
+  "cycles": 18,
+  "inputs": {
+    "bootfs.img": "eecf274ae8ecb7642653a00da5ea79621c1932de0ea049b8756bc365db6aaf3c",
+    "BOOTAA64.EFI": "442f47f9402dfd8926931cab63d856d7971e2a77106909e682ea96d2aee2567a"
+  },
+  "baseline": {
+    "free_pages": 127756,
+    "total_pages": 130816,
+    "shm_objects": 0,
+    "shm_pages": 0,
+    "processes": 16,
+    "threads": 16
+  },
+  "elapsed_seconds": 90.47,
+  "last": {
+    "free_pages": 127756,
+    "total_pages": 130816,
+    "shm_objects": 0,
+    "shm_pages": 0,
+    "processes": 16,
+    "threads": 16
+  }
+}

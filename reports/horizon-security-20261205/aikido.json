@@ -120,5 +120,29 @@
   "aikido-copy-bounds": {
     "status": "error",
     "reason": "Scan failed: A timeout occured trying to connect to Aikido. Are there any mechanisms that could interfere with the connection (firewall, VPN,...)?"
+  },
+  "hd-and-package-final": {
+    "status": "scanned",
+    "scanned_files": 4,
+    "issues": [
+      {
+        "issue_file": "kernel/src/ramfb.rs",
+        "issue_start_line": 79,
+        "issue_rule_id": "AIK_Rust-unsafe-bounds",
+        "issue_severity": 40
+      },
+      {
+        "issue_file": "kernel/src/ramfb.rs",
+        "issue_start_line": 80,
+        "issue_rule_id": "AIK_Rust-unsafe-bounds",
+        "issue_severity": 40
+      },
+      {
+        "issue_file": "kernel/src/ramfb.rs",
+        "issue_start_line": 96,
+        "issue_rule_id": "AIK_Rust-unsafe-bounds",
+        "issue_severity": 40
+      }
+    ]
   }
 }

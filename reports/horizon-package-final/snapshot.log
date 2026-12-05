@@ -1,0 +1,12 @@
+sys init -> initialized
+write /data/etc/horizon.conf preserved-marker -> wrote
+sys backup -> snapshot saved OK
+cp /bin/u_ext_hello /data/etc/horizon.conf -> copied
+sys backup -> snapshot FAILED
+sys verify -> snapshot CRC32 VERIFIED
+sys restore -> snapshot restored OK
+cat /data/etc/horizon.conf -> preserved-marker
+write /data/backup/sys_snapshot.vdb invalid-data -> wrote
+sys verify -> verify FAILED
+sys restore -> restore FAILED
+cat /data/etc/horizon.conf -> preserved-marker

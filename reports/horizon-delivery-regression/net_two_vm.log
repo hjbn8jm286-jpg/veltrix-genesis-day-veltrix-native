@@ -1,0 +1,60 @@
+QEMU=/Users/dangzihao/Veltrix-Native-tools/cellar/qemu/11.1.3/bin/qemu-system-aarch64
+EFI=/Users/dangzihao/Veltrix-Native-tools/cellar/qemu/11.1.3/share/qemu/edk2-aarch64-code.fd
+VARS=/Users/dangzihao/Veltrix-Native-tools/cellar/qemu/11.1.3/share/qemu/edk2-arm-vars.fd
+BUILD-INFO: OK
+QUICKSTART.md: OK
+Start HORIZON.command: OK
+bootfs.img: OK
+esp/EFI/BOOT/BOOTAA64.EFI: OK
+firmware/edk2-aarch64-code.fd: OK
+firmware/edk2-arm-vars.fd: OK
+firmware/edk2-licenses.txt: OK
+scripts/horizon_guest_disk.py: OK
+scripts/horizon_volume.py: OK
+start-vos.sh: OK
+PASS VM-A reaches v_shell prompt
+PASS VM-B reaches v_shell prompt
+PASS A static ip applied
+PASS B static ip applied
+PASS A udp bind 7001
+PASS B udp bind 7002
+PASS A sends UDP to B (ARP resolved by guests)
+PASS B receives A datagram over the QEMU link
+PASS B sends UDP to A
+PASS A receives B datagram over the QEMU link
+PASS A pings B across the link
+PASS both guests report the static address in net info
+PASS A learned B via ARP
+PASS A tcp listen 7401
+PASS B tcp connect #1 to A
+PASS B tcp connect #2 to A (concurrent backlog)
+PASS A tcp accept #1
+PASS A tcp accept #2 (multi-connection)
+PASS B->A conn1 send
+PASS B->A conn2 send
+PASS A recv conn2
+PASS A recv conn1
+PASS A->B conn1 send
+PASS A->B conn2 send
+PASS B recv conn1
+PASS B recv conn2
+PASS A observes EOF on conn1 close
+PASS A observes EOF on conn2 close
+PASS zero RST packets on wire after graceful close
+PASS A tcp listen 7402 (lossy wire)
+PASS B tcp connect to 7402
+PASS A tcp accept on 7402
+PASS B sends TCP data across lossy wire
+PASS A receives full TCP data after real RTO retransmit
+PASS A receives EOF after real FIN retransmit
+PASS wire relay really dropped 1 DATA and 1 FIN frame
+PASS VM-B reports real tcp_retrans >= 2 (DATA + FIN)
+PASS A re-listens on same port 7401 after close
+PASS B reconnects to 7401
+PASS A accepts reconnected peer
+PASS A receives post-reconnect TCP data
+PASS zero leaked sockets/waiters on VM-A after TIME_WAIT
+PASS zero leaked sockets/waiters on VM-B after TIME_WAIT
+PASS zero RST packets across entire two-VM TCP suite
+PASS no PANIC in either guest
+net2vm_pass=45 net2vm_fail=0 frames=52 dropped_data=1 dropped_fin=1 rst_seen=0 report=/Users/dangzihao/Veltrix-Horizon-Continue/Veltrix-Native/reports/horizon-delivery-regression/net-two-vm-tcp-20261205-132310.txt

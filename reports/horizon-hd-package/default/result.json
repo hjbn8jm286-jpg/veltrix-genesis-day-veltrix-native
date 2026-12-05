@@ -1,0 +1,10 @@
+{
+  "requested": "default",
+  "actual": "1024x768",
+  "native_ramfb": false,
+  "stride": 1024,
+  "bytes": 3145728,
+  "changed_client_pixels": 276424,
+  "kernel_sha256": "442f47f9402dfd8926931cab63d856d7971e2a77106909e682ea96d2aee2567a",
+  "bootfs_sha256": "eecf274ae8ecb7642653a00da5ea79621c1932de0ea049b8756bc365db6aaf3c"
+}

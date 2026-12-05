@@ -1,0 +1,6 @@
+[Veltrix OS 0.3.0 — HORIZON] Booting native-qemu...
+  QEMU:   /Users/dangzihao/Veltrix-Native-tools/cellar/qemu/11.1.3/bin/qemu-system-aarch64 (HVF (Apple Silicon hardware virtualization))
+  Kernel: /tmp/vos-gui-n1851ssp/esp/EFI/BOOT/BOOTAA64.EFI
+  BootFS: /tmp/vos-gui-n1851ssp/bootfs.img (RO)
+  DataFS: /tmp/vos-gui-n1851ssp/data.img (RW persistent)
+qemu-system-aarch64: terminating on signal 15 from pid 29175 (<unknown process>)

@@ -1,0 +1,20 @@
+[mkvpk] wrote /tmp/vos-qpk-2e0415dk/packages/dependency.vpk id=hist_dep v=1 elf=13248 res=0 total=13472 tampered=False
+[mkvpk] wrote /tmp/vos-qpk-2e0415dk/packages/v1.vpk id=hist_demo v=1 elf=13248 res=18 total=13490 tampered=False
+[mkvpk] wrote /tmp/vos-qpk-2e0415dk/packages/v2.vpk id=hist_demo v=2 elf=13248 res=22 total=13494 tampered=False
+[mkvpk] wrote /tmp/vos-qpk-2e0415dk/packages/v3.vpk id=hist_demo v=3 elf=13248 res=0 total=13472 tampered=False
+[mkvpk] wrote /tmp/vos-qpk-2e0415dk/packages/v4.vpk id=hist_demo v=4 elf=13248 res=14 total=13486 tampered=False
+[mkvpk] wrote /tmp/vos-qpk-2e0415dk/packages/new_first.vpk id=new_first v=1 elf=13248 res=8 total=13480 tampered=False
+[mkvpk] wrote /tmp/vos-qpk-2e0415dk/packages/new_again.vpk id=new_again v=1 elf=13248 res=8 total=13480 tampered=False
+PASS failed first installs for two distinct IDs reclaim all directory and scratch inodes
+PASS live VFSW out of inodes during upgrade; previous executable, resources, manifest and user data survive
+PASS changed rollback resource with the same length is rejected; installed v2 remains complete
+PASS full signed v1 manifest restored; previous dependency enforced on launch, SHA and permissions survive reboot
+PASS rollback to release with zero resources removes new resource
+PASS legacy registry without previous metadata keeps current app and data; next upgrade restores verifiable rollback
+RETRY HTTP timeout before submission during crash test
+OBSERVED real disk write #374, journal present and new resource published
+PASS cold boot after forced power loss during live upgrade restores previous release and user data
+PASS uninstall removes an empty package directory, preserves a nonempty directory and user document; boot reclaims abandoned staging
+[mkvpk] wrote /var/folders/p0/4mydp2x97t904qgfrpg4s3y00000gn/T/vos-vpk-disk-full-0e8kxbfi/packages/old.vpk id=space_demo v=1 elf=13248 res=3 total=13475 tampered=False
+[mkvpk] wrote /var/folders/p0/4mydp2x97t904qgfrpg4s3y00000gn/T/vos-vpk-disk-full-0e8kxbfi/packages/new.vpk id=space_demo v=2 elf=13248 res=196608 total=210080 tampered=False
+PASS VFSW sector exhaustion with 153600 bytes free and 103 available inodes; old executable and resource survive reboot

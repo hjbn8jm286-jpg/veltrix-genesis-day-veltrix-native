@@ -1,0 +1,26 @@
+app launch hello
+[ext:hello] loaded_from_disk tag=EXT_V1_ORIGINAL pid=39 uptime=97309
+[v_shell] ran /bin/u_ext_hello pid=39 exit=0 faulted=0
+veltrix> vtx cpu
+vtx: source=scheduler pid=19 run_ticks=11 active_cores=1 smp_enabled=0 mem/storage/net/task/ai=unavailable charged=0
+veltrix> service status
+SERVICE              OWNER_PID
+veltrix.vfs  pid=1
+veltrix.init  pid=2
+veltrix.kv  pid=3
+veltrix.echo  pid=4
+veltrix.vmail  pid=5
+veltrix.vlens.entity  pid=10
+veltrix.federation  pid=11
+veltrix.vtx  pid=12
+veltrix.pkg  pid=13
+veltrix.log  pid=15
+veltrix.net  pid=16
+veltrix.aurum  pid=14
+veltrix.media  pid=17
+veltrix.vmail.net  pid=18
+SUPERVISOR (v_init): spawned=33 active=9 restarts=3 capped=1
+veltrix> mem
+PMM: total=523264 KiB used=12240 KiB free=511024 KiB (pages=127756/130816)
+SHM: objects=0 pages=0 | active procs=16 threads=16
+veltrix> 
