@@ -1621,13 +1621,45 @@ impl FedDaemon {
                 self.ensure_local_node_keys();
                 let my_id = self.identity_id.clone();
                 let my_dom = self.domain_id.clone();
-                let (st_str, reply_txt) = if svc.contains("aurum") || svc.contains("vault") || svc.contains("vmail") {
+                let (st_str, reply_txt) = if svc == "domain_secret"
+                    || svc == "domain_read"
+                    || svc.contains("aurum")
+                    || svc.contains("vault")
+                    || svc.contains("vmail")
+                {
                     self.auth_denies = self.auth_denies.saturating_add(1);
                     ("ERR", String::from("E_PERM:private_domain_isolated"))
                 } else {
                     match svc {
                         "ping" => ("OK", format!("PONG|{my_id}|{my_dom}")),
                         "echo" => ("OK", format!("ECHO|{my_id}|{payload}")),
+                        "domain_public" => {
+                            let catalog = self.domains.public_catalog();
+                            if payload.is_empty() {
+                                ("OK", if catalog.is_empty() { String::from("EMPTY") } else { catalog })
+                            } else if catalog.lines().any(|line| line.split('|').next() == Some(payload.as_str())) {
+                                let line = catalog
+                                    .lines()
+                                    .find(|line| line.starts_with(&format!("{payload}|")))
+                                    .unwrap_or("");
+                                ("OK", line.to_string())
+                            } else {
+                                ("ERR", String::from("E_NOTFOUND"))
+                            }
+                        }
+                        "treaty_offer" => {
+                            let mut it = payload.split('|');
+                            let sender_domain = it.next().unwrap_or("");
+                            let local_domain = it.next().unwrap_or("");
+                            let treaty_id = it.next().unwrap_or("");
+                            match self.domains.accept_lateral(local_domain, from_node, sender_domain, treaty_id) {
+                                Ok(()) => {
+                                    self.save_domains();
+                                    ("OK", format!("TREATY_ACCEPTED|{treaty_id}|parent=-"))
+                                }
+                                Err(_) => ("ERR", String::from("E_PERM")),
+                            }
+                        }
                         "status" => (
                             "OK",
                             format!("STATUS|node={my_id}|dom={my_dom}|nodes={}|sealed={}", self.nodes.len(), self.sealed_inbox.len()),
@@ -2614,7 +2646,9 @@ impl FedDaemon {
             FED_OP_INBOX_SEARCH | FED_OP_MAIL_ROUTE | FED_OP_MAIL_INBOX | FED_OP_MAIL_READ => {
                 self.check_cap(pid, FED_CAP_RECV, false)
             }
-            FED_OP_DOMAIN_CREATE => self.check_cap(pid, FED_CAP_DOMAIN_CREATE, false),
+            FED_OP_DOMAIN_CREATE | FED_OP_DOMAIN_RESTRICT | FED_OP_DOMAIN_TREATY => {
+                self.check_cap(pid, FED_CAP_DOMAIN_CREATE, false)
+            }
             FED_OP_DOMAIN_DISCOVER | FED_OP_DOMAIN_READ | FED_OP_DOMAIN_SPEND | FED_OP_DOMAIN_DISSOLVE
             | FED_OP_DOMAIN_MEMBER | FED_OP_DOMAIN_CHILDREN => {
                 self.has_any_cap(pid, FED_CAP_ALL | FED_CAP_DOMAIN_CREATE)
@@ -2678,6 +2712,8 @@ impl FedDaemon {
             FED_OP_DOMAIN_DISSOLVE => self.op_domain_dissolve(&caller_proc, req_str),
             FED_OP_DOMAIN_MEMBER => self.op_domain_member(&caller_proc, req_str),
             FED_OP_DOMAIN_CHILDREN => self.op_domain_children(&caller_proc, req_str),
+            FED_OP_DOMAIN_RESTRICT => self.op_domain_restrict(&caller_proc, req_str),
+            FED_OP_DOMAIN_TREATY => self.op_domain_treaty(&caller_proc, req_str),
             _ => Err(E_NOSYS),
         };
 
@@ -2805,6 +2841,43 @@ impl FedDaemon {
                 Ok(String::from("MEMBER"))
             }
             Err(err) => Err(map_domain_err(err)),
+        }
+    }
+
+    fn op_domain_restrict(&mut self, caller: &str, req: &str) -> Result<String, i64> {
+        let Some((id, secret)) = req.split_once('|') else {
+            return Err(E_INVAL);
+        };
+        match self.domains.restrict(caller, id, secret) {
+            Ok(()) => {
+                self.save_domains();
+                Ok(String::from("RESTRICTED"))
+            }
+            Err(err) => Err(map_domain_err(err)),
+        }
+    }
+
+    fn op_domain_treaty(&mut self, caller: &str, req: &str) -> Result<String, i64> {
+        let parts: Vec<&str> = req.split('|').collect();
+        if parts.len() != 3 {
+            return Err(E_INVAL);
+        }
+        let (local, peer_node, peer_domain) = (parts[0], parts[1], parts[2]);
+        let id = self
+            .domains
+            .open_treaty(caller, local, peer_node, peer_domain)
+            .map_err(map_domain_err)?;
+        let remote = self.op_remote_call(&format!("{peer_node}|treaty_offer|{local}|{peer_domain}|{id}"));
+        match remote {
+            Ok(reply) => {
+                self.save_domains();
+                Ok(format!("TREATY|{id}|{reply}"))
+            }
+            Err(err) => {
+                let _ = self.domains.revoke_treaty(caller, &id);
+                self.save_domains();
+                Err(err)
+            }
         }
     }
 

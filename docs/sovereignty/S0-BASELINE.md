@@ -25,4 +25,4 @@ QEMU proof, one VM, two extra EL0 processes, same data disk across a PSCI reboot
 - `u_domain_outsider`, holding only status capability, printed `OUTSIDER_HIDDEN`
 - after reboot the public root was still discoverable and the private read was still denied
 
-That is an EL0 policy and persistence proof. It is not the chapter 65 two-node acceptance, so this slice stays `native-component`, not `native-live`. MLS on EL0 remains `E_NOSYS`. `production_clearance=false`.
+The later two-node proof is in `docs/sovereignty/DELIVERY.md`. It covers the public catalog, private hiding, restrict, lateral treaty, wire cut, and reboot. A separate two-node AURUM run covers the 1:1 bind and private chat. The slice stays `native-component`, not `native-live`. MLS on EL0 remains `E_NOSYS`. `production_clearance=false`. Bridge VM tunnels, VTX hiring, and a three-agent V-Lens meeting were not claimed.

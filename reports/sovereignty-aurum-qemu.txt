@@ -1,0 +1,11 @@
+QEMU two-node AURUM private federation
+node_a=vos-8c5a0187
+node_b=vos-1360696c
+bind=1:1, third bind err=-14
+chat=opened on the peer only
+letter=opened on the peer only
+vault_stat=hidden from the shell
+remote_aurum=permission denied
+remote_domain_secret=permission denied
+wire=plaintext absent
+production_clearance=false

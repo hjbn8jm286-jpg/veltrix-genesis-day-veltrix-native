@@ -940,6 +940,8 @@ pub const FED_OP_DOMAIN_SPEND: u64 = 51;    // SHM: domain_id|amount
 pub const FED_OP_DOMAIN_DISSOLVE: u64 = 52; // SHM: domain_id
 pub const FED_OP_DOMAIN_MEMBER: u64 = 53;   // SHM: domain_id|principal (owner only)
 pub const FED_OP_DOMAIN_CHILDREN: u64 = 54; // SHM: parent_id -> child ids, no secrets
+pub const FED_OP_DOMAIN_RESTRICT: u64 = 55;  // SHM: domain_id|new_secret (owner rotates and hides)
+pub const FED_OP_DOMAIN_TREATY: u64 = 56;    // SHM: local_root|peer_node|peer_root (lateral, no parent)
 
 /// Per-application Federation capability bitmask (default-deny).
 pub const FED_CAP_STATUS: u32 = 1 << 0;

@@ -98,3 +98,55 @@ seq|3
         .unwrap_err();
     assert_eq!(err, DomainError::Cycle);
 }
+
+#[test]
+fn public_domain_can_be_restricted_and_the_old_secret_is_gone() {
+    let mut domains = reg();
+    let root = domains
+        .create("alice", true, None, "public-root", Visibility::Public, Lifecycle::Persistent, 100, "root-secret", false)
+        .unwrap();
+    let child = domains
+        .create("alice", true, Some(&root), "public-child", Visibility::Public, Lifecycle::Persistent, 10, "old-secret", false)
+        .unwrap();
+    domains.restrict("alice", &child, "rotated-secret").unwrap();
+    assert!(domains.public_catalog().contains("public-root"));
+    assert!(!domains.public_catalog().contains("public-child"));
+    assert!(!domains.public_catalog().contains("old-secret"));
+    assert!(!domains.public_catalog().contains("rotated-secret"));
+    assert_eq!(domains.discover("carol", &child).unwrap_err(), DomainError::NotFound);
+    assert_eq!(domains.read_secret("alice", &child).unwrap(), "rotated-secret");
+    assert_eq!(domains.exposure_risks(), vec![child.clone()]);
+    let stored = domains.export_store();
+    let mut restored = reg();
+    restored.import_store(&stored).unwrap();
+    assert_eq!(restored.exposure_risks(), vec![child.clone()]);
+    assert_eq!(restored.read_secret("alice", &child).unwrap(), "rotated-secret");
+}
+
+#[test]
+fn lateral_treaty_does_not_make_either_domain_a_child() {
+    let mut left = reg();
+    let local = left
+        .create("alice", true, None, "left-root", Visibility::Public, Lifecycle::Persistent, 40, "left-secret", false)
+        .unwrap();
+    let child = left
+        .create("alice", true, Some(&local), "left-child", Visibility::Private, Lifecycle::Temporary, 5, "c", false)
+        .unwrap();
+    assert_eq!(
+        left.open_treaty("alice", &child, "vos-peer", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb").unwrap_err(),
+        DomainError::Denied
+    );
+    let id = left.open_treaty("alice", &local, "vos-peer", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb").unwrap();
+    assert_eq!(left.parent_of(&local), None);
+    assert!(left.list_children("alice", &local).unwrap().iter().all(|item| item != "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"));
+
+    let mut right = reg();
+    let peer = right
+        .create("bob", true, None, "right-root", Visibility::Public, Lifecycle::Persistent, 40, "right-secret", false)
+        .unwrap();
+    right.accept_lateral(&peer, "vos-peer", &local, &id).unwrap();
+    assert_eq!(right.parent_of(&peer), None);
+    right.revoke_treaty("bob", &id).unwrap();
+    assert!(!right.treaty_active(&id));
+    assert_eq!(right.accept_lateral(&peer, "vos-peer", &local, &id).unwrap_err(), DomainError::Conflict);
+}

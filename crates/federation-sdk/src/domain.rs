@@ -82,10 +82,20 @@ struct Domain {
     secret: String,
 }
 
+struct Treaty {
+    id: String,
+    local: String,
+    peer_node: String,
+    peer_domain: String,
+    active: bool,
+}
+
 pub struct DomainRegistry {
     domains: BTreeMap<String, Domain>,
     members: BTreeMap<String, BTreeSet<String>>,
     retired: BTreeSet<String>,
+    risks: BTreeSet<String>,
+    treaties: BTreeMap<String, Treaty>,
     seq: u64,
 }
 
@@ -95,6 +105,8 @@ impl DomainRegistry {
             domains: BTreeMap::new(),
             members: BTreeMap::new(),
             retired: BTreeSet::new(),
+            risks: BTreeSet::new(),
+            treaties: BTreeMap::new(),
             seq: 1,
         }
     }
@@ -273,6 +285,111 @@ impl DomainRegistry {
         Ok(ids)
     }
 
+    pub fn public_catalog(&self) -> String {
+        let mut rows: Vec<String> = self
+            .list_public()
+            .iter()
+            .map(|view| format!("{}|{}", view.id, view.name))
+            .collect();
+        rows.sort();
+        rows.join("\n")
+    }
+
+    pub fn restrict(&mut self, caller: &str, id: &str, new_secret: &str) -> Result<(), DomainError> {
+        if !valid_secret(new_secret) {
+            return Err(DomainError::Inconsistent);
+        }
+        let domain = self.domains.get(id).ok_or(DomainError::NotFound)?;
+        if domain.status != DomainStatus::Active || domain.owner != caller {
+            return Err(DomainError::Denied);
+        }
+        if domain.visibility == Visibility::Private {
+            return Err(DomainError::Conflict);
+        }
+        self.risks.insert(id.to_string());
+        let domain = self.domains.get_mut(id).ok_or(DomainError::NotFound)?;
+        domain.visibility = Visibility::Private;
+        domain.secret = new_secret.to_string();
+        Ok(())
+    }
+
+    pub fn exposure_risks(&self) -> Vec<String> {
+        self.risks.iter().cloned().collect()
+    }
+
+    pub fn parent_of(&self, id: &str) -> Option<String> {
+        self.domains.get(id).and_then(|domain| domain.parent.clone())
+    }
+
+    pub fn open_treaty(
+        &mut self,
+        caller: &str,
+        local: &str,
+        peer_node: &str,
+        peer_domain: &str,
+    ) -> Result<String, DomainError> {
+        self.lateral_root(caller, local, true)?;
+        if !valid_token(peer_node) || !valid_token(peer_domain) || peer_domain == local {
+            return Err(DomainError::Inconsistent);
+        }
+        let id = self.mint_id(caller, Some(local), peer_domain)?;
+        self.treaties.insert(
+            id.clone(),
+            Treaty {
+                id: id.clone(),
+                local: local.to_string(),
+                peer_node: peer_node.to_string(),
+                peer_domain: peer_domain.to_string(),
+                active: true,
+            },
+        );
+        Ok(id)
+    }
+
+    pub fn accept_lateral(
+        &mut self,
+        local: &str,
+        peer_node: &str,
+        peer_domain: &str,
+        treaty_id: &str,
+    ) -> Result<(), DomainError> {
+        self.lateral_root("", local, false)?;
+        if !valid_token(peer_node) || !valid_token(peer_domain) || !valid_token(treaty_id) {
+            return Err(DomainError::Inconsistent);
+        }
+        if self.treaties.contains_key(treaty_id) {
+            return Err(if self.treaties.get(treaty_id).is_some_and(|t| t.active) {
+                DomainError::Conflict
+            } else {
+                DomainError::Conflict
+            });
+        }
+        self.treaties.insert(
+            treaty_id.to_string(),
+            Treaty {
+                id: treaty_id.to_string(),
+                local: local.to_string(),
+                peer_node: peer_node.to_string(),
+                peer_domain: peer_domain.to_string(),
+                active: true,
+            },
+        );
+        Ok(())
+    }
+
+    pub fn revoke_treaty(&mut self, caller: &str, treaty_id: &str) -> Result<(), DomainError> {
+        let treaty = self.treaties.get(treaty_id).ok_or(DomainError::NotFound)?;
+        let local = treaty.local.clone();
+        self.lateral_root(caller, &local, true)?;
+        let treaty = self.treaties.get_mut(treaty_id).ok_or(DomainError::NotFound)?;
+        treaty.active = false;
+        Ok(())
+    }
+
+    pub fn treaty_active(&self, treaty_id: &str) -> bool {
+        self.treaties.get(treaty_id).is_some_and(|treaty| treaty.active)
+    }
+
     pub fn spend(&mut self, caller: &str, id: &str, amount: u64) -> Result<(), DomainError> {
         if !self.is_member(id, caller) {
             return Err(DomainError::Denied);
@@ -351,6 +468,19 @@ impl DomainRegistry {
                 lines.push(format!("retired|{id}"));
             }
         }
+        for id in &self.risks {
+            lines.push(format!("risk|{id}"));
+        }
+        for treaty in self.treaties.values() {
+            lines.push(format!(
+                "treaty|{}|{}|{}|{}|{}",
+                treaty.id,
+                treaty.local,
+                treaty.peer_node,
+                treaty.peer_domain,
+                if treaty.active { "1" } else { "0" }
+            ));
+        }
         lines.push(format!("seq|{}", self.seq));
         lines.join("\n")
     }
@@ -367,6 +497,30 @@ impl DomainRegistry {
             }
             if let Some(n) = line.strip_prefix("seq|") {
                 fresh.seq = n.parse().map_err(|_| DomainError::BadRecord)?;
+                continue;
+            }
+            if let Some(id) = line.strip_prefix("risk|") {
+                if !valid_token(id) {
+                    return Err(DomainError::BadRecord);
+                }
+                fresh.risks.insert(id.to_string());
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix("treaty|") {
+                let p: Vec<&str> = rest.split('|').collect();
+                if p.len() != 5 || p[4] != "0" && p[4] != "1" {
+                    return Err(DomainError::BadRecord);
+                }
+                fresh.treaties.insert(
+                    p[0].to_string(),
+                    Treaty {
+                        id: p[0].to_string(),
+                        local: p[1].to_string(),
+                        peer_node: p[2].to_string(),
+                        peer_domain: p[3].to_string(),
+                        active: p[4] == "1",
+                    },
+                );
                 continue;
             }
             let p: Vec<&str> = line.split('|').collect();
@@ -489,12 +643,27 @@ impl DomainRegistry {
     fn creates_cycle(&self, parent: &str) -> bool {
         self.depth_of(parent).is_err()
     }
+
+    fn lateral_root(&self, caller: &str, id: &str, require_owner: bool) -> Result<(), DomainError> {
+        let domain = self.domains.get(id).ok_or(DomainError::NotFound)?;
+        if domain.status != DomainStatus::Active || domain.parent.is_some() {
+            return Err(DomainError::Denied);
+        }
+        if require_owner && domain.owner != caller {
+            return Err(DomainError::Denied);
+        }
+        Ok(())
+    }
 }
 
 impl Default for DomainRegistry {
     fn default() -> Self {
         Self::new()
     }
+}
+
+fn valid_secret(value: &str) -> bool {
+    !value.is_empty() && !value.contains('\n') && value.len() <= 1024
 }
 
 fn valid_token(value: &str) -> bool {

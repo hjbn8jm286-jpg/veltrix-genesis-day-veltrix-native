@@ -4701,6 +4701,34 @@ fn cmd_domain(vfs_ep: u32, init_ep: u32, arg: &[u8]) {
                 domain_spawn(fed_ep, init_ep, b"/bin/u_domain_child", FED_CAP_DOMAIN_CREATE);
             }
         }
+        b"restrict" => {
+            let (id, secret) = split_first(rest);
+            if id.is_empty() || secret.is_empty() {
+                print("usage: domain restrict <domain_id> <new_secret>\n");
+            } else {
+                let mut req = alloc::vec::Vec::new();
+                req.extend_from_slice(id);
+                req.push(b'|');
+                req.extend_from_slice(secret);
+                domain_call(fed_ep, FED_OP_DOMAIN_RESTRICT, &req);
+            }
+        }
+        b"treaty" => {
+            let (local, r1) = split_first(rest);
+            let (peer_node, peer_domain) = split_first(r1);
+            let peer_domain = trim_ascii(peer_domain);
+            if local.is_empty() || peer_node.is_empty() || peer_domain.is_empty() {
+                print("usage: domain treaty <local_root> <peer_node> <peer_root>\n");
+            } else {
+                let mut req = alloc::vec::Vec::new();
+                req.extend_from_slice(local);
+                req.push(b'|');
+                req.extend_from_slice(peer_node);
+                req.push(b'|');
+                req.extend_from_slice(peer_domain);
+                domain_call(fed_ep, FED_OP_DOMAIN_TREATY, &req);
+            }
+        }
         b"outsider" => {
             let id = trim_ascii(rest);
             if id.is_empty() {
@@ -4711,7 +4739,7 @@ fn cmd_domain(vfs_ep: u32, init_ep: u32, arg: &[u8]) {
                 domain_spawn(fed_ep, init_ep, b"/bin/u_domain_outsider", FED_CAP_STATUS);
             }
         }
-        _ => print("usage: domain create|discover|list|read|children|member|child|outsider\n"),
+        _ => print("usage: domain create|discover|list|read|children|member|child|outsider|restrict|treaty\n"),
     }
     let _ = cap_close(fed_ep);
 }

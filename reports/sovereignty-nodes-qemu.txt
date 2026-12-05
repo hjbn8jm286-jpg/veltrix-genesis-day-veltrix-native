@@ -1,0 +1,18 @@
+QEMU two-node domain proof
+node_a=vos-082c5eb8
+node_b=vos-98d7ff02
+public_root=6b00f17a6d07cbbb0fc6424d40a4b49b
+public_child=7849246a0a4297625c9b025331232c6d
+public_grand=47138ba9be8c32f49e81b2f5dfed336c
+task_domain=52dde4477006bf759de9cae7401cd4f9
+agent_root=c5b7f58c0d6907c4f51cdea5746bd24b
+private_child=4ffca2fa53c21fcb899e3d88673472ef
+lateral_a=32b710a25ac6ee1e7022771c32511b4e
+lateral_b=79172a6277b9cd710913875d81447767
+remote_public_catalog=public-root visible, private and restricted hidden
+remote_secret=permission denied
+treaty=accepted parent=-
+wire=no domain secrets
+link_cut=catalog withheld, restored afterward
+reboot=public root kept, private read still denied
+vtx=live_market=0
