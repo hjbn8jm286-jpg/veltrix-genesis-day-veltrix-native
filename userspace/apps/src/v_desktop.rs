@@ -782,18 +782,9 @@ impl DesktopState {
             let shm = shm_create(4096);
             if shm > 0 {
                 if let Ok(got) = vfs_read_shm(self.vfs_ep, fd, want as u32, shm as u32) {
-                    let va = shm_map(shm as u32, 0, SHM_MAP_READ);
-                    if va > 0 {
-                        let copy_n = (got as usize).min(self.files_preview.len());
-                        unsafe {
-                            core::ptr::copy_nonoverlapping(
-                                va as usize as *const u8,
-                                self.files_preview.as_mut_ptr(),
-                                copy_n,
-                            );
-                        }
-                        self.files_preview_len = copy_n;
-                        let _ = shm_unmap(va as usize);
+                    let count = got as usize;
+                    if count <= want && libveltrix::sdk::vpermission::read_buffer(shm as u32, &mut self.files_preview[..count]) == E_OK {
+                        self.files_preview_len = count;
                     }
                 }
                 let _ = cap_close(shm as u32);
@@ -851,18 +842,9 @@ impl DesktopState {
             if shm > 0 {
                 let want = (size as usize).min(self.conf_buf.len());
                 if let Ok(got) = vfs_read_shm(self.vfs_ep, fd, want as u32, shm as u32) {
-                    let va = shm_map(shm as u32, 0, SHM_MAP_READ);
-                    if va > 0 {
-                        let n = (got as usize).min(self.conf_buf.len());
-                        unsafe {
-                            core::ptr::copy_nonoverlapping(
-                                va as usize as *const u8,
-                                self.conf_buf.as_mut_ptr(),
-                                n,
-                            );
-                        }
-                        self.conf_len = n;
-                        let _ = shm_unmap(va as usize);
+                    let count = got as usize;
+                    if count <= want && libveltrix::sdk::vpermission::read_buffer(shm as u32, &mut self.conf_buf[..count]) == E_OK {
+                        self.conf_len = count;
                     }
                 }
                 let _ = cap_close(shm as u32);
@@ -1125,17 +1107,9 @@ impl DesktopState {
                     } else {
                         let n = (u32::from_le_bytes([req.data[0], req.data[1], req.data[2], req.data[3]]) as usize).min(4096);
                         if req.cap != CAP_NONE {
-                            let va = shm_map(req.cap, 0, SHM_MAP_READ);
-                            if va > 0 {
-                                unsafe {
-                                    core::ptr::copy_nonoverlapping(va as usize as *const u8, self.clipboard.as_mut_ptr(), n);
-                                }
-                                let _ = shm_unmap(va as usize);
-                                self.clipboard_len = n;
-                                rep.tag = 0;
-                            } else {
-                                rep.tag = E_FAULT as u64;
-                            }
+                            let rc = libveltrix::sdk::vpermission::read_buffer(req.cap, &mut self.clipboard[..n]);
+                            if rc == E_OK { self.clipboard_len = n; }
+                            rep.tag = rc as u64;
                             let _ = cap_close(req.cap);
                         } else {
                             let take = n.min(44).min((req.len as usize).saturating_sub(4));
@@ -1155,17 +1129,11 @@ impl DesktopState {
                         let max_n = u32::from_le_bytes([req.data[0], req.data[1], req.data[2], req.data[3]]) as usize;
                         let n = self.clipboard_len.min(max_n);
                         if req.cap != CAP_NONE {
-                            let va = shm_map(req.cap, 0, SHM_MAP_READ | SHM_MAP_WRITE);
-                            if va > 0 {
-                                unsafe {
-                                    core::ptr::copy_nonoverlapping(self.clipboard.as_ptr(), va as usize as *mut u8, n.min(4096));
-                                }
-                                let _ = shm_unmap(va as usize);
-                                rep.tag = 0;
+                            let rc = libveltrix::sdk::vpermission::write_buffer(req.cap, &self.clipboard[..n]);
+                            rep.tag = rc as u64;
+                            if rc == E_OK {
                                 rep.data[0..4].copy_from_slice(&(n as u32).to_le_bytes());
                                 rep.len = 4;
-                            } else {
-                                rep.tag = E_FAULT as u64;
                             }
                             let _ = cap_close(req.cap);
                         } else {

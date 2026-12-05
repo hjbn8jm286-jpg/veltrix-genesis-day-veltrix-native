@@ -650,15 +650,12 @@ impl VmailGuiState {
         let read = vfs_read_shm(self.vfs_ep, fd, size, cap);
         let result = match read {
             Ok(got) if got == size => {
-                let va = shm_map(cap, 0, SHM_MAP_READ);
-                if va <= 0 {
-                    Err("Cannot map attachment")
-                } else {
-                    unsafe {
-                        core::ptr::copy_nonoverlapping(va as *const u8, self.att_data.as_mut_ptr(), size as usize);
+                match self.att_data.get_mut(..size as usize) {
+                    Some(dst) => {
+                        if libveltrix::sdk::vpermission::read_buffer(cap, dst) == E_OK { Ok(()) }
+                        else { Err("Cannot map attachment") }
                     }
-                    let _ = shm_unmap(va as usize);
-                    Ok(())
+                    None => Err("Attachment exceeds buffer"),
                 }
             }
             _ => Err("Incomplete attachment read"),

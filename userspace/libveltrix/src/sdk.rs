@@ -199,6 +199,23 @@ pub mod vpermission {
         shm_map(cap, 0, flags)
     }
 
+    pub fn read_buffer(cap: u32, destination: &mut [u8]) -> i64 {
+        let va = map_buffer(cap, destination.len().max(1), SHM_MAP_READ);
+        if va <= 0 { return va; }
+        // The mapped capability grants read access to the whole destination length.
+        let source = unsafe { core::slice::from_raw_parts(va as usize as *const u8, destination.len()) };
+        destination.copy_from_slice(source);
+        shm_unmap(va as usize)
+    }
+
+    pub fn write_buffer(cap: u32, source: &[u8]) -> i64 {
+        let va = map_buffer(cap, source.len().max(1), SHM_MAP_READ | SHM_MAP_WRITE);
+        if va <= 0 { return va; }
+        let destination = unsafe { core::slice::from_raw_parts_mut(va as usize as *mut u8, source.len()) };
+        destination.copy_from_slice(source);
+        shm_unmap(va as usize)
+    }
+
     pub fn grant_read_only_shm(shm_cap: u32) -> Result<u32, i64> {
         let rc = cap_derive(shm_cap, RIGHT_SHM_READ | RIGHT_GRANT);
         if rc > 0 { Ok(rc as u32) } else { Err(rc) }
