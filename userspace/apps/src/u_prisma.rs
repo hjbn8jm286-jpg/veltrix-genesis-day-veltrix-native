@@ -10,6 +10,7 @@ use alloc::vec::Vec;
 use libveltrix::heap::CoalescingHeap;
 use libveltrix::*;
 use prisma_core::portable::{self, Input};
+use prisma_core::seal::{OpenPolicy, KDF_DEPLOY_CANDIDATE, KDF_TEST_ONLY};
 use prisma_core::{Error, Result};
 
 #[global_allocator]
@@ -42,6 +43,8 @@ fn check() -> Result<()> {
                     Input { partition: "private", name: "private.txt", bytes: b"private-fact" },
                     Input { partition: "restricted", name: "team.txt", bytes: b"restricted-fact" },
                 ],
+                KDF_TEST_ONLY,
+                OpenPolicy::TEST,
                 &mut guest_fill,
             )?;
             if vfs_write_file(vfs, PATH, &made) < 0 {
@@ -55,22 +58,36 @@ fn check() -> Result<()> {
             stored
         }
     };
-    let private_bytes = portable::read_named(&bytes, PASSWORD, "owner", "private", "private.txt")?;
+    let private_bytes = portable::read_named(&bytes, PASSWORD, "owner", "private", "private.txt", OpenPolicy::TEST)?;
     if private_bytes.as_slice() != b"private-fact" {
         return Err(Error::Integrity);
     }
-    let public_bytes = portable::read_named(&bytes, PASSWORD, "owner", "public", "public.txt")?;
+    let public_bytes = portable::read_named(&bytes, PASSWORD, "owner", "public", "public.txt", OpenPolicy::TEST)?;
     if public_bytes.as_slice() != b"public-fact" {
         return Err(Error::Integrity);
     }
-    let restricted = portable::read_named(&bytes, PASSWORD, "owner", "restricted", "team.txt")?;
+    let restricted = portable::read_named(&bytes, PASSWORD, "owner", "restricted", "team.txt", OpenPolicy::TEST)?;
     if restricted.as_slice() != b"restricted-fact" {
         return Err(Error::Integrity);
     }
-    match portable::read_named(&bytes, PASSWORD, "outsider", "private", "private.txt") {
-        Err(Error::Denied) => Ok(()),
-        _ => Err(Error::Integrity),
+    match portable::read_named(&bytes, PASSWORD, "outsider", "private", "private.txt", OpenPolicy::TEST) {
+        Err(Error::Denied) => {}
+        _ => return Err(Error::Integrity),
     }
+    if let Some(hosted) = read_file(vfs, "/data/host-test.prsm") {
+        let got = portable::read_named(&hosted, b"host-test-pw", "owner", "public", "host.txt", OpenPolicy::TEST)?;
+        if got.as_slice() != b"from-host" {
+            return Err(Error::Integrity);
+        }
+        print("[prisma] host-test-ok\n");
+    }
+    if let Some(deployed) = read_file(vfs, "/data/host-deploy.prsm") {
+        if portable::header_kdf(&deployed)? != KDF_DEPLOY_CANDIDATE {
+            return Err(Error::Integrity);
+        }
+        print("[prisma] deploy-rejected\n");
+    }
+    Ok(())
 }
 
 fn guest_fill(buf: &mut [u8]) -> Result<()> {

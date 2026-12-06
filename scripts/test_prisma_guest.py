@@ -45,6 +45,69 @@ def inspect_disk(image):
     return files
 
 
+def insert_file(image, name, data):
+    with open(image, "r+b") as handle:
+        sb = handle.read(512)
+        capacity, = struct.unpack_from("<I", sb, 12)
+        if capacity != 128:
+            raise SystemExit(f"unexpected inode cap {capacity}")
+        bitmap_at = 18 * 512
+        blocks = 32
+        handle.seek(bitmap_at)
+        bitmap = bytearray(handle.read(8 * 512))
+
+        def used(sector):
+            return (bitmap[sector // 8] >> (sector % 8)) & 1
+
+        need = max(1, (len(data) + 511) // 512)
+        run = 0
+        start = blocks
+        found = None
+        for sector in range(blocks, len(bitmap) * 8):
+            if not used(sector):
+                if run == 0:
+                    start = sector
+                run += 1
+                if run == need:
+                    found = start
+                    break
+            else:
+                run = 0
+        if found is None:
+            raise SystemExit("no free sectors")
+        for sector in range(found, found + need):
+            bitmap[sector // 8] |= 1 << (sector % 8)
+        handle.seek(found * 512)
+        handle.write(data)
+        if len(data) % 512:
+            handle.write(b"\0" * (512 - (len(data) % 512)))
+        placed = False
+        raw = name.encode()
+        if len(raw) > 35:
+            raise SystemExit("name too long")
+        for sector in range(2, 18):
+            handle.seek(sector * 512)
+            table = bytearray(handle.read(512))
+            for slot in range(8):
+                off = slot * 64
+                if table[off] != 0:
+                    continue
+                table[off] = 1
+                struct.pack_into("<I", table, off + 4, 1)
+                table[off + 8:off + 8 + len(raw)] = raw
+                struct.pack_into("<IIII", table, off + 44, len(data), found, need, zlib.crc32(data) & 0xFFFFFFFF)
+                handle.seek(sector * 512)
+                handle.write(table)
+                placed = True
+                break
+            if placed:
+                break
+        if not placed:
+            raise SystemExit("no free inode")
+        handle.seek(bitmap_at)
+        handle.write(bitmap)
+
+
 def main():
     if not os.path.exists(os.path.join(h.ESP_SRC, "EFI", "BOOT", "BOOTAA64.EFI")):
         shutil.copytree(PURITAS_ESP, h.ESP_SRC)
@@ -82,6 +145,40 @@ def main():
     with open(out_path, "wb") as handle:
         handle.write(blob)
     print(f"WROTE {out_path} bytes={len(blob)}")
+    import subprocess
+    host = os.path.expanduser("~/Veltrix-Universalis/target/debug/prisma")
+    note = os.path.join(h.WORK, "host.txt")
+    with open(note, "wb") as handle:
+        handle.write(b"from-host")
+    test_path = os.path.join(h.WORK, "host-test.prsm")
+    deploy_path = os.path.join(h.WORK, "host-deploy.prsm")
+    subprocess.check_call([host, "create", "--out", test_path, "--password", "host-test-pw", "--kdf", "test-only"])
+    subprocess.check_call([host, "import", "--container", test_path, "--password", "host-test-pw", "--allow-test-kdf", "--partition", "public", "--input", note])
+    subprocess.check_call([host, "create", "--out", deploy_path, "--password", "host-deploy-pw", "--kdf", "deploy"])
+    subprocess.check_call([host, "import", "--container", deploy_path, "--password", "host-deploy-pw", "--partition", "public", "--input", note])
+    denied = subprocess.run([host, "read-name", "--container", out_path, "--password", "guest-prisma-pw", "--partition", "private", "--name", "private.txt", "--output", os.path.join(h.WORK, "nope.txt")], capture_output=True)
+    if denied.returncode == 0:
+        print("FAIL test container opened without --allow-test-kdf")
+        return 1
+    allowed = subprocess.run([host, "read-name", "--container", out_path, "--password", "guest-prisma-pw", "--allow-test-kdf", "--partition", "private", "--name", "private.txt", "--output", os.path.join(h.WORK, "priv.txt")])
+    if allowed.returncode != 0 or open(os.path.join(h.WORK, "priv.txt"), "rb").read() != b"private-fact":
+        print("FAIL host read of guest container")
+        return 1
+    insert_file(disk, "host-test.prsm", open(test_path, "rb").read())
+    insert_file(disk, "host-deploy.prsm", open(deploy_path, "rb").read())
+    vm = h.Vm("prisma2", h.spawn_vm("prisma-guest-2", disk, with_sound=False, mac="52:54:00:dd:00:22"))
+    try:
+        if not vm.expect("veltrix> ", timeout=120):
+            print(vm.text())
+            return 1
+        ok, out = vm.send_cmd("app launch /bin/u_prisma", timeout=180)
+        print(out)
+        if not ok or "[prisma] host-test-ok" not in out or "[prisma] deploy-rejected" not in out or "[prisma] OK" not in out:
+            print("FAIL host-to-guest")
+            return 1
+    finally:
+        vm.kill()
+    print("PRISMA_INTEROP_OK")
     return 0
 
 
