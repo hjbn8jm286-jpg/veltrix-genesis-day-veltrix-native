@@ -95,3 +95,15 @@ MERCATUS 脏树里的 17..19 与主权的计量操作冲突。这个冲突已经
 内核 unsafe 清单、图形回归、四小时稳定性、依赖漏洞扫描、性能前后对照和 Prisma 研发都没有开始。统一镜像还不存在，不能用主权侧已有的 7171 秒记录代替维护镜像的长时间验收。那次记录的宿主机 QEMU RSS 下降也不能写成客户机内存优化。
 
 `production_clearance` 仍是 false。没有打版本标签，没有宣布 0.4.1。
+
+## 第二轮合流审计
+
+2026-12-06 只做了差异核对，没有合流。
+
+CONGRESSUS 76 项里有 50 个文件的字节与 HORIZON `12237cc` 相同。`~/Veltrix-Horizon` 89 项里有 61 个文件相同。`crates/vos_olm` 的源文件也相同。其余未提交文件要么是更短的旧副本，要么仍有未交接的插入行。`u_vlens_gui.rs` 在两个脏工作区之间也不相同。
+
+CONCORDIA 的 `c4f9657`、`a0a3853`、`dc8ab3f` 会改动后来已经验收的 ABI、壳和联邦服务。基线已有另一路径上的 AURUM 图形应用和 `crates/vos_olm`。`vodozemac-nostd` 没有并入。
+
+MERCATUS 未提交 ABI 的 17..19 与基线冲突，20..31 同名。原工作区未改。
+
+细节在 `INTEGRATION-MATRIX.md` 和 `ABI-COMPATIBILITY-MATRIX.md`。没有新镜像，没有四小时测试。

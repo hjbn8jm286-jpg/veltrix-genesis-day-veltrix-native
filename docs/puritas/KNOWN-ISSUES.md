@@ -14,3 +14,8 @@
 10. 含 Mercatus 客户机的 7171 秒记录没有读取客户机内存、进程、Capability 或磁盘计数。
 11. AURUM Apple 仓库 HEAD 是 `f4d77a0`，比参考提交 `26c1177` 新 1 个提交。它不在 Native 工作区里。
 12. Workspace `runtime/` 有 8 个未提交文件。Hub 代码备份不是记忆和日志的完整备份。
+13. CONGRESSUS 与 `~/Veltrix-Horizon` 的未提交 `u_vlens_gui.rs` 彼此不同，也都不同于 `12237cc`。未交接，未并入。
+14. CONCORDIA `vodozemac-nostd` 不在基线里。整体 cherry-pick 会碰到已验收的 ABI、壳和联邦服务。提交中还含有 `target/` 构建缓存。
+15. MERCATUS 工作区的 17..19 与基线的计量、预算、资源日志冲突。20..31 同名，但 `archive.rs`、`market.rs`、`security.rs`、`store.rs` 的未提交改动不在镜像里。
+16. AURUM Apple `f4d77a0` 的 Swift 媒体引擎留在 Apple 仓库。本轮没有做新的跨平台互操作运行。
+17. 壳程序仍把 V-Mail 打印成 `native-live`。维护结论仍是 `native-component`。
