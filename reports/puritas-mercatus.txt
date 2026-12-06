@@ -1,0 +1,34 @@
+a[v_init] started svc_aurum from /bin/svc_aurum pid=18
+[svc_aurum] starting EL0 service pid=18
+[v_init] started svc_media from /bin/svc_media pid=19
+[svc_media] starting pid=19
+[svc_media] online (VirtIO-Sound + ScreenCapture RGB565 + UDP media; camera_hw=0)
+[v_init] online (external services booted, restart policy active)
+[svc_aurum] online (Olm-v3 3DH+DoubleRatchet, /data/aurum ACL, clearance=false)
+pp launch /bin/u_vtx_mercatus
+[mercatus] live_market=0 prompt_only=denied bot=registered
+[mercatus] dispatch=ok live_market=0
+[v_shell] ran /bin/u_vtx_mercatus pid=20 exit=0 faulted=0
+veltrix> 
+res
+res: caps=61 ipc_ep=14 ipc_replies=0 shm=0 procs=16 threads=16
+res: sockets=1 waiters=0
+res: free_inodes=116/128 free_sectors=32726/32736
+veltrix> 
+vtx status
+vtx: version=0.0.1 env=VTX-TEST-ISOLATED live_market=0 accounts=2 assets=1 wallets=1 txs=6 audit_seq=9 snap_gen=4
+veltrix> 
+write /data/puritas-probe.txt tick
+wrote 4 bytes to /data/puritas-probe.txt
+veltrix> 
+rm /data/puritas-probe.txt
+removed /data/puritas-probe.txt
+veltrix> 
+app launch /bin/u_ext_hello
+[ext:hello] loaded_from_disk tag=EXT_V1_ORIGINAL pid=21 uptime=20472
+[v_shell] ran /bin/u_ext_hello pid=21 exit=0 faulted=0
+veltrix> 
+net ping 10.0.2.15
+[net] PING 10.0.2.15 reply rtt=0 ms
+veltrix> 
+PURITAS_MERCATUS_OK

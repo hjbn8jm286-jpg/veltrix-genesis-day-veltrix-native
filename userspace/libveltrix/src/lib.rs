@@ -352,6 +352,15 @@ pub fn sysinfo_mem(out: &mut MemInfo) -> i64 {
     syscall3(SYS_SYSINFO, SYSINFO_MEM, 0, out as *mut MemInfo as u64)
 }
 
+pub fn sysinfo_resources(out: &mut ResourceInfo) -> i64 {
+    syscall3(
+        SYS_SYSINFO,
+        SYSINFO_RESOURCES,
+        0,
+        out as *mut ResourceInfo as u64,
+    )
+}
+
 pub fn sysinfo_proc(slot: usize, out: &mut ProcInfo) -> i64 {
     syscall3(
         SYS_SYSINFO,
@@ -578,6 +587,21 @@ pub fn vfs_volume_info(vfs_ep: u32) -> Result<(bool, u32, bool, bool, u64), i64>
     let data_corrupt = u32::from_le_bytes([rep.data[12], rep.data[13], rep.data[14], rep.data[15]]) != 0;
     let data_gen = u64::from_le_bytes(rep.data[16..24].try_into().unwrap());
     Ok((boot_ok, boot_cnt, data_ok, data_corrupt, data_gen))
+}
+
+/// Free inodes and free data sectors. Counts only; no file names.
+pub fn vfs_data_resources(vfs_ep: u32) -> Result<(u32, u32, u32, u32), i64> {
+    let req = IpcMsg::from_bytes(VFS_OP_VOLUME_INFO, b"");
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(vfs_ep, &req, &mut rep);
+    if rc < 0 {
+        return Err(rc);
+    }
+    if rep.tag != 0 || rep.len < 40 {
+        return Err(if rep.tag != 0 { rep.tag as i64 } else { E_INVAL });
+    }
+    let word = |off: usize| u32::from_le_bytes(rep.data[off..off + 4].try_into().unwrap());
+    Ok((word(24), word(28), word(32), word(36)))
 }
 
 /// High-level helper: create/overwrite `path` on `/data` with `data` via V-SHM.
@@ -2377,6 +2401,53 @@ pub fn vtx_rpc(vtx_ep: u32, req_body: &VtxIpcReq) -> Result<VtxIpcResp, i64> {
     let mut rep = IpcMsg::empty();
     let rc = ipc_call(vtx_ep, &ipc, &mut rep);
 
+    let mut out = VtxIpcResp::empty();
+    if rc == E_OK {
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                (va as usize + 512) as *const u8,
+                &mut out as *mut VtxIpcResp as *mut u8,
+                VtxIpcResp::SIZE,
+            );
+        }
+    }
+    let _ = shm_unmap(va as usize);
+    let _ = cap_close(shm_cap);
+    if rc < 0 {
+        return Err(rc);
+    }
+    if rep.tag != 0 {
+        return Err(rep.tag as i64);
+    }
+    if out.status != 0 {
+        return Err(out.status);
+    }
+    Ok(out)
+}
+
+pub fn vtx_mercatus(vtx_ep: u32, req_body: &MercatusIpcReq) -> Result<VtxIpcResp, i64> {
+    let shm = shm_create(4096);
+    if shm <= 0 {
+        return Err(E_NOMEM);
+    }
+    let shm_cap = shm as u32;
+    let va = shm_map(shm_cap, 0, SHM_MAP_READ | SHM_MAP_WRITE);
+    if va <= 0 {
+        let _ = cap_close(shm_cap);
+        return Err(E_FAULT);
+    }
+    unsafe {
+        core::ptr::copy_nonoverlapping(
+            req_body as *const MercatusIpcReq as *const u8,
+            va as usize as *mut u8,
+            MercatusIpcReq::SIZE,
+        );
+    }
+    let mut ipc = IpcMsg::empty();
+    ipc.tag = req_body.op as u64;
+    ipc.cap = shm_cap;
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(vtx_ep, &ipc, &mut rep);
     let mut out = VtxIpcResp::empty();
     if rc == E_OK {
         unsafe {

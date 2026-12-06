@@ -19,6 +19,7 @@
 pub mod codec;
 pub mod ledger;
 pub mod mercatus;
+pub mod mercatus_ops;
 pub mod passport;
 #[cfg(feature = "std")]
 pub mod store;
@@ -27,6 +28,7 @@ pub use codec::{
     decode_snapshot_into, decode_wal_stream_into, encode_snapshot, encode_wal_frame,
     WalOpRecord, WalRecoveryStats, SNAP_MAGIC, WAL_MAGIC,
 };
+pub use mercatus_ops::dispatch_mercatus;
 pub use mercatus::{
     AgentLifecycleState, BotExecEnv, FundingMode, HireMode, LicenseGrantKind, MercatusEngine,
     UsageMetrics, UsageSource, BOT_CAP_AUDIT_VERIFY, BOT_CAP_CODE_EXEC, BOT_CAP_LOCAL_MODEL,

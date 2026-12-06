@@ -15,4 +15,4 @@
 | V-Vault / 私人存储 | AURUM 服务在镜像中。第三方读取和私人书信隔离有主权双机证据。EL0 MLS 未实现。 |
 | V-ID | 没有独立的 V-ID 服务进入这轮核对。不能把它写成已完成接口。 |
 
-缺失的是统一身份、客户机内 Bridge、完整 V-Lens 执行链，以及一份已经包含 CONCORDIA `vodozemac-nostd` 的镜像。2026-12-06 的候选镜像已经能启动，但这些缺口仍在。Prisma 研发没有开始。
+缺失的是统一身份、客户机内 Bridge、完整 V-Lens 执行链，以及一份已经包含 CONCORDIA `vodozemac-nostd` 的镜像。2026-12-06 的最终候选已经重新构建，护照撤销走 VTX 操作码 28。这些缺口仍在。Prisma 研发没有开始。

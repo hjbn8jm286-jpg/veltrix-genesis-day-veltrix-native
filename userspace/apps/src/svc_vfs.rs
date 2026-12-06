@@ -425,6 +425,29 @@ impl VfsState {
         self.flush_data_metadata()
     }
 
+    fn data_resource_counts(&self) -> (u32, u32, u32, u32) {
+        let cap = self.data_inodes_cap as u32;
+        let mut used = 0u32;
+        for inode in &self.data_inodes[..self.data_inodes_cap] {
+            if inode.used {
+                used += 1;
+            }
+        }
+        let start = self.data_blocks_start as usize;
+        let limit = self.blk_data_sectors as usize;
+        let mut free_sectors = 0u32;
+        let mut span = 0u32;
+        if limit > start {
+            span = (limit - start) as u32;
+            for sec in start..limit {
+                if !self.bm_get(sec) {
+                    free_sectors += 1;
+                }
+            }
+        }
+        (cap.saturating_sub(used), cap, free_sectors, span)
+    }
+
     fn bm_get(&self, sec: usize) -> bool {
         let byte = sec / 8;
         let bit = sec % 8;
@@ -1235,13 +1258,18 @@ pub extern "C" fn _start() -> ! {
                 rep.tag = rc as u64;
             }
             VFS_OP_VOLUME_INFO => {
+                let (free_inodes, inode_cap, free_sectors, sector_cap) = vfs.data_resource_counts();
                 rep.tag = 0;
                 wr_u32(&mut rep.data, 0, vfs.boot_ok as u32);
                 wr_u32(&mut rep.data, 4, vfs.boot_count as u32);
                 wr_u32(&mut rep.data, 8, vfs.data_ok as u32);
                 wr_u32(&mut rep.data, 12, vfs.data_corrupt as u32);
                 wr_u64(&mut rep.data, 16, vfs.data_gen);
-                rep.len = 24;
+                wr_u32(&mut rep.data, 24, free_inodes);
+                wr_u32(&mut rep.data, 28, inode_cap);
+                wr_u32(&mut rep.data, 32, free_sectors);
+                wr_u32(&mut rep.data, 36, sector_cap);
+                rep.len = 40;
             }
             _ => {
                 rep.tag = E_NOSYS as u64;

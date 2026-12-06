@@ -186,7 +186,7 @@ fn cmd_help() {
     print("  aurum <subcmd>             AURUM IV Native Olm-v3 + Vault ('aurum help')\n");
     print("  media <subcmd>             V-Lens Native Audio/Screen/Media ('media help')\n");
     print("  vtx <subcmd>               VTX Genesis 0.0.1 test quota ledger ('vtx help')\n");
-    print("  ps | mem | uptime | run <path> | clear | reboot | shutdown | exit\n");
+    print("  ps | mem | res | uptime | run <path> | clear | reboot | shutdown | exit\n");
 }
 
 fn cmd_version() {
@@ -244,6 +244,65 @@ fn cmd_mem() {
         print("\n");
     } else {
         print("mem: sysinfo failed\n");
+    }
+}
+
+fn cmd_res(vfs_ep: u32, net_ep: Option<u32>) {
+    let mut info = ResourceInfo::empty();
+    let rc = sysinfo_resources(&mut info);
+    if rc == E_PERM {
+        print("res: permission denied\n");
+        return;
+    }
+    if rc != E_OK {
+        print("res: sysinfo failed\n");
+        return;
+    }
+    print("res: caps=");
+    print_u64(info.capabilities as u64);
+    print(" ipc_ep=");
+    print_u64(info.ipc_endpoints as u64);
+    print(" ipc_replies=");
+    print_u64(info.ipc_replies as u64);
+    print(" shm=");
+    print_u64(info.shm_objects as u64);
+    print(" procs=");
+    print_u64(info.processes as u64);
+    print(" threads=");
+    print_u64(info.threads as u64);
+    print("\n");
+    if let Some(ep) = net_ep {
+        let mut req = IpcMsg::empty();
+        req.tag = NET_OP_SOCK_STATS;
+        req.len = 8;
+        let mut rep = IpcMsg::empty();
+        if ipc_call(ep, &req, &mut rep) == E_OK && rep.tag == 0 && rep.len >= 8 {
+            let sockets = u32::from_le_bytes([rep.data[0], rep.data[1], rep.data[2], rep.data[3]]);
+            let waiters = u32::from_le_bytes([rep.data[4], rep.data[5], rep.data[6], rep.data[7]]);
+            print("res: sockets=");
+            print_u64(sockets as u64);
+            print(" waiters=");
+            print_u64(waiters as u64);
+            print("\n");
+        } else {
+            print("res: sockets=unavailable\n");
+        }
+    } else {
+        print("res: sockets=unavailable\n");
+    }
+    match vfs_data_resources(vfs_ep) {
+        Ok((free_inodes, inode_cap, free_sectors, sector_cap)) => {
+            print("res: free_inodes=");
+            print_u64(free_inodes as u64);
+            print("/");
+            print_u64(inode_cap as u64);
+            print(" free_sectors=");
+            print_u64(free_sectors as u64);
+            print("/");
+            print_u64(sector_cap as u64);
+            print("\n");
+        }
+        Err(_) => print("res: fs=unavailable\n"),
     }
 }
 
@@ -4870,6 +4929,7 @@ fn execute_line(
         }
         b"uptime" => cmd_uptime(),
         b"mem" => cmd_mem(),
+        b"res" => cmd_res(vfs_ep, net_ep),
         b"ps" => cmd_ps(),
         b"services" => cmd_services(),
         b"service" => cmd_service(init_ep, arg),
@@ -4925,6 +4985,12 @@ pub extern "C" fn _start() -> ! {
     let mut last_udp = None;
     let net_ep = wait_for_service("veltrix.net", 200);
     let log_ep = wait_for_service("veltrix.log", 200);
+    match wait_for_service(PKG_SVC_NAME, 15000) {
+        Some(cap) => {
+            let _ = cap_close(cap);
+        }
+        None => print("[v_shell] WARN: veltrix.pkg not ready; package recovery may still be running\n"),
+    }
 
     print("[v_shell] Veltrix Shell ready (pid=");
     print_u64(getpid() as u64);

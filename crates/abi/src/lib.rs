@@ -145,6 +145,8 @@ pub const SYSINFO_SERVICE: u64 = 3;
 pub const SYSINFO_VERSION: u64 = 4;
 pub const SYSINFO_HEAP: u64 = 5;
 pub const SYSINFO_KERNEL_STATS: u64 = 6;
+/// Counts only. Requires ConsoleAuthority. Does not return names, keys, or peer addresses.
+pub const SYSINFO_RESOURCES: u64 = 7;
 
 /// Fixed-size zero-allocation IPC message envelope passed across EL0 <-> EL1.
 #[repr(C)]
@@ -391,6 +393,32 @@ impl KernelStatsInfo {
             fault_cleanups: 0,
             shm_created: 0,
             shm_reclaimed: 0,
+        }
+    }
+}
+
+/// Live resource counts returned by `SYS_SYSINFO(SYSINFO_RESOURCES, ...)`.
+/// Network peers and file names are intentionally absent.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct ResourceInfo {
+    pub capabilities: u32,
+    pub ipc_endpoints: u32,
+    pub ipc_replies: u32,
+    pub shm_objects: u32,
+    pub processes: u32,
+    pub threads: u32,
+}
+
+impl ResourceInfo {
+    pub const fn empty() -> Self {
+        Self {
+            capabilities: 0,
+            ipc_endpoints: 0,
+            ipc_replies: 0,
+            shm_objects: 0,
+            processes: 0,
+            threads: 0,
         }
     }
 }
@@ -1309,6 +1337,11 @@ pub const VTX_OP_PASSPORT_REVOKE: u64 = 28;
 pub const VTX_OP_MARKET_SUMMARY: u64 = 29;
 pub const VTX_OP_CONTRACT_SETTLE: u64 = 30;
 pub const VTX_OP_PLUGIN_BIND: u64 = 31;
+/// Request flag. A set bit refuses the call while `live_market` stays 0.
+pub const MERCATUS_FLAG_LIVE: u32 = 1 << 0;
+/// Bot claims an independent session. Prompt-only templates are still rejected.
+pub const MERCATUS_FLAG_INDEPENDENT: u32 = 1 << 1;
+pub const MERCATUS_FLAG_LONG_TERM: u32 = 1 << 2;
 /// No arguments. Inline little-endian reply: PID, active cores, SMP flag (3 x u32), scheduler ticks (u64).
 pub const VTX_OP_CALLER_CPU: u64 = 40;
 
@@ -1540,6 +1573,102 @@ impl VtxIpcResp {
         }
     }
 }
+
+/// Fixed request for opcodes 20..=31. It is not `VtxIpcReq`.
+/// Opcode 23 reads the next lifecycle state from `hire_mode`.
+/// Opcode 30 reads the final state from `hire_mode`.
+/// The reply is a `VtxIpcResp` at shared-memory offset 512.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct MercatusIpcReq {
+    pub op: u32,
+    pub flags: u32,
+    pub exec_env: u8,
+    pub hire_mode: u8,
+    pub funding_mode: u8,
+    pub license: u8,
+    pub agent_len: u8,
+    pub vendor_len: u8,
+    pub version_len: u8,
+    pub model_len: u8,
+    pub tool_len: u8,
+    pub plugin_len: u8,
+    pub meeting_len: u8,
+    pub idem_len: u8,
+    pub _pad: [u8; 4],
+    pub agent: [u8; 24],
+    pub vendor: [u8; 24],
+    pub version: [u8; 16],
+    pub model: [u8; 24],
+    pub tool: [u8; 16],
+    pub plugin: [u8; 16],
+    pub meeting: [u8; 16],
+    pub idem: [u8; 32],
+    pub signature: [u8; 32],
+    pub vendor_account: u64,
+    pub capability_bits: u64,
+    pub amount: u64,
+    pub aux: u64,
+    pub per_task_cap: u64,
+    pub ttl_ms: u64,
+    pub base_hire: u64,
+    pub req_cpu_ms: u64,
+    pub asset_id: u32,
+    pub max_concurrency: u32,
+    pub data_scope: u32,
+    pub req_mem_mb: u32,
+    pub permissions: u32,
+    pub tool_mask: u32,
+}
+
+impl MercatusIpcReq {
+    pub const SIZE: usize = core::mem::size_of::<Self>();
+
+    pub const fn empty() -> Self {
+        Self {
+            op: 0,
+            flags: 0,
+            exec_env: 0,
+            hire_mode: 0,
+            funding_mode: 0,
+            license: 0,
+            agent_len: 0,
+            vendor_len: 0,
+            version_len: 0,
+            model_len: 0,
+            tool_len: 0,
+            plugin_len: 0,
+            meeting_len: 0,
+            idem_len: 0,
+            _pad: [0; 4],
+            agent: [0; 24],
+            vendor: [0; 24],
+            version: [0; 16],
+            model: [0; 24],
+            tool: [0; 16],
+            plugin: [0; 16],
+            meeting: [0; 16],
+            idem: [0; 32],
+            signature: [0; 32],
+            vendor_account: 0,
+            capability_bits: 0,
+            amount: 0,
+            aux: 0,
+            per_task_cap: 0,
+            ttl_ms: 0,
+            base_hire: 0,
+            req_cpu_ms: 0,
+            asset_id: 0,
+            max_concurrency: 0,
+            data_scope: 0,
+            req_mem_mb: 0,
+            permissions: 0,
+            tool_mask: 0,
+        }
+    }
+}
+
+const _: () = assert!(MercatusIpcReq::SIZE <= 512);
 
 
 

@@ -626,8 +626,8 @@ fn state_mut() -> &'static mut PkgState {
 #[no_mangle]
 pub extern "C" fn _start() -> ! {
     let ep = ep_create();
-    if ep < 0 || svc_register(PKG_SVC_NAME, ep as u32) != E_OK {
-        print("[svc:pkg] FATAL: failed to register veltrix.pkg\n");
+    if ep < 0 {
+        print("[svc:pkg] FATAL: failed to create endpoint\n");
         exit(1);
     }
     let st = state_mut();
@@ -644,7 +644,17 @@ pub extern "C" fn _start() -> ! {
         }
         st.load_registry();
     }
-    print("[svc:pkg] online (VPK1 Ed25519+SHA256 package manager ready)\n");
+    // Publish the service only after the journal has been replayed. A shell
+    // that waits for this name then sees a prompt that means recovery finished.
+    if st.needs_recovery {
+        print("[svc:pkg] recovery incomplete; installs refused until the journal replays\n");
+    } else {
+        print("[svc:pkg] online (VPK1 Ed25519+SHA256 package manager ready)\n");
+    }
+    if svc_register(PKG_SVC_NAME, ep as u32) != E_OK {
+        print("[svc:pkg] FATAL: failed to register veltrix.pkg\n");
+        exit(1);
+    }
 
     loop {
         let mut req = IpcMsg::empty();

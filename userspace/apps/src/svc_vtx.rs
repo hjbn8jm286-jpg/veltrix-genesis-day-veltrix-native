@@ -13,8 +13,8 @@ use core::ptr::addr_of_mut;
 use libveltrix::*;
 use veltrix_vtx::codec::validate_snapshot_header;
 use veltrix_vtx::{
-    decode_snapshot_into, encode_snapshot, AccountRole, VtxError, VtxLedger, VTX_ENVIRONMENT,
-    VTX_LIVE_MARKET_ENABLED,
+    decode_snapshot_into, dispatch_mercatus, encode_snapshot, AccountRole, MercatusEngine, VtxError,
+    VtxLedger, VTX_ENVIRONMENT, VTX_LIVE_MARKET_ENABLED,
 };
 
 const SNAP_A_PATH: &str = "/data/vtx/snap_a.bin";
@@ -26,6 +26,8 @@ const MAX_SESSIONS: usize = 24;
 /// Isolated test-only Genesis root account bootstrap credential (never for real-money production).
 const GENESIS_ISSUER_CODE: &[u8] = b"treasury";
 const GENESIS_ISSUER_TOKEN: &[u8] = b"Vtx-Test-Root-001";
+
+static mut MERC: MercatusEngine = MercatusEngine::new([0x4D; 32]);
 
 #[derive(Clone, Copy)]
 struct PidSession {
@@ -364,6 +366,76 @@ fn set_session(st: &mut SvcVtxState, pid: u32, account_id: u64) -> Result<(), i6
         }
     }
     Err(E_NOSPC)
+}
+
+fn role_byte(role: AccountRole) -> u8 {
+    match role {
+        AccountRole::IssuerAdmin => VTX_ROLE_ISSUER_ADMIN,
+        AccountRole::Standard => VTX_ROLE_STANDARD,
+        AccountRole::Auditor => VTX_ROLE_AUDITOR,
+        AccountRole::Suspended => VTX_ROLE_SUSPENDED,
+    }
+}
+
+fn mercatus_reply(
+    st: &mut SvcVtxState,
+    ledger: &mut VtxLedger,
+    sender: u32,
+    tag: u64,
+    cap: u32,
+) -> IpcMsg {
+    let mut rep = IpcMsg::empty();
+    if cap == CAP_NONE {
+        rep.tag = E_BADCAP as u64;
+        return rep;
+    }
+    let mut sinfo = ShmInfo::empty();
+    if shm_info(cap, &mut sinfo) != E_OK || sinfo.size_bytes < 4096 {
+        let _ = cap_close(cap);
+        rep.tag = E_BADCAP as u64;
+        return rep;
+    }
+    let va = shm_map(cap, 0, SHM_MAP_READ | SHM_MAP_WRITE);
+    if va <= 0 {
+        let _ = cap_close(cap);
+        rep.tag = E_FAULT as u64;
+        return rep;
+    }
+    let mut req = MercatusIpcReq::empty();
+    unsafe {
+        core::ptr::copy_nonoverlapping(
+            va as usize as *const u8,
+            &mut req as *mut MercatusIpcReq as *mut u8,
+            MercatusIpcReq::SIZE,
+        );
+    }
+    let resp = if req.op as u64 != tag || MercatusIpcReq::SIZE > 512 {
+        let mut bad = VtxIpcResp::empty();
+        bad.status = VTX_ERR_INVALID;
+        bad
+    } else if let Some(account) = find_session(st, sender) {
+        let role = ledger
+            .find_account_by_id(account)
+            .map(|a| role_byte(a.role))
+            .unwrap_or(0);
+        let merc = unsafe { &mut *addr_of_mut!(MERC) };
+        dispatch_mercatus(merc, ledger, account, role, &req, uptime_ms())
+    } else {
+        let mut denied = VtxIpcResp::empty();
+        denied.status = VTX_ERR_UNAUTH;
+        denied
+    };
+    unsafe {
+        core::ptr::copy_nonoverlapping(
+            &resp as *const VtxIpcResp as *const u8,
+            (va as usize + 512) as *mut u8,
+            VtxIpcResp::SIZE,
+        );
+    }
+    let _ = shm_unmap(va as usize);
+    let _ = cap_close(cap);
+    rep.tag = 0;
+    rep
 }
 
 fn clear_session(st: &mut SvcVtxState, pid: u32) {
@@ -837,6 +909,10 @@ pub extern "C" fn _start(_a0: u64, _a1: u64) -> ! {
     st.owner_pid = getpid();
 
     let recovered = load_or_bootstrap(st, ledger);
+    {
+        let merc = unsafe { &mut *addr_of_mut!(MERC) };
+        let _ = merc.seed_default_rate_cards();
+    }
     let lst = ledger.status();
 
     print("[svc:vtx] online env=");
@@ -892,6 +968,8 @@ pub extern "C" fn _start(_a0: u64, _a1: u64) -> ! {
             if req_msg.cap != CAP_NONE {
                 let _ = cap_close(req_msg.cap);
             }
+        } else if (VTX_OP_BOT_REGISTER..=VTX_OP_PLUGIN_BIND).contains(&req_msg.tag) {
+            rep_msg = mercatus_reply(st, ledger, req_msg.sender_pid, req_msg.tag, req_msg.cap);
         } else if req_msg.tag == VTX_OP_CALLER_CPU {
             if req_msg.cap != CAP_NONE {
                 let _ = cap_close(req_msg.cap);

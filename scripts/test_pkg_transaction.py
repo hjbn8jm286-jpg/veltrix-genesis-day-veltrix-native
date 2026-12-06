@@ -54,11 +54,18 @@ def check_release(vm, app_id, vpk):
     return files
 
 
+def boot_ready(vm, timeout=50):
+    """The prompt is valid only after package recovery has published veltrix.pkg."""
+    text = vm.expect("veltrix> ", timeout)
+    if "[svc:pkg] online" not in text and "[svc:pkg] recovery incomplete" not in text:
+        raise AssertionError("shell prompt arrived before package recovery:\n" + text[-800:])
+    return text
+
+
 def reboot(vm):
     vm.p.stdin.write(b"reboot\n")
     vm.p.stdin.flush()
-    vm.expect("[svc:pkg] online", 40)
-    vm.expect("veltrix> ", 25)
+    return boot_ready(vm)
 
 
 def cut_during_upgrade(vm, endpoint, command, old_vpk, new_vpk):
@@ -146,8 +153,7 @@ def main():
             monitor = root / "qmp"
             vm = QemuHarness(root, qmp=monitor)
             try:
-                vm.expect("[svc:pkg] online", 35)
-                vm.expect("veltrix> ", 25)
+                boot_ready(vm)
                 def cmd(s, expected):
                     text = vm.cmd(s)
                     assert expected in text, text
@@ -244,8 +250,7 @@ def main():
                 cold = root / "cold"
                 cold.mkdir()
                 vm = QemuHarness(cold, existing_data=crashed_disk)
-                vm.expect("[svc:pkg] online", 35)
-                vm.expect("veltrix> ", 25)
+                boot_ready(vm)
                 assert check_release(vm, app, v4)["ad/hist_demo.dat"] == b"preserve-user-note"
                 cmd("pkg run hist_demo", "[sdk_horizon_demo]")
                 print("PASS cold boot after forced power loss during live upgrade restores previous release and user data", flush=True)
@@ -285,8 +290,7 @@ def test_sector_exhaustion():
             threading.Thread(target=server.serve_forever, daemon=True).start()
             vm = QemuHarness(root, existing_data=disk)
             try:
-                vm.expect("[svc:pkg] online", 35)
-                vm.expect("veltrix> ", 25)
+                boot_ready(vm)
                 network = vm.cmd("net cfg 10.0.2.15 10.0.2.2 255.255.255.0")
                 assert "cfg applied" in network
                 def pull(file):

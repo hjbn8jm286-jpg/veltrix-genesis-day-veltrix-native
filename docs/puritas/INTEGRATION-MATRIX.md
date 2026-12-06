@@ -53,7 +53,7 @@
 
 ## MERCATUS
 
-基线里的权威账本是已经复制进主权镜像的引擎。操作码 1..16 与 MERCATUS 工作区一致。20..31 的名字一致。17..19 不一致：基线是计量、预算和资源日志，MERCATUS 工作区是检查点、归档和市场能力。`VTX_OP_CALLER_CPU` 在基线仍是 40。
+基线里的权威账本是已经复制进主权镜像的引擎。操作码 1..16 与 MERCATUS 工作区一致。20..31 的名字一致，基线现在用自己的 `MercatusIpcReq` 分发它们。17..19 不一致：基线是计量、预算和资源日志，MERCATUS 工作区是检查点、归档和市场能力。`VTX_OP_CALLER_CPU` 在基线仍是 40。原工作区没有覆盖。
 
 MERCATUS 工作区还有未进入基线的 `archive.rs`、`market.rs`、`security.rs` 和 `store.rs` 改动。镜像里只有一个账本，`live_market=0`。原工作区没有修改。
 

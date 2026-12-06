@@ -15,10 +15,12 @@
 | Mercatus 客户机探针 | 通过 |
 | 1280×720、1920×1080、9999×9999 | 通过。非法模式回退到 1024×768。`reports/puritas-display/verified.json` |
 | 签名包断电切断 | 通过。磁盘写入第 374 次后切断，冷启动恢复上一版本 |
-| 扇区耗尽后的重启等待 | 失败。`reboot()` 只等 25 秒，两次都在服务仍在启动时超时，日志里还没有 `veltrix>` |
+| 扇区耗尽后的重启 | 通过。512 KiB 盘，剩余 153600 字节，旧程序在重启后仍可运行。安装事务和断电恢复同一轮也通过。日志 `reports/puritas-txn-final.log`，`EXIT:0` |
 | Ubuntu Bridge | 没有跑。`192.168.64.3` 的 22 端口没有接受连接 |
 | GENESIS `test_awakening.sh` | 没有跑。它会用 `horizon_test` 重编内核并替换这份候选 EFI |
-| 四小时稳定性 | 通过。233 次采样，跨度 14377 秒，每次都应答。客户机空闲页始终是 127759/130816，活动进程始终是 16。证据 `reports/puritas-soak.txt`，SHA-256 `a1faf3f33fdfcaf808df8e25c08bc07f1359535150f055993f3f2c8f4ab43439` |
+| 上一版镜像四小时稳定性 | 通过，且只属于那一版。233 次采样，跨度 14377 秒。证据 `reports/puritas-soak.txt`，SHA-256 `a1faf3f33fdfcaf808df8e25c08bc07f1359535150f055993f3f2c8f4ab43439` |
+| 本版 Mercatus 服务分发与 `res` | 通过。`dispatch=ok live_market=0`，壳上 `caps=61`。证据 `reports/puritas-mercatus.txt` |
+| 本版 14400 秒稳定性 | 还没写完。结果只认 `reports/puritas-soak-final.txt` |
 
 V-Lens 端到端里的媒体检查通过。那不是 CONGRESSUS 未交接界面的验收。
 

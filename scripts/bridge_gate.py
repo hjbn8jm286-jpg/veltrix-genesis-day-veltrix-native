@@ -19,7 +19,7 @@ USER = "ubuntu"
 KEY = Path.home() / "Documents/ChatGPT/MedCore/build/fleet-private/medcore_fleet"
 SOCK = Path("/tmp/vos-bridge-cm.sock")
 JAIL = "/tmp/vos-bridge-accept"
-REPORT = ROOT / "reports" / "sovereignty-bridge.txt"
+REPORT = Path(os.environ.get("PURITAS_BRIDGE_REPORT", str(ROOT / "reports" / "sovereignty-bridge.txt")))
 
 
 def ssh(remote, persist=True):

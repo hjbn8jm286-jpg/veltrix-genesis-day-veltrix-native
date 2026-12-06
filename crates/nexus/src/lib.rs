@@ -485,6 +485,28 @@ impl NexusState {
         }
         (objs, pages)
     }
+
+    fn live_resource_counts(&self) -> (u32, u32, u32, u32) {
+        let mut caps = 0u32;
+        for cs in &self.cspaces {
+            if !cs.used {
+                continue;
+            }
+            for slot in 1..MAX_CAPS_PER_PROC {
+                if cs.caps[slot].obj != KernelObject::Empty {
+                    caps += 1;
+                }
+            }
+        }
+        let endpoints = self.endpoints.iter().filter(|ep| ep.used && ep.alive).count() as u32;
+        let replies = self
+            .replies
+            .iter()
+            .filter(|reply| reply.state != ReplyState::Empty)
+            .count() as u32;
+        let shm = self.shms.iter().filter(|obj| obj.used).count() as u32;
+        (caps, endpoints, replies, shm)
+    }
 }
 
 static mut NEXUS: NexusState = NexusState::new();
@@ -2487,6 +2509,40 @@ fn sys_sysinfo(kind: u64, idx: usize, out_ptr: usize) -> i64 {
                 free_ops: st.free_ops as u64,
                 coalesces: st.coalesces as u64,
                 ooms: st.ooms as u64,
+            };
+            match copy_struct_to_user(out_ptr, &info) {
+                Ok(()) => E_OK,
+                Err(e) => e,
+            }
+        }
+        SYSINFO_RESOURCES => {
+            let pid = current_pid();
+            let (processes, threads) = active_counts();
+            let daif = irq_save();
+            let snapshot = unsafe {
+                let nx = &*addr_of!(NEXUS);
+                let allowed = nx
+                    .find_cspace(pid)
+                    .map(|idx| nx.cspaces[idx].has_console_right())
+                    .unwrap_or(false);
+                if allowed {
+                    Some(nx.live_resource_counts())
+                } else {
+                    None
+                }
+            };
+            irq_restore(daif);
+            let Some((capabilities, ipc_endpoints, ipc_replies, shm_objects)) = snapshot else {
+                CAP_DENIES.fetch_add(1, Ordering::Relaxed);
+                return E_PERM;
+            };
+            let info = ResourceInfo {
+                capabilities,
+                ipc_endpoints,
+                ipc_replies,
+                shm_objects,
+                processes,
+                threads,
             };
             match copy_struct_to_user(out_ptr, &info) {
                 Ok(()) => E_OK,
