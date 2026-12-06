@@ -94,6 +94,7 @@ def build_bootfs(root: Path, out_img: Path) -> None:
     # External ELF64 binaries loaded directly from disk (NOT embedded in kernel!)
     ext_bins = [
         "u_ext_hello",
+        "u_prisma",
         "u_ext_calc",
         "u_ext_crash",
         "v_init",
