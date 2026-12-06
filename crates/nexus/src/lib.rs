@@ -885,6 +885,8 @@ pub fn handle_syscall(nr: u64, frame: &mut TrapFrame) -> Option<i64> {
         SYS_NET_RX => sys_net_rx(frame.x[0] as u32, frame.x[1] as usize, frame.x[2] as usize),
         SYS_NET_RESET => sys_net_reset(frame.x[0] as u32),
         SYS_GETRANDOM => sys_getrandom(frame.x[0] as usize, frame.x[1] as usize, frame.x[2]),
+        SYS_ANON_MAP => sys_anon_map(frame.x[0] as usize),
+        SYS_ANON_UNMAP => sys_anon_unmap(frame.x[0] as usize, frame.x[1] as usize),
         SYS_RNG_INFO => sys_rng_info(frame.x[0] as usize),
         SYS_FB_INFO => sys_fb_info(frame.x[0] as usize),
         SYS_FB_MAP => sys_fb_map(),
@@ -2677,6 +2679,31 @@ fn sys_net_reset(net_cap: u32) -> i64 {
 }
 
 // ---- Network Foundation 0.1.0: Cryptographic CSPRNG syscalls (strict fail-closed) ----
+
+fn sys_anon_map(len: usize) -> i64 {
+    const MAX_BYTES: usize = 32 * 1024 * 1024;
+    if len == 0 || len > MAX_BYTES {
+        return E_INVAL;
+    }
+    let pages = (len + PAGE_SIZE - 1) / PAGE_SIZE;
+    match with_current_address_space_mut(|space| space.map_anon(pages)) {
+        Some(Ok(va)) => va as i64,
+        Some(Err(())) => E_NOMEM,
+        None => E_FAULT,
+    }
+}
+
+fn sys_anon_unmap(va: usize, len: usize) -> i64 {
+    if len == 0 || va % PAGE_SIZE != 0 || len % PAGE_SIZE != 0 {
+        return E_INVAL;
+    }
+    let pages = len / PAGE_SIZE;
+    match with_current_address_space_mut(|space| space.unmap_anon(va, pages)) {
+        Some(Ok(())) => E_OK,
+        Some(Err(())) => E_INVAL,
+        None => E_FAULT,
+    }
+}
 
 fn sys_getrandom(buf_ptr: usize, len: usize, flags: u64) -> i64 {
     if flags != 0 || len == 0 || len > 256 {

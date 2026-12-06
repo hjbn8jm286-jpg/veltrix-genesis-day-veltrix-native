@@ -694,6 +694,16 @@ pub fn getrandom(buf: &mut [u8]) -> i64 {
     syscall3(SYS_GETRANDOM, buf.as_mut_ptr() as u64, buf.len() as u64, 0)
 }
 
+/// Map anonymous non-executable pages in the high user window. Returns the virtual address.
+pub fn anon_map(len: usize) -> i64 {
+    syscall1(SYS_ANON_MAP, len as u64)
+}
+
+/// Release a range from `anon_map`. The length must be a multiple of the page size.
+pub fn anon_unmap(va: usize, len: usize) -> i64 {
+    syscall2(SYS_ANON_UNMAP, va as u64, len as u64)
+}
+
 pub fn rng_info(out: &mut RngInfo) -> i64 {
     syscall1(SYS_RNG_INFO, out as *mut RngInfo as u64)
 }

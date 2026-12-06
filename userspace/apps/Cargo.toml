@@ -91,6 +91,10 @@ name = "u_prisma"
 path = "src/u_prisma.rs"
 
 [[bin]]
+name = "u_memoria"
+path = "src/u_memoria.rs"
+
+[[bin]]
 name = "u_ext_calc"
 path = "src/u_ext_calc.rs"
 

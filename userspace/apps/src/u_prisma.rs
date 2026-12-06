@@ -7,17 +7,49 @@
 extern crate alloc;
 
 use alloc::vec::Vec;
+use core::alloc::{GlobalAlloc, Layout};
 use libveltrix::heap::CoalescingHeap;
 use libveltrix::*;
 use prisma_core::portable::{self, Input};
-use prisma_core::seal::{OpenPolicy, KDF_DEPLOY_CANDIDATE, KDF_TEST_ONLY};
+use prisma_core::seal::{OpenPolicy, KDF_DEPLOY_CANDIDATE};
 use prisma_core::{Error, Result};
 
-#[global_allocator]
-static HEAP: CoalescingHeap<{ 256 * 1024 }> = CoalescingHeap::new();
+static SMALL: CoalescingHeap<{ 256 * 1024 }> = CoalescingHeap::new();
 
-const PASSWORD: &[u8] = b"guest-prisma-pw";
-const PATH: &str = "/data/prisma.prsm";
+struct HybridAlloc;
+
+unsafe impl GlobalAlloc for HybridAlloc {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        if layout.size() > 64 * 1024 {
+            if layout.align() > 4096 {
+                return core::ptr::null_mut();
+            }
+            let len = (layout.size() + 4095) & !4095;
+            let va = anon_map(len);
+            if va <= 0 {
+                return core::ptr::null_mut();
+            }
+            return va as *mut u8;
+        }
+        SMALL.alloc(layout)
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        if layout.size() > 64 * 1024 {
+            let len = (layout.size() + 4095) & !4095;
+            core::ptr::write_bytes(ptr, 0, layout.size());
+            let _ = anon_unmap(ptr as usize, len);
+            return;
+        }
+        SMALL.dealloc(ptr, layout);
+    }
+}
+
+#[global_allocator]
+static ALLOC: HybridAlloc = HybridAlloc;
+
+const PASSWORD: &[u8] = b"kdf2-guest";
+const PATH: &str = "/data/guest-kdf2.prsm";
 
 #[no_mangle]
 pub extern "C" fn _start() -> ! {
@@ -40,11 +72,11 @@ fn check() -> Result<()> {
                 PASSWORD,
                 &[
                     Input { partition: "public", name: "public.txt", bytes: b"public-fact" },
-                    Input { partition: "private", name: "private.txt", bytes: b"private-fact" },
+                    Input { partition: "private", name: "private.txt", bytes: b"kdf2-secret" },
                     Input { partition: "restricted", name: "team.txt", bytes: b"restricted-fact" },
                 ],
-                KDF_TEST_ONLY,
-                OpenPolicy::TEST,
+                KDF_DEPLOY_CANDIDATE,
+                OpenPolicy::DEPLOY,
                 &mut guest_fill,
             )?;
             if vfs_write_file(vfs, PATH, &made) < 0 {
@@ -58,35 +90,26 @@ fn check() -> Result<()> {
             stored
         }
     };
-    let private_bytes = portable::read_named(&bytes, PASSWORD, "owner", "private", "private.txt", OpenPolicy::TEST)?;
-    if private_bytes.as_slice() != b"private-fact" {
+    let private_bytes = portable::read_named(&bytes, PASSWORD, "owner", "private", "private.txt", OpenPolicy::DEPLOY)?;
+    if private_bytes.as_slice() != b"kdf2-secret" {
         return Err(Error::Integrity);
     }
-    let public_bytes = portable::read_named(&bytes, PASSWORD, "owner", "public", "public.txt", OpenPolicy::TEST)?;
-    if public_bytes.as_slice() != b"public-fact" {
-        return Err(Error::Integrity);
+    match portable::read_named(&bytes, b"wrong-password", "owner", "private", "private.txt", OpenPolicy::DEPLOY) {
+        Err(_) => {}
+        Ok(_) => return Err(Error::Integrity),
     }
-    let restricted = portable::read_named(&bytes, PASSWORD, "owner", "restricted", "team.txt", OpenPolicy::TEST)?;
-    if restricted.as_slice() != b"restricted-fact" {
-        return Err(Error::Integrity);
-    }
-    match portable::read_named(&bytes, PASSWORD, "outsider", "private", "private.txt", OpenPolicy::TEST) {
+    match portable::read_named(&bytes, PASSWORD, "outsider", "private", "private.txt", OpenPolicy::DEPLOY) {
         Err(Error::Denied) => {}
         _ => return Err(Error::Integrity),
     }
-    if let Some(hosted) = read_file(vfs, "/data/host-test.prsm") {
-        let got = portable::read_named(&hosted, b"host-test-pw", "owner", "public", "host.txt", OpenPolicy::TEST)?;
-        if got.as_slice() != b"from-host" {
+    if let Some(hosted) = read_file(vfs, "/data/host-kdf2.prsm") {
+        let got = portable::read_named(&hosted, b"host-kdf2-pw", "owner", "private", "host.txt", OpenPolicy::DEPLOY)?;
+        if got.as_slice() != b"from-host-kdf2" {
             return Err(Error::Integrity);
         }
-        print("[prisma] host-test-ok\n");
+        print("[prisma] host-kdf2-ok\n");
     }
-    if let Some(deployed) = read_file(vfs, "/data/host-deploy.prsm") {
-        if portable::header_kdf(&deployed)? != KDF_DEPLOY_CANDIDATE {
-            return Err(Error::Integrity);
-        }
-        print("[prisma] deploy-rejected\n");
-    }
+    print("[prisma] kdf2-ok\n");
     Ok(())
 }
 

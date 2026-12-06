@@ -41,6 +41,10 @@ pub const USER_VA_HIGH_MAX: usize = 0x0000_0000_3FFF_0000;
 pub const USER_FB_BASE: usize = 0x0000_0000_1800_0000;
 pub const USER_FB_END: usize = 0x0000_0000_1C00_0000;
 
+/// Anonymous runtime mappings. This window sits above the fixed user stack and below the framebuffer.
+pub const USER_ANON_BASE: usize = 0x0000_0000_1000_0000;
+pub const USER_ANON_END: usize = 0x0000_0000_1800_0000;
+
 /// Auto-allocation window for V-SHM mappings inside each user AddressSpace.
 pub const USER_SHM_BASE: usize = 0x0000_0000_2000_0000;
 pub const USER_SHM_END: usize = 0x0000_0000_3C00_0000;
@@ -574,6 +578,69 @@ impl AddressSpace {
             self.free_l3_if_empty(l2, i2, l3);
             Some(pa)
         }
+    }
+
+    /// Map `num_pages` of fresh physical pages at a free virtual range in the anonymous window.
+    /// Pages are not executable. A failed page in the middle is unmapped before returning.
+    pub fn map_anon(&mut self, num_pages: usize) -> Result<usize, ()> {
+        let base = self.find_free_va(USER_ANON_BASE, USER_ANON_END, num_pages).ok_or(())?;
+        for i in 0..num_pages {
+            if self
+                .alloc_and_map_user_page(base + i * PAGE_SIZE, PageFlags::USER_RW)
+                .is_err()
+            {
+                for j in 0..i {
+                    let _ = self.unmap_user_page(base + j * PAGE_SIZE);
+                }
+                return Err(());
+            }
+        }
+        Ok(base)
+    }
+
+    /// Unmap an anonymous range. Every page must already be mapped; otherwise nothing is released.
+    pub fn unmap_anon(&mut self, va: usize, num_pages: usize) -> Result<(), ()> {
+        if num_pages == 0 || va % PAGE_SIZE != 0 {
+            return Err(());
+        }
+        let bytes = num_pages.checked_mul(PAGE_SIZE).ok_or(())?;
+        let end = va.checked_add(bytes).ok_or(())?;
+        if va < USER_ANON_BASE || end > USER_ANON_END {
+            return Err(());
+        }
+        for i in 0..num_pages {
+            if self.translate_user(va + i * PAGE_SIZE).is_none() {
+                return Err(());
+            }
+        }
+        for i in 0..num_pages {
+            if self.unmap_user_page(va + i * PAGE_SIZE).is_none() {
+                return Err(());
+            }
+        }
+        Ok(())
+    }
+
+    fn find_free_va(&self, window_base: usize, window_end: usize, num_pages: usize) -> Option<usize> {
+        if num_pages == 0 {
+            return None;
+        }
+        let need_bytes = num_pages.checked_mul(PAGE_SIZE)?;
+        let mut base = window_base;
+        while base.checked_add(need_bytes)? <= window_end {
+            let mut ok = true;
+            for i in 0..num_pages {
+                if self.translate_user(base + i * PAGE_SIZE).is_some() {
+                    ok = false;
+                    base = base + (i + 1) * PAGE_SIZE;
+                    break;
+                }
+            }
+            if ok {
+                return Some(base);
+            }
+        }
+        None
     }
 
     /// Find a contiguous unmapped VA range of `num_pages` inside `USER_SHM_BASE..USER_SHM_END`.

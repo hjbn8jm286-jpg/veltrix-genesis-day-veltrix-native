@@ -65,6 +65,10 @@ pub const SYS_AUDIO_WRITE: u64 = 71;
 pub const SYS_AUDIO_READ: u64 = 72;
 /// Test-only: the next spawned process may reuse a pid that is no longer alive.
 pub const SYS_PID_REUSE: u64 = 73;
+/// Map anonymous, non-executable user pages. Argument is the length in bytes.
+pub const SYS_ANON_MAP: u64 = 74;
+/// Unmap a range previously returned by `SYS_ANON_MAP`.
+pub const SYS_ANON_UNMAP: u64 = 75;
 
 // ---- Standard negative errno values ----
 pub const E_OK: i64 = 0;
