@@ -2,7 +2,7 @@
 
 2026-12-06。维护分支 `puritas-maintenance` 仍从 SOVEREIGNTY `0780fc4` 出发。本轮没有建立新的开发主线，没有临时集成分支，没有 cherry-pick，没有改动四个未提交工作区。
 
-当前可启动镜像仍是 `0780fc4` 那一版。它不是把 CONCORDIA、MERCATUS 脏树和 CONGRESSUS 脏文件合进去之后的统一镜像。
+2026-12-06 从这条分支构建了候选镜像。EFI SHA-256 `943d121c3ad3a9ad90fba35f6a74ded1c41362a973f9d4592d2a22032d68e507`，bootfs SHA-256 `d64a4871b4f2f4689dd7c601522c8cd9e1dc890205b4a65c5e32004a482bcd66`。一键启动是 `scripts/puritas-start.sh`，它执行现有的 `start-vos.sh`。这不是全生态合流完成的镜像。尚未并入的功能记为 pending-integration。
 
 ## 组件状态
 
@@ -56,6 +56,14 @@
 基线里的权威账本是已经复制进主权镜像的引擎。操作码 1..16 与 MERCATUS 工作区一致。20..31 的名字一致。17..19 不一致：基线是计量、预算和资源日志，MERCATUS 工作区是检查点、归档和市场能力。`VTX_OP_CALLER_CPU` 在基线仍是 40。
 
 MERCATUS 工作区还有未进入基线的 `archive.rs`、`market.rs`、`security.rs` 和 `store.rs` 改动。镜像里只有一个账本，`live_market=0`。原工作区没有修改。
+
+## V-Lens 界面
+
+基线 `u_vlens_gui.rs` 有 594 行，是镜像里的实现。它已经能做实体调用、音频权限、提示音、麦克风、屏幕捕获和会议工作进程。
+
+`~/Veltrix-Horizon` 的未提交副本有 554 行，相对基线没有多出来的函数，不采用。
+
+CONGRESSUS 的未提交副本有 674 行，多出 `do_run_congressus_loop` 和 `do_revoke_auditor_passport`。循环会走实体注册、ELF 启动和 `vtx_consume`。护照撤销只翻转界面里的布尔值，并不是 VTX 护照操作码。两个未提交副本的哈希也不相同。推荐继续使用基线实现。CONGRESSUS 循环保持 pending-integration，等负责人交接后再在维护分支里验证，不覆盖原工作区。
 
 ## AURUM Apple
 

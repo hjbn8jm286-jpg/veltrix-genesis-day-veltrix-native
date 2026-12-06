@@ -1,5 +1,16 @@
 # MAINTENANCE-CHANGELOG
 
+## 2026-12-06 第三轮
+
+- 从 `puritas-maintenance` 构建了候选镜像。EFI 与 bootfs 的 SHA-256 写在 `SHA256SUMS`。
+- 启动一次，读到客户机内存、16 个活动进程、`live_market=0` 和 Mercatus 探针。
+- 没有发现可复现的新泄漏，所以没有为了产生补丁去改内核。
+- HORIZON 端到端 32/32，主权联邦、AURUM、故障和 720p/1080p 在这版镜像上重跑通过。
+- 扇区耗尽后的重启等待超时，保留失败记录，没有放宽测试时限。
+- `vodozemac-nostd` 仍不并入。基线继续使用 `crates/vos_olm`。
+- V-Lens 推荐保持基线界面。CONGRESSUS 的循环未交接。
+- 四小时探测开始时，镜像哈希没有再变。
+
 ## 2026-12-06 第二轮
 
 - 保持 `puritas-maintenance` 为唯一维护线，没有新建平行主线。

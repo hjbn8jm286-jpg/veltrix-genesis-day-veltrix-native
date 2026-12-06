@@ -1,11 +1,24 @@
 # FULL-REGRESSION-REPORT
 
-2026-12-06。本轮没有合流，因此没有新的构建，也没有新的 QEMU 回归。
+2026-12-06。对象是维护候选镜像，EFI SHA-256 `943d121c3ad3a9ad90fba35f6a74ded1c41362a973f9d4592d2a22032d68e507`。这不是全生态合流完成的镜像。
 
-`0780fc4` 上已经存在的证据继续有效，但不能写成合流后的结果：
+| 检查 | 结果 |
+|---|---|
+| 候选启动、`mem`、`ps`、`vtx status`、Mercatus 探针 | 通过。冷启动 9335 ms。`live_market=0`。探针退出码 0 |
+| HORIZON 端到端 | 32 通过，0 失败。`reports/horizon-e2e-20261206-102148.txt` |
+| 主权单机域 | 通过。公开根 `6b00f17a6d07cbbb0fc6424d40a4b49b`，私密子域 `26311cd976206a38c29c675e604881e8` |
+| 主权双节点 | 通过 |
+| Native AURUM 双机 | 通过 |
+| 解绑、额度、深度 | 通过 |
+| 联邦窗口 | 通过 |
+| 崩溃、预算争用、pid 复用 | 通过 |
+| Mercatus 客户机探针 | 通过 |
+| 1280×720、1920×1080、9999×9999 | 通过。非法模式回退到 1024×768。`reports/puritas-display/verified.json` |
+| 签名包断电切断 | 通过。磁盘写入第 374 次后切断，冷启动恢复上一版本 |
+| 扇区耗尽后的重启等待 | 失败。`reboot()` 只等 25 秒，两次都在服务仍在启动时超时，日志里还没有 `veltrix>` |
+| Ubuntu Bridge | 没有跑。`192.168.64.3` 的 22 端口没有接受连接 |
+| GENESIS `test_awakening.sh` | 没有跑。它会用 `horizon_test` 重编内核并替换这份候选 EFI |
+| 四小时稳定性 | 已开始，见 `reports/puritas-soak.txt`。在它结束前不算完成 |
 
-- HORIZON 端到端 32/32，报告 `reports/horizon-e2e-20261205-210200.txt`。
-- 主权域、双节点、AURUM、闸门、会议、故障、断电和含 Mercatus 客户机的 7171 秒记录，见 `docs/sovereignty/DELIVERY.md`。
-- 720p 与 1080p 的帧缓冲核对在 `reports/sovereignty-display/`。
+V-Lens 端到端里的媒体检查通过。那不是 CONGRESSUS 未交接界面的验收。
 
-以下项目本轮没有重跑：GENESIS DAY 全套、CONCORDIA `dc8ab3f` 的原生应用验收、AURUM Apple `f4d77a0`、V-Lens 完整执行链、四小时维护稳定性。统一镜像还没有生成，所以没有开始四小时测试。

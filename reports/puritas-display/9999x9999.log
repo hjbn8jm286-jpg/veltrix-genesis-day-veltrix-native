@@ -1,0 +1,6 @@
+[Veltrix OS 0.3.0 — HORIZON] Booting native-qemu...
+  QEMU:   /Users/dangzihao/Veltrix-Native-tools/cellar/qemu/11.1.3/bin/qemu-system-aarch64 (HVF (Apple Silicon hardware virtualization))
+  Kernel: /tmp/hzn-display-6iu5qsra/esp/EFI/BOOT/BOOTAA64.EFI
+  BootFS: /var/folders/p0/4mydp2x97t904qgfrpg4s3y00000gn/T/tmpwjwaiic3/bootfs.img (RO)
+  DataFS: /tmp/hzn-display-6iu5qsra/data.img (RW persistent)
+qemu-system-aarch64: terminating on signal 15 from pid 52080 (<unknown process>)

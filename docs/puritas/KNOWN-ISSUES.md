@@ -19,3 +19,7 @@
 15. MERCATUS 工作区的 17..19 与基线的计量、预算、资源日志冲突。20..31 同名，但 `archive.rs`、`market.rs`、`security.rs`、`store.rs` 的未提交改动不在镜像里。
 16. AURUM Apple `f4d77a0` 的 Swift 媒体引擎留在 Apple 仓库。本轮没有做新的跨平台互操作运行。
 17. 壳程序仍把 V-Mail 打印成 `native-live`。维护结论仍是 `native-component`。
+18. 基线 `svc_vtx` 没有分发操作码 20..31。常量存在，服务语义未与 MERCATUS 工作区对齐。
+19. 扇区耗尽场景下，重启后 25 秒内两次都没有等到壳提示符。断电恢复那一段是通过的。
+20. `SYSINFO_MEM` 不导出 Capability 数量，壳也不导出网络连接数量。
+21. 四小时探测已经开始。结束前不能写成维护验收完成。

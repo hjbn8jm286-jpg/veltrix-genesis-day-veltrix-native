@@ -1,0 +1,48 @@
+puritas candidate boot
+image_commit=bb3a107
+baseline=0780fc4
+cold_boot_ms=9335
+cmd=mem ok=true
+mem
+PMM: total=523264 KiB used=12228 KiB free=511036 KiB (pages=127759/130816)
+SHM: objects=0 pages=0 | active procs=16 threads=16
+veltrix>
+cmd=ps ok=true
+ps
+PID   STATE    TICKS    NAME
+0     ALIVE    0        kernel
+1     ALIVE    2        svc_vfs
+2     ALIVE    1        v_init
+3     ALIVE    0        svc_kv
+4     ALIVE    0        svc_echo
+5     ALIVE    0        svc_vmail
+6     FAULTED  0        svc_crash_demo
+7     FAULTED  0        svc_crash_demo
+8     FAULTED  0        svc_crash_demo
+9     FAULTED  0        svc_crash_demo
+10     ALIVE    0        svc_vlens_entity
+11     ALIVE    0        svc_federation
+12     ALIVE    0        svc_vtx
+13     ALIVE    0        svc_pkg
+14     ALIVE    0        svc_aurum
+15     ALIVE    0        svc_log
+16     ALIVE    0        svc_net
+17     ALIVE    0        svc_media
+18     ALIVE    0        svc_vmail_net
+19     ALIVE    1        v_shell
+veltrix>
+cmd=vtx status ok=true
+vtx status
+vtx: version=0.0.1 env=VTX-TEST-ISOLATED live_market=0 accounts=1 assets=0 wallets=0 txs=0 audit_seq=1 snap_gen=1
+veltrix>
+cmd=app launch /bin/u_vtx_mercatus ok=true
+app launch /bin/u_vtx_mercatus
+[mercatus] live_market=0 prompt_only=denied bot=registered
+[v_shell] ran /bin/u_vtx_mercatus pid=20 exit=0 faulted=0
+veltrix>
+cmd=domain list ok=true
+domain list
+
+veltrix>
+boot_restart_capped=true
+result=PASS
