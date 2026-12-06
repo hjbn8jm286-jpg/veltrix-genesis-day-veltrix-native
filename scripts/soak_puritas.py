@@ -36,7 +36,7 @@ def business(vm):
             return False, " | ".join(text)
     if "sockets=" not in text[-1] or "free_inodes=" not in text[-1]:
         return False, " | ".join(text)
-    return True, text[-1]
+    return True, " | ".join(text)
 
 
 def main():
@@ -49,6 +49,7 @@ def main():
     lines = [
         "puritas final candidate stability probe",
         f"image_commit={head}",
+        "image_bytes_commit=4b8509c",
         "baseline=0780fc4",
         "production_clearance=false",
         "live_market=0",
