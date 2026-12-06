@@ -22,6 +22,7 @@
 | 客户机已用 / 空闲 | 12228 KiB / 511036 KiB | 客户机 `mem` |
 | 客户机活动进程 | 16 | 客户机 `mem` 与 `ps` 的 ALIVE 行 |
 | 共享内存对象 | 0 | 客户机 `mem` |
-| 宿主机 QEMU RSS | 首个四小时采样 562944 KiB | `reports/puritas-soak.txt` |
+| 宿主机 QEMU RSS | 首个采样 562944 KiB，末次采样 10400 KiB | `reports/puritas-soak.txt` |
+| 四小时内客户机已用内存 | 每次都是 12228 KiB | 客户机 `mem`，233 次 |
 
 Capability 数量和网络连接数量没有出现在 `mem` 或壳命令里。没有把它们填成 0。窗口操作响应没有单独计时。

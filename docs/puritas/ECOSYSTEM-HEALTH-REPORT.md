@@ -106,4 +106,8 @@ CONCORDIA 的 `c4f9657`、`a0a3853`、`dc8ab3f` 会改动后来已经验收的 A
 
 MERCATUS 未提交 ABI 的 17..19 与基线冲突，20..31 同名。原工作区未改。
 
-细节在 `INTEGRATION-MATRIX.md` 和 `ABI-COMPATIBILITY-MATRIX.md`。没有新镜像，没有四小时测试。
+细节在 `INTEGRATION-MATRIX.md` 和 `ABI-COMPATIBILITY-MATRIX.md`。
+
+## 第三轮候选镜像
+
+同一天从这条分支构建了候选镜像，并完成 233 次、跨度 14377 秒的稳定性探测。每次客户机都应答，空闲页保持 127759/130816。证据 `reports/puritas-soak.txt`，SHA-256 `a1faf3f33fdfcaf808df8e25c08bc07f1359535150f055993f3f2c8f4ab43439`。这仍不是全生态合流镜像。`production_clearance` 仍是 false。

@@ -18,7 +18,7 @@
 | 扇区耗尽后的重启等待 | 失败。`reboot()` 只等 25 秒，两次都在服务仍在启动时超时，日志里还没有 `veltrix>` |
 | Ubuntu Bridge | 没有跑。`192.168.64.3` 的 22 端口没有接受连接 |
 | GENESIS `test_awakening.sh` | 没有跑。它会用 `horizon_test` 重编内核并替换这份候选 EFI |
-| 四小时稳定性 | 已开始，见 `reports/puritas-soak.txt`。在它结束前不算完成 |
+| 四小时稳定性 | 通过。233 次采样，跨度 14377 秒，每次都应答。客户机空闲页始终是 127759/130816，活动进程始终是 16。证据 `reports/puritas-soak.txt`，SHA-256 `a1faf3f33fdfcaf808df8e25c08bc07f1359535150f055993f3f2c8f4ab43439` |
 
 V-Lens 端到端里的媒体检查通过。那不是 CONGRESSUS 未交接界面的验收。
 
