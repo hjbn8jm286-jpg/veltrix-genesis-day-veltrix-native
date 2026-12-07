@@ -76,7 +76,7 @@ def main():
             return 1
         ok, created = vm.send_cmd("app launch /bin/u_prisma", timeout=180)
         print(created)
-        if not ok or "[prisma] kdf2-ok" not in created or "[prisma] OK" not in created:
+        if not ok or "[prisma] kdf2-ok" not in created or "[vid] pop-ok" not in created or "[prisma] OK" not in created:
             print("FAIL guest kdf2 create")
             return 1
         vm.p.stdin.write(b"reboot\n")

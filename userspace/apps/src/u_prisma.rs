@@ -109,8 +109,56 @@ fn check() -> Result<()> {
         }
         print("[prisma] host-kdf2-ok\n");
     }
+    guest_vid_check()?;
     print("[prisma] kdf2-ok\n");
     Ok(())
+}
+
+fn guest_vid_check() -> Result<()> {
+    let mut seed = [0u8; 32];
+    guest_fill(&mut seed)?;
+    let key = prisma_core::VidKey::from_seed(seed);
+    let mut registry = prisma_core::VidRegistry::default();
+    let id = registry.enroll(&key.public_key(), "owner")?;
+    let container = [9u8; 16];
+    let challenge = [8u8; 16];
+    let signature = key.sign(&container, &challenge, 1, "private", "read", "owner", 1)?;
+    let grants = [prisma_core::Grant {
+        subject: "owner".into(),
+        partition: "private".into(),
+        rights: prisma_core::ADMIN,
+    }];
+    registry.authorize(
+        &grants,
+        &id,
+        &signature,
+        &container,
+        &challenge,
+        1,
+        "private",
+        "read",
+        1,
+        prisma_core::READ,
+    )?;
+    registry.revoke(&id)?;
+    match registry.authorize(
+        &grants,
+        &id,
+        &signature,
+        &container,
+        &challenge,
+        1,
+        "private",
+        "read",
+        1,
+        prisma_core::READ,
+    ) {
+        Err(Error::Identity) => {
+            print("[vid] pop-ok\n");
+            Ok(())
+        }
+        _ => Err(Error::Integrity),
+    }
 }
 
 fn guest_fill(buf: &mut [u8]) -> Result<()> {
