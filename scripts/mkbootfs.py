@@ -96,6 +96,8 @@ def build_bootfs(root: Path, out_img: Path) -> None:
         "u_ext_hello",
         "u_prisma",
         "u_memoria",
+        "u_memoria_stale",
+        "u_memoria_foreign",
         "u_ext_calc",
         "u_ext_crash",
         "v_init",

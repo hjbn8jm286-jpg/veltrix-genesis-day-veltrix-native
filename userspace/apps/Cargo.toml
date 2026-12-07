@@ -95,6 +95,14 @@ name = "u_memoria"
 path = "src/u_memoria.rs"
 
 [[bin]]
+name = "u_memoria_stale"
+path = "src/u_memoria_stale.rs"
+
+[[bin]]
+name = "u_memoria_foreign"
+path = "src/u_memoria_foreign.rs"
+
+[[bin]]
 name = "u_ext_calc"
 path = "src/u_ext_calc.rs"
 

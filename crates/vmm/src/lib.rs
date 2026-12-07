@@ -407,7 +407,9 @@ impl AddressSpace {
         }
         let pa = PhysAllocator::alloc().ok_or(())?;
         unsafe {
-            zero_page(pa);
+            // Drop stale cache lines from the previous owner, then publish zeros.
+            // A plain store is not enough when that owner's lines can write back later.
+            discard_and_zero_page(pa);
         }
         if self.map_user_page(va, pa, flags, true).is_err() {
             let _ = PhysAllocator::free(pa);
@@ -892,6 +894,23 @@ unsafe fn zero_page(addr: usize) {
     for i in 0..(PAGE_SIZE / 8) {
         write_volatile(p.add(i), 0);
     }
+}
+
+unsafe fn discard_and_zero_page(addr: usize) {
+    let end = addr + PAGE_SIZE;
+    let mut a = addr;
+    while a < end {
+        asm!("dc civac, {0}", in(reg) a, options(nostack, preserves_flags));
+        a += 64;
+    }
+    asm!("dsb sy", options(nostack, preserves_flags));
+    zero_page(addr);
+    a = addr;
+    while a < end {
+        asm!("dc civac, {0}", in(reg) a, options(nostack, preserves_flags));
+        a += 64;
+    }
+    asm!("dsb sy", options(nostack, preserves_flags));
 }
 
 pub fn noaccess_vaddr() -> usize {

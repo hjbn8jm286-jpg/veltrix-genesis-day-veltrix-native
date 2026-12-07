@@ -49,6 +49,21 @@ def main():
         if not ok or "[memoria] OK" not in out:
             print("FAIL memoria")
             return 1
+        ok, second = vm.send_cmd("app launch /bin/u_memoria", timeout=60)
+        print(second)
+        if not ok or "[memoria] OK" not in second:
+            print("FAIL second process")
+            return 1
+        ok, stale = vm.send_cmd("app launch /bin/u_memoria_stale", timeout=20)
+        print(stale)
+        if not ok or "faulted=1" not in stale or "BREACH" in stale:
+            print("FAIL stale access")
+            return 1
+        ok, foreign = vm.send_cmd("app launch /bin/u_memoria_foreign", timeout=20)
+        print(foreign)
+        if not ok or "faulted=1" not in foreign or "BREACH" in foreign:
+            print("FAIL foreign access")
+            return 1
         ok, after = vm.send_cmd("mem", timeout=20)
         print(after)
         now = free_kib(after)
@@ -113,6 +128,8 @@ def main():
     with open(note, "wb") as handle:
         handle.write(b"from-host-kdf2")
     host_path = os.path.join(h.WORK, "host-kdf2.prsm")
+    if os.path.exists(host_path):
+        os.remove(host_path)
     subprocess.check_call([HOST, "create", "--out", host_path, "--password", "host-kdf2-pw", "--kdf", "deploy"])
     subprocess.check_call([HOST, "import", "--container", host_path, "--password", "host-kdf2-pw", "--partition", "private", "--input", note])
     g.insert_file(disk, "host-kdf2.prsm", open(host_path, "rb").read())

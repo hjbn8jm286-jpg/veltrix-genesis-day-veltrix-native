@@ -1585,10 +1585,13 @@ impl FedDaemon {
                 let Ok(env) = String::from_utf8(eb) else {
                     return;
                 };
-                if self.sealed_inbox.len() >= 64 {
-                    self.sealed_inbox.remove(0);
+                let line = format!("{from_node}|{domain_scope}|{kind}|{env}");
+                if !self.sealed_inbox.iter().any(|existing| existing == &line) {
+                    if self.sealed_inbox.len() >= 64 {
+                        self.sealed_inbox.remove(0);
+                    }
+                    self.sealed_inbox.push(line);
                 }
-                self.sealed_inbox.push(format!("{from_node}|{domain_scope}|{kind}|{env}"));
                 self.ensure_local_node_keys();
                 let my_id = self.identity_id.clone();
                 let ack = self.sign_frame_body(&format!("VFFA|{my_id}|{kind}|OK"));
@@ -1748,12 +1751,19 @@ impl FedDaemon {
         let ack_key = format!("ACK|{}|{}", peer.node_id, item.kind);
         self.remote_replies.retain(|r| r != &ack_key);
         self.send_udp_bytes(peer.ip, peer.udp_port, frame.as_bytes())?;
+        // Same budget as op_remote_call. A single 220 ms wait classified a
+        // delivered ciphertext as offline when the peer was not scheduled.
         let t0 = uptime_ms();
-        while uptime_ms().saturating_sub(t0) < 220 {
-            self.pump_udp_ms(15);
+        let mut resent = false;
+        while uptime_ms().saturating_sub(t0) < 850 {
+            self.pump_udp_ms(20);
             if let Some(pos) = self.remote_replies.iter().position(|r| r == &ack_key) {
                 self.remote_replies.remove(pos);
                 return Ok(());
+            }
+            if !resent && uptime_ms().saturating_sub(t0) >= 200 {
+                resent = true;
+                let _ = self.send_udp_bytes(peer.ip, peer.udp_port, frame.as_bytes());
             }
         }
         Err(E_AGAIN)
@@ -3010,9 +3020,7 @@ pub extern "C" fn _start() -> ! {
         }
         ticks = ticks.wrapping_add(1);
         if daemon.udp_sock.is_some() {
-            if ticks % 4 == 0 {
-                daemon.pump_udp_ms(0);
-            }
+            daemon.pump_udp_ms(0);
         } else if matches!(ticks, 10 | 30 | 60) || ticks % 100 == 0 {
             let _ = daemon.ensure_udp();
         }
