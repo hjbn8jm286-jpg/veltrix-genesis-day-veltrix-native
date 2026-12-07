@@ -134,8 +134,9 @@ def main():
     with open(note, "wb") as handle:
         handle.write(b"from-host-kdf2")
     host_path = os.path.join(h.WORK, "host-kdf2.prsm")
-    if os.path.exists(host_path):
-        os.remove(host_path)
+    for stale in (host_path, host_path + ".auth"):
+        if os.path.exists(stale):
+            os.remove(stale)
     subprocess.check_call([HOST, "create", "--out", host_path, "--password", "host-kdf2-pw", "--kdf", "deploy"])
     subprocess.check_call([HOST, "import", "--container", host_path, "--password", "host-kdf2-pw", "--partition", "private", "--input", note])
     g.insert_file(disk, "host-kdf2.prsm", open(host_path, "rb").read())
