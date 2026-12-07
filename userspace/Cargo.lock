@@ -1055,6 +1055,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4"
 
 [[package]]
+name = "persona-core"
+version = "0.0.2"
+dependencies = [
+ "ed25519-dalek 2.2.0",
+ "prisma-core",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "pin-project-lite"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1622,6 +1631,7 @@ name = "veltrix-user-apps"
 version = "0.0.5"
 dependencies = [
  "libveltrix",
+ "persona-core",
  "prisma-core",
  "veltrix-federation-sdk",
  "veltrix-vtx",
