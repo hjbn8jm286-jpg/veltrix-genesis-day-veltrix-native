@@ -12,6 +12,7 @@ veltrix-vtx = { path = "../../crates/vtx" }
 # Used only by `v_shell` for V-Mail Treaty HPKE (other bins do not reference it).
 veltrix-federation-sdk = { path = "../../crates/federation-sdk", default-features = false, features = ["native-hpke"] }
 prisma-core = { path = "../../../prisma-core", default-features = false }
+persona-core = { path = "../../../persona-core" }
 
 [[bin]]
 name = "u_worker_a"
@@ -89,6 +90,10 @@ path = "src/u_ext_hello.rs"
 [[bin]]
 name = "u_prisma"
 path = "src/u_prisma.rs"
+
+[[bin]]
+name = "u_persona"
+path = "src/u_persona.rs"
 
 [[bin]]
 name = "u_memoria"

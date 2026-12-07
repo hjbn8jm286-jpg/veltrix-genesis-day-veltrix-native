@@ -95,6 +95,7 @@ def build_bootfs(root: Path, out_img: Path) -> None:
     ext_bins = [
         "u_ext_hello",
         "u_prisma",
+        "u_persona",
         "u_memoria",
         "u_memoria_stale",
         "u_memoria_foreign",
