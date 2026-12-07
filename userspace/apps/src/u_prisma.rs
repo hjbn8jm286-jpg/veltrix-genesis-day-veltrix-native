@@ -50,6 +50,7 @@ static ALLOC: HybridAlloc = HybridAlloc;
 
 const PASSWORD: &[u8] = b"kdf2-guest";
 const PATH: &str = "/data/guest-kdf2.prsm";
+const AUTH: &str = "/data/guest-kdf2.prsm.auth";
 
 #[no_mangle]
 pub extern "C" fn _start() -> ! {
@@ -65,9 +66,9 @@ fn check() -> Result<()> {
     let Some(vfs) = wait_for_service("veltrix.vfs", 8000) else {
         return Err(Error::Io(alloc::string::String::from("vfs")));
     };
-    let bytes = match read_file(vfs, PATH) {
-        Some(existing) => existing,
-        None => {
+    let (bytes, auth) = match (read_file(vfs, PATH), read_file(vfs, AUTH)) {
+        (Some(existing), Some(auth)) => (existing, auth),
+        _ => {
             let made = portable::create(
                 PASSWORD,
                 &[
@@ -79,31 +80,33 @@ fn check() -> Result<()> {
                 OpenPolicy::DEPLOY,
                 &mut guest_fill,
             )?;
-            if vfs_write_file(vfs, PATH, &made) < 0 {
+            if vfs_write_file(vfs, PATH, &made.container) < 0 || vfs_write_file(vfs, AUTH, &made.auth) < 0 {
                 return Err(Error::Io(alloc::string::String::from("write")));
             }
             let _ = vfs_sync(vfs);
             let stored = read_file(vfs, PATH).ok_or(Error::Io(alloc::string::String::from("reread")))?;
-            if stored != made {
+            let stored_auth = read_file(vfs, AUTH).ok_or(Error::Io(alloc::string::String::from("reread-auth")))?;
+            if stored != made.container || stored_auth != made.auth {
                 return Err(Error::Integrity);
             }
-            stored
+            (stored, stored_auth)
         }
     };
-    let private_bytes = portable::read_named(&bytes, PASSWORD, "owner", "private", "private.txt", OpenPolicy::DEPLOY)?;
+    let private_bytes = portable::read_named(&bytes, PASSWORD, "owner", "private", "private.txt", OpenPolicy::DEPLOY, &auth)?;
     if private_bytes.as_slice() != b"kdf2-secret" {
         return Err(Error::Integrity);
     }
-    match portable::read_named(&bytes, b"wrong-password", "owner", "private", "private.txt", OpenPolicy::DEPLOY) {
+    match portable::read_named(&bytes, b"wrong-password", "owner", "private", "private.txt", OpenPolicy::DEPLOY, &auth) {
         Err(_) => {}
         Ok(_) => return Err(Error::Integrity),
     }
-    match portable::read_named(&bytes, PASSWORD, "outsider", "private", "private.txt", OpenPolicy::DEPLOY) {
+    match portable::read_named(&bytes, PASSWORD, "outsider", "private", "private.txt", OpenPolicy::DEPLOY, &auth) {
         Err(Error::Denied) => {}
         _ => return Err(Error::Integrity),
     }
     if let Some(hosted) = read_file(vfs, "/data/host-kdf2.prsm") {
-        let got = portable::read_named(&hosted, b"host-kdf2-pw", "owner", "private", "host.txt", OpenPolicy::DEPLOY)?;
+        let host_auth = read_file(vfs, "/data/host-kdf2.prsm.auth").ok_or(Error::Denied)?;
+        let got = portable::read_named(&hosted, b"host-kdf2-pw", "owner", "private", "host.txt", OpenPolicy::DEPLOY, &host_auth)?;
         if got.as_slice() != b"from-host-kdf2" {
             return Err(Error::Integrity);
         }

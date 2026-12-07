@@ -99,8 +99,14 @@ def main():
         print("FAIL missing guest container")
         return 1
     guest_path = os.path.join(h.WORK, "guest-kdf2.prsm")
+    auth_blob = files.get("guest-kdf2.prsm.auth")
+    if auth_blob is None:
+        print("FAIL missing guest auth record")
+        return 1
     with open(guest_path, "wb") as handle:
         handle.write(blob)
+    with open(guest_path + ".auth", "wb") as handle:
+        handle.write(auth_blob)
     denied = subprocess.run(
         [HOST, "read-name", "--container", guest_path, "--password", "wrong", "--partition", "private", "--name", "private.txt", "--output", os.path.join(h.WORK, "bad.txt")],
         capture_output=True,
@@ -133,6 +139,7 @@ def main():
     subprocess.check_call([HOST, "create", "--out", host_path, "--password", "host-kdf2-pw", "--kdf", "deploy"])
     subprocess.check_call([HOST, "import", "--container", host_path, "--password", "host-kdf2-pw", "--partition", "private", "--input", note])
     g.insert_file(disk, "host-kdf2.prsm", open(host_path, "rb").read())
+    g.insert_file(disk, "host-kdf2.prsm.auth", open(host_path + ".auth", "rb").read())
     vm = boot("memoria-host", disk)
     try:
         ok, out = vm.send_cmd("app launch /bin/u_prisma", timeout=180)
