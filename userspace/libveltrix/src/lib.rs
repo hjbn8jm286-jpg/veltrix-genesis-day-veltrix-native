@@ -1725,6 +1725,85 @@ pub fn vmail_peer_queue_ack(
     if rc < 0 { rc } else { rep.tag as i64 }
 }
 
+/// Submit a validated durable persistence receipt. Retires the outbox job on success.
+pub fn vmail_peer_persist_ack(vmail_ep: u32, ack: &VmailDurableAck) -> i64 {
+    let shm = shm_create(VmailDurableAck::SIZE);
+    if shm < 0 {
+        return shm;
+    }
+    let shm_cap = shm as u32;
+    let va = shm_map(shm_cap, 0, SHM_MAP_READ | SHM_MAP_WRITE);
+    if va < 0 {
+        let _ = cap_close(shm_cap);
+        return va;
+    }
+    unsafe {
+        core::ptr::copy_nonoverlapping(
+            (ack as *const VmailDurableAck) as *const u8,
+            va as *mut u8,
+            VmailDurableAck::SIZE,
+        );
+    }
+    let _ = shm_unmap(va as usize);
+    let ro = cap_derive(shm_cap, RIGHT_SHM_READ | RIGHT_GRANT);
+    let _ = cap_close(shm_cap);
+    if ro < 0 {
+        return ro;
+    }
+    let mut req = IpcMsg::empty();
+    req.tag = VMAIL_OP_PEER_PERSIST_ACK;
+    req.cap = ro as u32;
+    req.len = 4;
+    req.data[0..4].copy_from_slice(&(VmailDurableAck::SIZE as u32).to_le_bytes());
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(vmail_ep, &req, &mut rep);
+    let _ = cap_close(ro as u32);
+    if rc < 0 {
+        rc
+    } else {
+        rep.tag as i64
+    }
+}
+
+pub fn vmail_peer_delivery_stat(vmail_ep: u32) -> Result<VmailDeliveryStats, i64> {
+    let mut req = IpcMsg::empty();
+    req.tag = VMAIL_OP_PEER_DELIVERY_STAT;
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(vmail_ep, &req, &mut rep);
+    if rc < 0 {
+        return Err(rc);
+    }
+    if rep.tag != 0 {
+        return Err(rep.tag as i64);
+    }
+    if (rep.len as usize) < VmailDeliveryStats::SIZE {
+        return Err(E_IO);
+    }
+    let mut st = VmailDeliveryStats::empty();
+    unsafe {
+        core::ptr::copy_nonoverlapping(
+            rep.data.as_ptr(),
+            (&mut st as *mut VmailDeliveryStats) as *mut u8,
+            VmailDeliveryStats::SIZE,
+        );
+    }
+    Ok(st)
+}
+
+pub fn vmail_peer_cancel(vmail_ep: u32, job_id: u32) -> i64 {
+    let mut req = IpcMsg::empty();
+    req.tag = VMAIL_OP_PEER_CANCEL;
+    req.len = 4;
+    req.data[0..4].copy_from_slice(&job_id.to_le_bytes());
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(vmail_ep, &req, &mut rep);
+    if rc < 0 {
+        rc
+    } else {
+        rep.tag as i64
+    }
+}
+
 pub fn vmail_peer_queue_nack(
     vmail_ep: u32,
     job_id: u32,
@@ -2006,6 +2085,32 @@ pub fn vmail_move_folder(vmail_ep: u32, msg_id: u32, folder: u32) -> i64 {
     let mut rep = IpcMsg::empty();
     let rc = ipc_call(vmail_ep, &req, &mut rep);
     if rc < 0 { rc } else { rep.tag as i64 }
+}
+
+pub fn vmail_mark_read(vmail_ep: u32, msg_id: u32, read: bool) -> i64 {
+    let mut req = IpcMsg::empty();
+    req.tag = VMAIL_OP_MARK_READ;
+    req.data[0..4].copy_from_slice(&msg_id.to_le_bytes());
+    req.data[4..8].copy_from_slice(&(if read { 1u32 } else { 0u32 }).to_le_bytes());
+    req.len = 8;
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(vmail_ep, &req, &mut rep);
+    if rc < 0 { rc } else { rep.tag as i64 }
+}
+
+pub fn vmail_set_conversation(vmail_ep: u32, msg_id: u32, conversation_id: u32) -> i64 {
+    let mut req = IpcMsg::empty();
+    req.tag = VMAIL_OP_SET_CONVERSATION;
+    req.data[0..4].copy_from_slice(&msg_id.to_le_bytes());
+    req.data[4..8].copy_from_slice(&conversation_id.to_le_bytes());
+    req.len = 8;
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(vmail_ep, &req, &mut rep);
+    if rc < 0 { rc } else { rep.tag as i64 }
+}
+
+pub fn vmail_restore_from_trash(vmail_ep: u32, msg_id: u32) -> i64 {
+    vmail_move_folder(vmail_ep, msg_id, VMAIL_FOLDER_INBOX)
 }
 
 pub fn vmail_contacts(vmail_ep: u32, cmd: &[u8], out: &mut [u8]) -> Result<usize, i64> {

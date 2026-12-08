@@ -739,6 +739,81 @@ pub mod vfederation {
     pub fn node_list(fed_ep: u32, out: &mut [u8]) -> Result<usize, i64> {
         fed_call_shm(fed_ep, FED_OP_NODE_LIST, b"", out)
     }
+
+    /// U2 FOEDERATIO — V-Mail consumer of FOEDUS domain ops (does not reimplement authority).
+    pub fn domain_create(fed_ep: u32, req: &[u8], out: &mut [u8]) -> Result<usize, i64> {
+        fed_call_shm(fed_ep, FED_OP_DOMAIN_CREATE, req, out)
+    }
+    pub fn domain_discover(fed_ep: u32, req: &[u8], out: &mut [u8]) -> Result<usize, i64> {
+        fed_call_shm(fed_ep, FED_OP_DOMAIN_DISCOVER, req, out)
+    }
+    pub fn domain_read(fed_ep: u32, req: &[u8], out: &mut [u8]) -> Result<usize, i64> {
+        fed_call_shm(fed_ep, FED_OP_DOMAIN_READ, req, out)
+    }
+    pub fn domain_member(fed_ep: u32, req: &[u8], out: &mut [u8]) -> Result<usize, i64> {
+        fed_call_shm(fed_ep, FED_OP_DOMAIN_MEMBER, req, out)
+    }
+    pub fn domain_children(fed_ep: u32, req: &[u8], out: &mut [u8]) -> Result<usize, i64> {
+        fed_call_shm(fed_ep, FED_OP_DOMAIN_CHILDREN, req, out)
+    }
+    pub fn domain_restrict(fed_ep: u32, req: &[u8], out: &mut [u8]) -> Result<usize, i64> {
+        fed_call_shm(fed_ep, FED_OP_DOMAIN_RESTRICT, req, out)
+    }
+    pub fn domain_treaty(fed_ep: u32, req: &[u8], out: &mut [u8]) -> Result<usize, i64> {
+        fed_call_shm(fed_ep, FED_OP_DOMAIN_TREATY, req, out)
+    }
+}
+
+/// U2/U4 mail-facing policy enums (INTERFACE_ONLY until FOEDUS/SBA live gates).
+#[repr(u8)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum VmailSbaGateState {
+    Open = 0,
+    Restricted = 1,
+    Closed = 2,
+    Unknown = 255,
+}
+
+#[repr(u8)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum VmailDomainVisibility {
+    Public = 0,
+    Restricted = 1,
+    Private = 2,
+}
+
+/// U3/U4 typed notice kinds carried inside ordinary mail (content ≠ execute).
+pub mod vmail_notice {
+    use super::*;
+    pub const KIND_NONE: u16 = 0;
+    pub const KIND_MEETING_INVITE: u16 = 1; // V-Lens
+    pub const KIND_TASK_REF: u16 = 2; // VHub
+    pub const KIND_FORUM_NOTICE: u16 = 3; // FORGE
+    pub const KIND_REVISION_NOTICE: u16 = 4; // Evolutio
+    pub const KIND_PRISMA_LETTER: u16 = 5; // Prisma letter ref
+    pub const KIND_VTX_METER_HINT: u16 = 6; // optional metering hint
+    pub const KIND_ENTITY_STRUCTURED: u16 = 7; // entity UER/Persona
+
+    /// Live resolve always E_NOSYS until paired product pins a callable contract.
+    pub fn live_resolve(_kind: u16) -> i64 {
+        E_NOSYS
+    }
+}
+
+/// U5 Application Fabric module IDs for mail workbench (host-bridge candidate).
+pub mod vmail_fabric {
+    pub const MOD_INBOX: u32 = 1;
+    pub const MOD_LIST: u32 = 2;
+    pub const MOD_READER: u32 = 3;
+    pub const MOD_COMPOSE: u32 = 4;
+    pub const MOD_THREADS: u32 = 5;
+    pub const MOD_ATTACHMENTS: u32 = 6;
+    pub const MOD_CONTACTS: u32 = 7;
+    pub const MOD_DOMAINS: u32 = 8;
+    pub const MOD_ENTITY: u32 = 9;
+    pub const MOD_NOTICES: u32 = 10;
+    pub const MOD_DELIVERY: u32 = 11;
+    pub const MOD_AUDIT: u32 = 12;
 }
 
 pub mod vvtx {

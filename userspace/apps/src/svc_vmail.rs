@@ -11,9 +11,10 @@
 
 use core::ptr::addr_of_mut;
 use libveltrix::vmail_crypto::{
-    auth_backoff_ms, compute_envelope_crc32, ct_eq_32, derive_auth_verifier, id_slice,
-    msg_id_from_filename, next_free_msg_id, queue_id_from_filename, valid_mailbox_id, valid_sni,
-    VMAIL_MAX_MSG_ID, VMAIL_MAX_PER_SENDER, VMAIL_MAX_REG_PER_PID,
+    auth_backoff_ms, compute_envelope_crc32, ct_eq_32, derive_auth_verifier, derive_receipt_mac_key,
+    id_slice, msg_id_from_filename, next_free_msg_id, queue_id_from_filename, sha256,
+    valid_mailbox_id, valid_sni, vmail_persist_tx_id, vmail_receipt_mac_verify, VMAIL_MAX_MSG_ID,
+    VMAIL_MAX_PER_SENDER, VMAIL_MAX_REG_PER_PID,
 };
 use libveltrix::*;
 use libveltrix::vmail_crypto::{is_draft, mailbox_can_read};
@@ -137,6 +138,7 @@ struct MsgIndex {
     cipher_len: u32,
     security_mode: u32,
     flags: u32,
+    conversation_id: u32,
     sender: [u8; VMAIL_MAX_ID_LEN],
     recipient: [u8; VMAIL_MAX_ID_LEN],
     nonce: [u8; 16],
@@ -152,6 +154,7 @@ impl MsgIndex {
             cipher_len: 0,
             security_mode: 0,
             flags: 0,
+            conversation_id: 0,
             sender: [0; VMAIL_MAX_ID_LEN],
             recipient: [0; VMAIL_MAX_ID_LEN],
             nonce: [0; 16],
@@ -166,6 +169,10 @@ struct OutboxJob {
     hdr: VmailPeerJobHeader,
     sender: [u8; VMAIL_MAX_ID_LEN],
     env: [u8; VMAIL_MAX_ENVELOPE_LEN],
+    /// SHA-256 over sealed envelope bytes; binds durable ack to this job.
+    content_digest: [u8; 32],
+    /// Last remote_msg_id from transport ACK (not proof of persistence).
+    remote_msg_id: u32,
 }
 
 impl OutboxJob {
@@ -175,6 +182,8 @@ impl OutboxJob {
             hdr: VmailPeerJobHeader::empty(),
             sender: [0; VMAIL_MAX_ID_LEN],
             env: [0; VMAIL_MAX_ENVELOPE_LEN],
+            content_digest: [0; 32],
+            remote_msg_id: 0,
         }
     }
 }
@@ -235,8 +244,13 @@ struct VmailState {
     contacts: [ContactRec; MAX_CONTACTS],
     devices: [DeviceRec; MAX_DEVICES],
     aurum_isolation_denies: u32,
+    /// Count of jobs that reached REMOTE_PERSISTED (validated durable ack).
     peer_delivered: u32,
+    /// Count of transport/queue accepts (PEER_QUEUE_ACK). Never equals persisted.
+    peer_remote_accepted: u32,
     peer_failed_perm: u32,
+    peer_expired: u32,
+    peer_cancelled: u32,
     peer_tx_bytes: u32,
     peer_rx_bytes: u32,
     peer_tls_rejects: u32,
@@ -322,7 +336,10 @@ static mut STATE: VmailState = VmailState {
     devices: [DeviceRec::empty(); MAX_DEVICES],
     aurum_isolation_denies: 0,
     peer_delivered: 0,
+    peer_remote_accepted: 0,
     peer_failed_perm: 0,
+    peer_expired: 0,
+    peer_cancelled: 0,
     peer_tx_bytes: 0,
     peer_rx_bytes: 0,
     peer_tls_rejects: 0,
@@ -840,6 +857,11 @@ impl VmailState {
             }
             let mut tag_prefix = [0u8; 8];
             tag_prefix.copy_from_slice(&hdr.auth_tag[..8]);
+            let conv = if hdr.conversation_id == 0 {
+                hdr.msg_id
+            } else {
+                hdr.conversation_id
+            };
             self.messages[msg_slot] = MsgIndex {
                 used: true,
                 msg_id: hdr.msg_id,
@@ -847,6 +869,7 @@ impl VmailState {
                 cipher_len: hdr.cipher_len,
                 security_mode: hdr.security_mode,
                 flags: hdr.flags,
+                conversation_id: conv,
                 sender: hdr.sender,
                 recipient: hdr.recipient,
                 nonce: hdr.nonce,
@@ -943,11 +966,29 @@ impl VmailState {
             {
                 continue;
             }
+            // After crash recovery, jobs that were mid-transmit become retryable.
+            let prior = vmail_delivery_state_get(jhdr.flags);
+            let recovered = if prior == VMAIL_DELIVERY_REMOTE_PERSISTED {
+                // Should not remain on disk; treat as stale and skip.
+                continue;
+            } else if prior == VMAIL_DELIVERY_TRANSMITTING
+                || prior == VMAIL_DELIVERY_REMOTE_ACCEPTED
+            {
+                // Accepted-but-unacked-persist or in-flight: keep durable, retry carefully.
+                VMAIL_DELIVERY_RETRY_WAIT
+            } else if prior == 0 {
+                VMAIL_DELIVERY_QUEUED
+            } else {
+                prior
+            };
+            jhdr.flags = vmail_delivery_state_set(jhdr.flags, recovered);
             jhdr.next_retry_ms = 0; // Ready immediately after reboot/recovery
             self.outbox[qslot].used = true;
             self.outbox[qslot].hdr = jhdr;
             self.outbox[qslot].sender = ehdr.sender;
             self.outbox[qslot].env[..elen].copy_from_slice(env_slice);
+            self.outbox[qslot].content_digest = sha256(env_slice);
+            self.outbox[qslot].remote_msg_id = 0;
             qslot += 1;
             if file_jid >= self.next_job_id {
                 self.next_job_id = file_jid.saturating_add(1);
@@ -1428,6 +1469,9 @@ impl VmailState {
         let ts = uptime_ms();
         hdr.msg_id = msg_id;
         hdr.timestamp_ms = ts;
+        if hdr.conversation_id == 0 {
+            hdr.conversation_id = msg_id;
+        }
         hdr.envelope_crc32 = compute_envelope_crc32(&hdr, cipher);
         unsafe {
             core::ptr::copy_nonoverlapping(
@@ -1446,6 +1490,7 @@ impl VmailState {
         }
         let mut tag_prefix = [0u8; 8];
         tag_prefix.copy_from_slice(&hdr.auth_tag[..8]);
+        let conv = hdr.conversation_id;
         self.messages[slot] = MsgIndex {
             used: true,
             msg_id,
@@ -1453,6 +1498,7 @@ impl VmailState {
             cipher_len: hdr.cipher_len,
             security_mode: hdr.security_mode,
             flags: hdr.flags,
+            conversation_id: conv,
             sender: hdr.sender,
             recipient: hdr.recipient,
             nonce: hdr.nonce,
@@ -1549,6 +1595,13 @@ impl VmailState {
         }
         let _ = shm_unmap(va as usize);
         let _ = cap_close(shm_cap);
+        // Mark read for recipient (independent of delivery state).
+        if id_slice(&self.messages[mi].recipient) == caller_name
+            && (self.messages[mi].flags & VMAIL_FLAG_READ) == 0
+        {
+            let nf = self.messages[mi].flags | VMAIL_FLAG_READ;
+            let _ = self.persist_msg_meta(mi, nf, self.messages[mi].conversation_id);
+        }
         Ok(got as u32)
     }
 
@@ -1571,6 +1624,11 @@ impl VmailState {
         if !mailbox_can_read(self.messages[mi].flags, id_slice(&self.messages[mi].sender), id_slice(&self.messages[mi].recipient), caller_name) {
             return E_PERM;
         }
+        // Soft-delete: first Delete moves to Trash; Delete while in Trash purges.
+        let folder = vmail_folder_get(self.messages[mi].flags);
+        if folder != VMAIL_FOLDER_TRASH {
+            return self.handle_move_folder(sender_pid, msg_id, VMAIL_FOLDER_TRASH);
+        }
         let mut pbuf = [0u8; 24];
         let path = format_msg_path(msg_id, &mut pbuf);
         // Overwrite the stored envelope with zeros, then unlink. This is not a
@@ -1592,6 +1650,46 @@ impl VmailState {
         let _ = vfs_sync(self.vfs_ep);
         self.messages[mi] = MsgIndex::empty();
         E_OK
+    }
+
+    fn persist_msg_meta(&mut self, mi: usize, new_flags: u32, conversation_id: u32) -> i64 {
+        let msg_id = self.messages[mi].msg_id;
+        self.messages[mi].flags = new_flags;
+        self.messages[mi].conversation_id = conversation_id;
+        if !self.storage_ok {
+            return E_OK;
+        }
+        let mut pbuf = [0u8; 24];
+        let path = format_msg_path(msg_id, &mut pbuf);
+        let work = unsafe { &mut *addr_of_mut!(WORK_BUF) };
+        let Ok(n) = self.vfs_read_file_to_buf(path, work) else {
+            return E_IO;
+        };
+        if n < VmailEnvelopeHeader::SIZE {
+            return E_IO;
+        }
+        let mut hdr = VmailEnvelopeHeader::empty();
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                work.as_ptr(),
+                (&mut hdr as *mut VmailEnvelopeHeader) as *mut u8,
+                VmailEnvelopeHeader::SIZE,
+            );
+        }
+        hdr.flags = new_flags;
+        hdr.conversation_id = conversation_id;
+        hdr.envelope_crc32 = compute_envelope_crc32(&hdr, &work[VmailEnvelopeHeader::SIZE..n]);
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                (&hdr as *const VmailEnvelopeHeader) as *const u8,
+                work.as_mut_ptr(),
+                VmailEnvelopeHeader::SIZE,
+            );
+        }
+        match self.vfs_write_file_from_buf(path, &work[..n]) {
+            Ok(()) => E_OK,
+            Err(e) => e,
+        }
     }
 
     fn synth_magic_ok(buf: &[u8]) -> bool {
@@ -1889,11 +1987,13 @@ impl VmailState {
         jhdr.job_id = job_id;
         jhdr.attempts = 0;
         jhdr.next_retry_ms = 0;
-        jhdr.flags = VMAIL_FLAG_TLS_PEER;
+        jhdr.flags = vmail_delivery_state_set(VMAIL_FLAG_TLS_PEER, VMAIL_DELIVERY_QUEUED);
         self.outbox[slot].used = true;
         self.outbox[slot].hdr = jhdr;
         self.outbox[slot].sender = ehdr.sender;
         self.outbox[slot].env[..elen].copy_from_slice(env_slice);
+        self.outbox[slot].content_digest = sha256(env_slice);
+        self.outbox[slot].remote_msg_id = 0;
         wipe_slice(&mut wbuf[..total]);
 
         if let Err(e) = self.persist_outbox_slot(slot) {
@@ -1961,8 +2061,44 @@ impl VmailState {
         E_NOTFOUND
     }
 
+    fn outbox_job_expired(&self, slot: usize, now: u64) -> bool {
+        let elen = self.outbox[slot].hdr.env_len as usize;
+        if elen < VmailEnvelopeHeader::SIZE {
+            return true;
+        }
+        let mut ehdr = VmailEnvelopeHeader::empty();
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                self.outbox[slot].env.as_ptr(),
+                (&mut ehdr as *mut VmailEnvelopeHeader) as *mut u8,
+                VmailEnvelopeHeader::SIZE,
+            );
+        }
+        ehdr.timestamp_ms > 0 && now.saturating_sub(ehdr.timestamp_ms) > VMAIL_OUTBOX_TTL_MS
+    }
+
+    fn isolate_outbox_job(&mut self, slot: usize, state: u32) {
+        self.outbox[slot].hdr.flags =
+            vmail_delivery_state_set(self.outbox[slot].hdr.flags, state);
+        // Persist terminal state briefly then remove from active queue storage.
+        let _ = self.persist_outbox_slot(slot);
+        self.wipe_and_unlink_queue(slot);
+        match state {
+            VMAIL_DELIVERY_EXPIRED => {
+                self.peer_expired = self.peer_expired.saturating_add(1);
+                self.peer_failed_perm = self.peer_failed_perm.saturating_add(1);
+            }
+            VMAIL_DELIVERY_CANCELLED => {
+                self.peer_cancelled = self.peer_cancelled.saturating_add(1);
+            }
+            _ => {
+                self.peer_failed_perm = self.peer_failed_perm.saturating_add(1);
+            }
+        }
+    }
+
     fn handle_peer_queue_pull(
-        &self,
+        &mut self,
         sender_pid: u32,
         max_len: u32,
         shm_cap: u32,
@@ -1977,23 +2113,47 @@ impl VmailState {
             return Err(E_BADCAP);
         }
         let now = uptime_ms();
+        // Expire before pick.
+        for i in 0..MAX_OUTBOX {
+            if self.outbox[i].used && self.outbox_job_expired(i, now) {
+                let st = vmail_delivery_state_get(self.outbox[i].hdr.flags);
+                if st != VMAIL_DELIVERY_REMOTE_PERSISTED {
+                    self.isolate_outbox_job(i, VMAIL_DELIVERY_EXPIRED);
+                }
+            }
+        }
         let mut pick: Option<usize> = None;
         for i in 0..MAX_OUTBOX {
             let q = &self.outbox[i];
-            if q.used && q.hdr.attempts < MAX_OUTBOX_ATTEMPTS && now >= q.hdr.next_retry_ms {
-                let better = match pick {
-                    None => true,
-                    Some(pi) => q.hdr.next_retry_ms < self.outbox[pi].hdr.next_retry_ms,
-                };
-                if better {
-                    pick = Some(i);
-                }
+            if !q.used || q.hdr.attempts >= MAX_OUTBOX_ATTEMPTS || now < q.hdr.next_retry_ms {
+                continue;
+            }
+            let st = vmail_delivery_state_get(q.hdr.flags);
+            // REMOTE_ACCEPTED stays held until grace `next_retry_ms`; then retransmit.
+            if st == VMAIL_DELIVERY_FAILED
+                || st == VMAIL_DELIVERY_EXPIRED
+                || st == VMAIL_DELIVERY_CANCELLED
+                || st == VMAIL_DELIVERY_REMOTE_PERSISTED
+            {
+                continue;
+            }
+            let better = match pick {
+                None => true,
+                Some(pi) => q.hdr.next_retry_ms < self.outbox[pi].hdr.next_retry_ms,
+            };
+            if better {
+                pick = Some(i);
             }
         }
         let Some(slot) = pick else {
             let _ = cap_close(shm_cap);
             return Err(E_NOTFOUND);
         };
+        self.outbox[slot].hdr.flags = vmail_delivery_state_set(
+            self.outbox[slot].hdr.flags,
+            VMAIL_DELIVERY_TRANSMITTING,
+        );
+        let _ = self.persist_outbox_slot(slot);
         let q = &self.outbox[slot];
         let elen = q.hdr.env_len as usize;
         let total = VmailPeerJobHeader::SIZE + elen;
@@ -2028,15 +2188,226 @@ impl VmailState {
         Ok(total as u32)
     }
 
-    fn handle_peer_queue_ack(&mut self, sender_pid: u32, job_id: u32, bytes_tx: u32) -> i64 {
+    /// Transport / peer-accept only. MUST NOT retire the durable outbox job.
+    fn handle_peer_queue_ack(
+        &mut self,
+        sender_pid: u32,
+        job_id: u32,
+        remote_msg_id: u32,
+        bytes_tx: u32,
+    ) -> i64 {
         if !is_vmail_net_pid(sender_pid) {
             return E_PERM;
         }
         for i in 0..MAX_OUTBOX {
             if self.outbox[i].used && self.outbox[i].hdr.job_id == job_id {
-                self.wipe_and_unlink_queue(i);
-                self.peer_delivered = self.peer_delivered.saturating_add(1);
+                let prev = vmail_delivery_state_get(self.outbox[i].hdr.flags);
+                if prev == VMAIL_DELIVERY_REMOTE_PERSISTED {
+                    return E_OK; // already done
+                }
+                // Unique-job accept metric (MAXIMA): grace retransmit must not double-count.
+                // Prior logic counted every TRANSMITTING→ACCEPTED transition.
+                let first_accept = self.outbox[i].remote_msg_id == 0;
+                self.outbox[i].remote_msg_id = remote_msg_id;
+                self.outbox[i].hdr.flags = vmail_delivery_state_set(
+                    self.outbox[i].hdr.flags,
+                    VMAIL_DELIVERY_REMOTE_ACCEPTED,
+                );
+                // Grace window for durable persist ack; after this, job may retransmit.
+                self.outbox[i].hdr.next_retry_ms = uptime_ms().saturating_add(5_000);
+                let _ = self.persist_outbox_slot(i);
+                if first_accept {
+                    self.peer_remote_accepted = self.peer_remote_accepted.saturating_add(1);
+                } else if prev == VMAIL_DELIVERY_REMOTE_ACCEPTED {
+                    // duplicate ACK while already accepted: metric unchanged
+                }
                 self.peer_tx_bytes = self.peer_tx_bytes.saturating_add(bytes_tx);
+                return E_OK;
+            }
+        }
+        E_NOTFOUND
+    }
+
+    /// Validated durable remote persistence receipt. Only path that may delete the outbox job
+    /// after a successful peer delivery attempt.
+    fn handle_peer_persist_ack(
+        &mut self,
+        sender_pid: u32,
+        shm_cap: u32,
+        len: u32,
+    ) -> i64 {
+        if !is_vmail_net_pid(sender_pid) {
+            if shm_cap != CAP_NONE {
+                let _ = cap_close(shm_cap);
+            }
+            return E_PERM;
+        }
+        if shm_cap == CAP_NONE || (len as usize) < VmailDurableAck::SIZE {
+            if shm_cap != CAP_NONE {
+                let _ = cap_close(shm_cap);
+            }
+            return E_INVAL;
+        }
+        let mut sinfo = ShmInfo::empty();
+        if shm_info(shm_cap, &mut sinfo) != E_OK
+            || (sinfo.size_bytes as usize) < VmailDurableAck::SIZE
+        {
+            let _ = cap_close(shm_cap);
+            return E_BADCAP;
+        }
+        let va = shm_map(shm_cap, 0, SHM_MAP_READ);
+        if va < 0 {
+            let _ = cap_close(shm_cap);
+            return va;
+        }
+        let mut ack = VmailDurableAck::empty();
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                va as *const u8,
+                (&mut ack as *mut VmailDurableAck) as *mut u8,
+                VmailDurableAck::SIZE,
+            );
+        }
+        let _ = shm_unmap(va as usize);
+        let _ = cap_close(shm_cap);
+
+        if ack.magic != VmailDurableAck::MAGIC
+            || (ack.proto_ver != VMAIL_DELIVERY_PROTO_V1 && ack.proto_ver != VMAIL_DELIVERY_PROTO_V2)
+        {
+            return E_INVAL;
+        }
+        for i in 0..MAX_OUTBOX {
+            if !(self.outbox[i].used && self.outbox[i].hdr.job_id == ack.job_id) {
+                continue;
+            }
+            let elen = self.outbox[i].hdr.env_len as usize;
+            let mut ehdr = VmailEnvelopeHeader::empty();
+            unsafe {
+                core::ptr::copy_nonoverlapping(
+                    self.outbox[i].env.as_ptr(),
+                    (&mut ehdr as *mut VmailEnvelopeHeader) as *mut u8,
+                    VmailEnvelopeHeader::SIZE,
+                );
+            }
+            // Reject forged / cross-mail / digest mismatch receipts.
+            if ack.content_digest != self.outbox[i].content_digest
+                || id_slice(&ack.sender) != id_slice(&ehdr.sender)
+                || id_slice(&ack.recipient) != id_slice(&ehdr.recipient)
+                || id_slice(&ack.sender) != id_slice(&self.outbox[i].sender)
+            {
+                return E_PERM;
+            }
+            // FIDES/DURABILITAS: persist_tx must match store+envelope-bound identity (never uptime).
+            if ack.proto_ver == VMAIL_DELIVERY_PROTO_V2 {
+                let expect_tx = vmail_persist_tx_id(
+                    VMAIL_DELIVERY_PROTO_V2,
+                    ack.remote_msg_id,
+                    ehdr.msg_id,
+                    &ehdr.nonce,
+                    &ack.content_digest,
+                    id_slice(&ack.sender),
+                    id_slice(&ack.recipient),
+                    0,
+                );
+                if ack.persist_tx_id == 0 || ack.persist_tx_id != expect_tx {
+                    return E_PERM;
+                }
+                let rkey = derive_receipt_mac_key(&ack.content_digest);
+                if !vmail_receipt_mac_verify(
+                    &rkey,
+                    ack.proto_ver,
+                    ack.job_id,
+                    ack.remote_msg_id,
+                    ack.persist_tx_id,
+                    &ack.content_digest,
+                    &ack.sender,
+                    &ack.recipient,
+                    &ack.auth_mac,
+                ) {
+                    return E_PERM;
+                }
+            } else if ack.persist_tx_id == 0 {
+                // Legacy v1 may carry uptime; still reject clearly-empty tx ids.
+                return E_INVAL;
+            }
+            // Duplicate persist ack for same job: idempotent success without double-count.
+            let prev = vmail_delivery_state_get(self.outbox[i].hdr.flags);
+            if prev == VMAIL_DELIVERY_REMOTE_PERSISTED {
+                self.wipe_and_unlink_queue(i);
+                return E_OK;
+            }
+            if self.outbox[i].remote_msg_id != 0 && ack.remote_msg_id != self.outbox[i].remote_msg_id
+            {
+                // Receipt claims a different remote id than transport ACK — reject swap.
+                return E_PERM;
+            }
+            self.outbox[i].remote_msg_id = ack.remote_msg_id;
+            self.outbox[i].hdr.flags = vmail_delivery_state_set(
+                self.outbox[i].hdr.flags,
+                VMAIL_DELIVERY_REMOTE_PERSISTED,
+            );
+            let _ = self.persist_outbox_slot(i);
+            self.wipe_and_unlink_queue(i);
+            self.peer_delivered = self.peer_delivered.saturating_add(1);
+            let _ = elen; // silence if unused in some builds
+            return E_OK;
+        }
+        // Unknown job_id: not found (cannot attest prior persist without a durable ack log).
+        E_NOTFOUND
+    }
+
+    fn handle_peer_delivery_stat(&self, out: &mut IpcMsg) {
+        let mut st = VmailDeliveryStats::empty();
+        for q in self.outbox.iter() {
+            if !q.used {
+                continue;
+            }
+            match vmail_delivery_state_get(q.hdr.flags) {
+                VMAIL_DELIVERY_QUEUED | VMAIL_DELIVERY_LOCAL_PERSISTED => {
+                    st.queued = st.queued.saturating_add(1)
+                }
+                VMAIL_DELIVERY_TRANSMITTING => st.transmitting = st.transmitting.saturating_add(1),
+                VMAIL_DELIVERY_REMOTE_ACCEPTED => {
+                    st.remote_accepted = st.remote_accepted.saturating_add(1)
+                }
+                VMAIL_DELIVERY_RETRY_WAIT => st.retry_wait = st.retry_wait.saturating_add(1),
+                VMAIL_DELIVERY_FAILED => st.failed = st.failed.saturating_add(1),
+                VMAIL_DELIVERY_EXPIRED => st.expired = st.expired.saturating_add(1),
+                VMAIL_DELIVERY_CANCELLED => st.cancelled = st.cancelled.saturating_add(1),
+                _ => {}
+            }
+        }
+        st.remote_persisted = self.peer_delivered;
+        st.remote_accepted = st.remote_accepted.saturating_add(0); // live queue only
+        // Include cumulative transport accepts for ops visibility via unused packing:
+        // remote_accepted field shows live; cumulative is peer_remote_accepted (logged separately).
+        let _ = self.peer_remote_accepted;
+        out.tag = 0;
+        out.len = VmailDeliveryStats::SIZE as u32;
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                (&st as *const VmailDeliveryStats) as *const u8,
+                out.data.as_mut_ptr(),
+                VmailDeliveryStats::SIZE,
+            );
+        }
+    }
+
+    fn handle_peer_cancel(&mut self, sender_pid: u32, job_id: u32) -> i64 {
+        let Some(caller_bi) = self.find_session_box(sender_pid) else {
+            return E_PERM;
+        };
+        let caller_name = self.boxes[caller_bi].name_bytes();
+        for i in 0..MAX_OUTBOX {
+            if self.outbox[i].used
+                && self.outbox[i].hdr.job_id == job_id
+                && id_slice(&self.outbox[i].sender) == caller_name
+            {
+                let st = vmail_delivery_state_get(self.outbox[i].hdr.flags);
+                if st == VMAIL_DELIVERY_REMOTE_PERSISTED {
+                    return E_OK;
+                }
+                self.isolate_outbox_job(i, VMAIL_DELIVERY_CANCELLED);
                 return E_OK;
             }
         }
@@ -2056,8 +2427,7 @@ impl VmailState {
             self.peer_tls_rejects = self.peer_tls_rejects.saturating_add(1);
             for i in 0..MAX_OUTBOX {
                 if self.outbox[i].used && self.outbox[i].hdr.job_id == job_id {
-                    self.wipe_and_unlink_queue(i);
-                    self.peer_failed_perm = self.peer_failed_perm.saturating_add(1);
+                    self.isolate_outbox_job(i, VMAIL_DELIVERY_FAILED);
                     return Ok(1);
                 }
             }
@@ -2069,12 +2439,16 @@ impl VmailState {
                 self.outbox[i].hdr.attempts = self.outbox[i].hdr.attempts.saturating_add(1);
                 let att = self.outbox[i].hdr.attempts;
                 if att >= MAX_OUTBOX_ATTEMPTS {
-                    self.wipe_and_unlink_queue(i);
-                    self.peer_failed_perm = self.peer_failed_perm.saturating_add(1);
+                    self.isolate_outbox_job(i, VMAIL_DELIVERY_FAILED);
                     return Ok(att);
                 }
+                // Bounded exponential backoff: 800ms * 2^min(att-1,3) => 0.8s..6.4s
                 let backoff = 800u64 << (att.saturating_sub(1)).min(3);
                 self.outbox[i].hdr.next_retry_ms = now.saturating_add(backoff);
+                self.outbox[i].hdr.flags = vmail_delivery_state_set(
+                    self.outbox[i].hdr.flags,
+                    VMAIL_DELIVERY_RETRY_WAIT,
+                );
                 let _ = self.persist_outbox_slot(i);
                 return Ok(att);
             }
@@ -2163,19 +2537,40 @@ impl VmailState {
             return Err(E_NOTFOUND);
         }
 
-        // Idempotent deduplication: if network dropped before VMOK reached sender and sender
-        // retried the identical sealed envelope, return the existing msg_id without duplicating.
+        // Idempotent deduplication by content identity (sender+recipient+nonce+tag).
+        // Same identity + same content → return existing msg_id (valid confirm, no side effects).
+        // Same msg_id with conflicting content is rejected as a security anomaly.
         let mut tag_prefix = [0u8; 8];
         tag_prefix.copy_from_slice(&hdr.auth_tag[..8]);
+        let inbound_digest = sha256(&work[..total]);
         for m in self.messages.iter() {
-            if m.used
-                && id_slice(&m.sender) == sender_id
-                && id_slice(&m.recipient) == recip_id
-                && m.nonce == hdr.nonce
-                && m.tag_prefix == tag_prefix
-            {
+            if !m.used {
+                continue;
+            }
+            let same_party =
+                id_slice(&m.sender) == sender_id && id_slice(&m.recipient) == recip_id;
+            if same_party && m.nonce == hdr.nonce && m.tag_prefix == tag_prefix {
+                // Reload stored envelope to compare full content digest when possible.
+                let mut pbuf = [0u8; 24];
+                let path = format_msg_path(m.msg_id, &mut pbuf);
+                let rbuf = unsafe { &mut *addr_of_mut!(WORK_PEER_BUF) };
+                if let Ok(got) = self.vfs_read_file_to_buf(path, rbuf) {
+                    if got >= VmailEnvelopeHeader::SIZE {
+                        let existing = sha256(&rbuf[..got]);
+                        wipe_slice(&mut rbuf[..got]);
+                        if existing != inbound_digest {
+                            wipe_slice(&mut work[..total]);
+                            return Err(E_PERM); // msg identity collision with different content
+                        }
+                    }
+                }
                 wipe_slice(&mut work[..total]);
                 return Ok(m.msg_id);
+            }
+            // Explicit msg_id reuse with different content (if sender stamped id).
+            if m.msg_id == hdr.msg_id && hdr.msg_id != 0 && (!same_party || m.nonce != hdr.nonce) {
+                wipe_slice(&mut work[..total]);
+                return Err(E_PERM);
             }
         }
 
@@ -2201,6 +2596,9 @@ impl VmailState {
         hdr.msg_id = msg_id;
         hdr.timestamp_ms = ts;
         hdr.flags = VMAIL_FLAG_SEALED | VMAIL_FLAG_TLS_PEER;
+        if hdr.conversation_id == 0 {
+            hdr.conversation_id = msg_id;
+        }
         hdr.envelope_crc32 =
             compute_envelope_crc32(&hdr, &work[VmailEnvelopeHeader::SIZE..total]);
         unsafe {
@@ -2221,6 +2619,7 @@ impl VmailState {
         } else {
             msg_id + 1
         };
+        let conv = hdr.conversation_id;
         self.messages[slot] = MsgIndex {
             used: true,
             msg_id,
@@ -2228,6 +2627,7 @@ impl VmailState {
             cipher_len: hdr.cipher_len,
             security_mode: hdr.security_mode,
             flags: hdr.flags,
+            conversation_id: conv,
             sender: hdr.sender,
             recipient: hdr.recipient,
             nonce: hdr.nonce,
@@ -2473,13 +2873,40 @@ pub extern "C" fn _start() -> ! {
                 let job_id = rd_u32(&req.data, 0);
                 let remote_id = rd_u32(&req.data, 4);
                 let bytes_tx = rd_u32(&req.data, 8);
-                let rc = st.handle_peer_queue_ack(req.sender_pid, job_id, bytes_tx);
+                let rc = st.handle_peer_queue_ack(req.sender_pid, job_id, remote_id, bytes_tx);
                 rep.tag = rc as u64;
                 if rc == E_OK {
-                    let mut l = Line::new("vmail: tx_tls ok job=");
+                    let mut l = Line::new("vmail: tx_accept job=");
                     l.n(job_id as u64).s(" rid=").n(remote_id as u64);
                     st.vlog(LOG_LEVEL_INFO, &l);
                 }
+            }
+            VMAIL_OP_PEER_PERSIST_ACK => {
+                let len = rd_u32(&req.data, 0);
+                let rc = st.handle_peer_persist_ack(req.sender_pid, req.cap, len);
+                rep.tag = rc as u64;
+                if rc == E_OK {
+                    let l = Line::new("vmail: tx_persist ok");
+                    st.vlog(LOG_LEVEL_INFO, &l);
+                } else {
+                    let mut l = Line::new("vmail: tx_persist deny rc=");
+                    l.i(rc);
+                    st.vlog(LOG_LEVEL_WARN, &l);
+                }
+            }
+            VMAIL_OP_PEER_DELIVERY_STAT => {
+                if req.cap != CAP_NONE {
+                    let _ = cap_close(req.cap);
+                }
+                st.handle_peer_delivery_stat(&mut rep);
+            }
+            VMAIL_OP_PEER_CANCEL => {
+                if req.cap != CAP_NONE {
+                    let _ = cap_close(req.cap);
+                }
+                let job_id = rd_u32(&req.data, 0);
+                let rc = st.handle_peer_cancel(req.sender_pid, job_id);
+                rep.tag = rc as u64;
             }
             VMAIL_OP_PEER_QUEUE_NACK => {
                 if req.cap != CAP_NONE {
@@ -2644,6 +3071,22 @@ pub extern "C" fn _start() -> ! {
                 let mid = rd_u32(&req.data, 0);
                 let folder = rd_u32(&req.data, 4);
                 rep.tag = st.handle_move_folder(req.sender_pid, mid, folder) as u64;
+            }
+            VMAIL_OP_MARK_READ => {
+                if req.cap != CAP_NONE {
+                    let _ = cap_close(req.cap);
+                }
+                let mid = rd_u32(&req.data, 0);
+                let read_flag = rd_u32(&req.data, 4);
+                rep.tag = st.handle_mark_read(req.sender_pid, mid, read_flag) as u64;
+            }
+            VMAIL_OP_SET_CONVERSATION => {
+                if req.cap != CAP_NONE {
+                    let _ = cap_close(req.cap);
+                }
+                let mid = rd_u32(&req.data, 0);
+                let cid = rd_u32(&req.data, 4);
+                rep.tag = st.handle_set_conversation(req.sender_pid, mid, cid) as u64;
             }
             _ => {
                 if req.cap != CAP_NONE {
@@ -2972,7 +3415,7 @@ impl VmailState {
                 let is_rcpt = id_slice(&m.recipient) == &owner[..olen];
                 let is_send = id_slice(&m.sender) == &owner[..olen];
                 if is_draft(m.flags) && !is_send { continue; }
-                let folder = (m.flags & VMAIL_FLAG_FOLDER_MASK) >> VMAIL_FLAG_FOLDER_SHIFT;
+                let folder = vmail_folder_get(m.flags);
                 if let Some(want_f) = folder_filter {
                     if folder != want_f { continue; }
                     if want_f == VMAIL_FOLDER_SENT || want_f == VMAIL_FOLDER_DRAFTS {
@@ -2989,8 +3432,8 @@ impl VmailState {
                     continue;
                 }
                 let line_b = s_str.as_bytes();
-                if w + line_b.len() + 24 > out.len() { break; }
-                // Format: "<msg_id>|<sender>|<flags>\n"
+                if w + line_b.len() + 48 > out.len() { break; }
+                // Format: "<msg_id>|<sender>|<A|->|<R|U>|<conversation_id>\n"
                 let mut tmp = [0u8; 16];
                 let mut mid = m.msg_id;
                 let mut dl = 0usize;
@@ -3004,6 +3447,17 @@ impl VmailState {
                 out[w] = b'|'; w += 1;
                 let att = if (m.flags & VMAIL_FLAG_HAS_ATTACHMENT) != 0 { b'A' } else { b'-' };
                 out[w] = att; w += 1;
+                out[w] = b'|'; w += 1;
+                out[w] = if (m.flags & VMAIL_FLAG_READ) != 0 { b'R' } else { b'U' }; w += 1;
+                out[w] = b'|'; w += 1;
+                let mut cid = m.conversation_id;
+                let mut cl = 0usize;
+                let mut ctmp = [0u8; 16];
+                if cid == 0 { ctmp[0] = b'0'; cl = 1; } else {
+                    while cid > 0 { ctmp[cl] = b'0' + (cid % 10) as u8; cid /= 10; cl += 1; }
+                    ctmp[..cl].reverse();
+                }
+                out[w..w + cl].copy_from_slice(&ctmp[..cl]); w += cl;
                 out[w] = b'\n'; w += 1;
             }
             Ok(w)
@@ -3015,46 +3469,57 @@ impl VmailState {
             return E_PERM;
         };
         let caller = self.boxes[bi].name_bytes();
-        let folder_bits = (folder & 0x3) << VMAIL_FLAG_FOLDER_SHIFT;
         for i in 0..MAX_MESSAGES {
             if self.messages[i].used && self.messages[i].msg_id == msg_id {
                 if id_slice(&self.messages[i].recipient) != caller && id_slice(&self.messages[i].sender) != caller {
                     return E_PERM;
                 }
                 // Changing a folder must never publish a draft or turn a delivered letter into one.
-                if folder > VMAIL_FOLDER_ARCHIVE || folder == VMAIL_FOLDER_DRAFTS || is_draft(self.messages[i].flags) {
+                if folder > VMAIL_FOLDER_MAX || folder == VMAIL_FOLDER_DRAFTS || is_draft(self.messages[i].flags) {
                     return E_PERM;
                 }
-                let new_flags = (self.messages[i].flags & !VMAIL_FLAG_FOLDER_MASK) | folder_bits;
-                self.messages[i].flags = new_flags;
-                if self.storage_ok {
-                    let mut pbuf = [0u8; 24];
-                    let path = format_msg_path(msg_id, &mut pbuf);
-                    let work = unsafe { &mut *addr_of_mut!(WORK_BUF) };
-                    if let Ok(n) = self.vfs_read_file_to_buf(path, work) {
-                        if n >= VmailEnvelopeHeader::SIZE {
-                            let mut hdr = VmailEnvelopeHeader::empty();
-                            unsafe {
-                                core::ptr::copy_nonoverlapping(
-                                    work.as_ptr(),
-                                    (&mut hdr as *mut VmailEnvelopeHeader) as *mut u8,
-                                    VmailEnvelopeHeader::SIZE,
-                                );
-                            }
-                            hdr.flags = new_flags;
-                            hdr.envelope_crc32 = compute_envelope_crc32(&hdr, &work[VmailEnvelopeHeader::SIZE..n]);
-                            unsafe {
-                                core::ptr::copy_nonoverlapping(
-                                    (&hdr as *const VmailEnvelopeHeader) as *const u8,
-                                    work.as_mut_ptr(),
-                                    VmailEnvelopeHeader::SIZE,
-                                );
-                            }
-                            let _ = self.vfs_write_file_from_buf(path, &work[..n]);
-                        }
-                    }
+                let new_flags = vmail_folder_set(self.messages[i].flags, folder);
+                return self.persist_msg_meta(i, new_flags, self.messages[i].conversation_id);
+            }
+        }
+        E_NOTFOUND
+    }
+
+    fn handle_mark_read(&mut self, sender_pid: u32, msg_id: u32, read_flag: u32) -> i64 {
+        let Some(bi) = self.find_session_box(sender_pid) else {
+            return E_PERM;
+        };
+        let caller = self.boxes[bi].name_bytes();
+        for i in 0..MAX_MESSAGES {
+            if self.messages[i].used && self.messages[i].msg_id == msg_id {
+                if id_slice(&self.messages[i].recipient) != caller && id_slice(&self.messages[i].sender) != caller {
+                    return E_PERM;
                 }
-                return E_OK;
+                let new_flags = if read_flag != 0 {
+                    self.messages[i].flags | VMAIL_FLAG_READ
+                } else {
+                    self.messages[i].flags & !VMAIL_FLAG_READ
+                };
+                return self.persist_msg_meta(i, new_flags, self.messages[i].conversation_id);
+            }
+        }
+        E_NOTFOUND
+    }
+
+    fn handle_set_conversation(&mut self, sender_pid: u32, msg_id: u32, conversation_id: u32) -> i64 {
+        let Some(bi) = self.find_session_box(sender_pid) else {
+            return E_PERM;
+        };
+        let caller = self.boxes[bi].name_bytes();
+        if conversation_id == 0 {
+            return E_INVAL;
+        }
+        for i in 0..MAX_MESSAGES {
+            if self.messages[i].used && self.messages[i].msg_id == msg_id {
+                if id_slice(&self.messages[i].sender) != caller {
+                    return E_PERM;
+                }
+                return self.persist_msg_meta(i, self.messages[i].flags, conversation_id);
             }
         }
         E_NOTFOUND

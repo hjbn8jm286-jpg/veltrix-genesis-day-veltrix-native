@@ -226,6 +226,28 @@ fn send_outbound_once(
     frame_hdr[0..4].copy_from_slice(b"VMTP");
     frame_hdr[4..8].copy_from_slice(&(env_total as u32).to_le_bytes());
 
+    // Capture digest + parties + envelope ids before any wipe (durable persist ack).
+    let env_slice = &jbuf[VmailPeerJobHeader::SIZE..VmailPeerJobHeader::SIZE + env_total];
+    let content_digest = vmail_crypto::sha256(env_slice);
+    let mut sender = [0u8; VMAIL_MAX_ID_LEN];
+    let mut recipient = [0u8; VMAIL_MAX_ID_LEN];
+    let mut envelope_msg_id: u32 = 0;
+    let mut envelope_nonce = [0u8; 16];
+    if env_total >= VmailEnvelopeHeader::SIZE {
+        let mut ehdr = VmailEnvelopeHeader::empty();
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                env_slice.as_ptr(),
+                (&mut ehdr as *mut VmailEnvelopeHeader) as *mut u8,
+                VmailEnvelopeHeader::SIZE,
+            );
+        }
+        sender = ehdr.sender;
+        recipient = ehdr.recipient;
+        envelope_msg_id = ehdr.msg_id;
+        envelope_nonce = ehdr.nonce;
+    }
+
     let send_res = tls.write_all(&frame_hdr).and_then(|_| {
         tls.write_all(&jbuf[VmailPeerJobHeader::SIZE..VmailPeerJobHeader::SIZE + env_total])
     });
@@ -255,13 +277,54 @@ fn send_outbound_once(
     if &rep[0..4] == b"VMOK" {
         let remote_id = u32::from_le_bytes([rep[4], rep[5], rep[6], rep[7]]);
         let bytes_tx = (8 + env_total) as u32;
+        // CURSUS: VMOK after receiver vfs_sync is evidence for persist ack construction,
+        // but PEER_QUEUE_ACK alone must only mark REMOTE_ACCEPTED.
         let _ = vmail_peer_queue_ack(vmail_ep, job_id, remote_id, bytes_tx);
-        *tx_ok = tx_ok.saturating_add(1);
-        print("[svc:vmail-net] TX_TLS ok job=");
-        print_u64(job_id as u64);
-        print(" rid=");
-        print_u64(remote_id as u64);
-        print("\n");
+        // FIDES: persist_tx_id is content-bound, never uptime_ms().
+        let mut dack = VmailDurableAck::empty();
+        dack.proto_ver = VMAIL_DELIVERY_PROTO_V2;
+        dack.job_id = job_id;
+        dack.remote_msg_id = remote_id;
+        dack.content_digest = content_digest;
+        dack.sender = sender;
+        dack.recipient = recipient;
+        dack.persist_tx_id = vmail_crypto::vmail_persist_tx_id(
+            VMAIL_DELIVERY_PROTO_V2,
+            remote_id,
+            envelope_msg_id,
+            &envelope_nonce,
+            &content_digest,
+            id_slice(&sender),
+            id_slice(&recipient),
+            0, // domain_id: FOEDUS when bound; 0 = local mailbox scope
+        );
+        let rkey = vmail_crypto::derive_receipt_mac_key(&content_digest);
+        dack.auth_mac = vmail_crypto::vmail_receipt_mac(
+            &rkey,
+            VMAIL_DELIVERY_PROTO_V2,
+            job_id,
+            remote_id,
+            dack.persist_tx_id,
+            &content_digest,
+            &sender,
+            &recipient,
+        );
+        let prc = vmail_peer_persist_ack(vmail_ep, &dack);
+        if prc == E_OK {
+            *tx_ok = tx_ok.saturating_add(1);
+            print("[svc:vmail-net] TX_TLS persist job=");
+            print_u64(job_id as u64);
+            print(" rid=");
+            print_u64(remote_id as u64);
+            print("\n");
+        } else {
+            // Keep durable queue; grace/retry will retransmit. Do not claim persisted.
+            print("[svc:vmail-net] TX_TLS accept-no-persist job=");
+            print_u64(job_id as u64);
+            print(" rc=");
+            print_i64(prc);
+            print("\n");
+        }
     } else if &rep[0..4] == b"VMER" {
         let err = i32::from_le_bytes([rep[4], rep[5], rep[6], rep[7]]) as i64;
         let _ = vmail_peer_queue_nack(vmail_ep, job_id, err, false);

@@ -684,13 +684,24 @@ pub const VMAIL_OP_NET_SYNTH_RECV: u64 = 11;   // [transport: u8, port_be: 2B, t
 /// (client HPKE 1:1). Transport is authenticated TLS 1.3 via `svc_vmail_net`.
 /// Group MLS remains sidecar-only (`E_NOSYS` at V-Mail daemon).
 pub const VMAIL_OP_PEER_SEND_SHM: u64 = 12;        // [len: u32] + cap=SHM(R: VmailPeerJobHeader + VML1) -> [job_id: u32]
-pub const VMAIL_OP_PEER_OUTBOX_STAT: u64 = 13;     // [] -> 28B [pending, delivered, failed_perm, tls_online, tx_bytes, rx_bytes, tls_rejects]
+pub const VMAIL_OP_PEER_OUTBOX_STAT: u64 = 13;     // [] -> 28B [pending, delivered=REMOTE_PERSISTED, failed_perm, tls_online, tx_bytes, rx_bytes, tls_rejects]
 pub const VMAIL_OP_PEER_QUEUE_PULL: u64 = 14;      // [max_len: u32] + cap=SHM(RW) -> [total_len: u32] (svc_vmail_net ONLY)
-pub const VMAIL_OP_PEER_QUEUE_ACK: u64 = 15;       // [job_id: u32, remote_msg_id: u32, bytes_tx: u32] (svc_vmail_net ONLY)
+/// Transport/queue accept only (CURSUS / VRT-DEF-012). Does NOT remove the durable outbox job.
+pub const VMAIL_OP_PEER_QUEUE_ACK: u64 = 15;       // [job_id: u32, remote_msg_id: u32, bytes_tx: u32] -> REMOTE_ACCEPTED
 pub const VMAIL_OP_PEER_QUEUE_NACK: u64 = 16;      // [job_id: u32, err_i32: u32, is_tls_reject: u32] (svc_vmail_net ONLY)
 pub const VMAIL_OP_PEER_DELIVER_INBOUND: u64 = 17; // [len: u32, bytes_rx: u32] + cap=SHM(R: VML1) -> [msg_id: u32] (svc_vmail_net ONLY)
 pub const VMAIL_OP_PEER_OUTBOX_LIST: u64 = 18;     // [idx: u32] -> [job_id, attempts, peer_ip, peer_port, sni_len, sni[..24]]
 pub const VMAIL_OP_PEER_TLS_REJECT: u64 = 19;      // [dir: u32, err_i32: u32] (svc_vmail_net ONLY: records TLS rejection metric)
+/// Durable remote persistence receipt (proto v1). Removes outbox job only after validation.
+pub const VMAIL_OP_PEER_PERSIST_ACK: u64 = 30; // [len:u32] + SHM(R: VmailDurableAck) (svc_vmail_net ONLY)
+/// Extended delivery counters (32B). Additive; does not replace PEER_OUTBOX_STAT.
+pub const VMAIL_OP_PEER_DELIVERY_STAT: u64 = 31; // [] -> VmailDeliveryStats
+/// Owner cancel of a queued/retry job (session required).
+pub const VMAIL_OP_PEER_CANCEL: u64 = 32; // [job_id:u32]
+/// CIVITAS U1: mark message read/unread. data=[msg_id:u32, read_flag:u32] (1=read, 0=unread)
+pub const VMAIL_OP_MARK_READ: u64 = 33;
+/// CIVITAS U1: set conversation id. data=[msg_id:u32, conversation_id:u32]
+pub const VMAIL_OP_SET_CONVERSATION: u64 = 34;
 
 /// Public HPKE key directory (X25519 raw 32-byte public keys only; private keys never accepted).
 pub const VMAIL_OP_SET_HPKE_PK: u64 = 20; // session required; data[0..32]=pk -> E_OK
@@ -729,12 +740,57 @@ pub const VMAIL_FLAG_OFFLINE_LOCAL: u32 = 1 << 1;
 pub const VMAIL_FLAG_TLS_PEER: u32 = 1 << 2;
 pub const VMAIL_FLAG_HAS_ATTACHMENT: u32 = 1 << 3;
 pub const VMAIL_FLAG_FOLDER_SHIFT: u32 = 8;
-pub const VMAIL_FLAG_FOLDER_MASK: u32 = 0x3 << VMAIL_FLAG_FOLDER_SHIFT;
+/// Widened to 3 bits for Trash (CIVITAS U1). Legacy 2-bit folders 0..3 remain compatible.
+pub const VMAIL_FLAG_FOLDER_MASK: u32 = 0x7 << VMAIL_FLAG_FOLDER_SHIFT;
 pub const VMAIL_FOLDER_INBOX: u32 = 0;
 pub const VMAIL_FOLDER_SENT: u32 = 1;
 pub const VMAIL_FOLDER_DRAFTS: u32 = 2;
 pub const VMAIL_FOLDER_ARCHIVE: u32 = 3;
+pub const VMAIL_FOLDER_TRASH: u32 = 4;
+pub const VMAIL_FOLDER_MAX: u32 = VMAIL_FOLDER_TRASH;
+
+pub const fn vmail_folder_get(flags: u32) -> u32 {
+    (flags & VMAIL_FLAG_FOLDER_MASK) >> VMAIL_FLAG_FOLDER_SHIFT
+}
+
+pub const fn vmail_folder_set(flags: u32, folder: u32) -> u32 {
+    (flags & !VMAIL_FLAG_FOLDER_MASK) | ((folder & 0x7) << VMAIL_FLAG_FOLDER_SHIFT)
+}
 pub const VMAIL_MAX_SNI_LEN: usize = 64;
+
+/// CURSUS delivery proto version carried in durable ack / job flags negotiation.
+pub const VMAIL_DELIVERY_PROTO_V1: u32 = 1;
+/// FIDES EPISTULAE: content-bound persist_tx_id + authenticated receipt MAC.
+pub const VMAIL_DELIVERY_PROTO_V2: u32 = 2;
+
+/// Delivery state stored in `VmailPeerJobHeader.flags` bits [23:16].
+/// Transport ACK (`VMAIL_OP_PEER_QUEUE_ACK`) may advance at most to `REMOTE_ACCEPTED`.
+/// Only a validated `VMAIL_OP_PEER_PERSIST_ACK` may reach `REMOTE_PERSISTED` and retire the job.
+pub const VMAIL_DELIVERY_STATE_SHIFT: u32 = 16;
+pub const VMAIL_DELIVERY_STATE_MASK: u32 = 0xFF << VMAIL_DELIVERY_STATE_SHIFT;
+pub const VMAIL_DELIVERY_LOCAL_PERSISTED: u32 = 1;
+pub const VMAIL_DELIVERY_QUEUED: u32 = 2;
+pub const VMAIL_DELIVERY_TRANSMITTING: u32 = 3;
+pub const VMAIL_DELIVERY_REMOTE_ACCEPTED: u32 = 4;
+pub const VMAIL_DELIVERY_REMOTE_PERSISTED: u32 = 5;
+pub const VMAIL_DELIVERY_RETRY_WAIT: u32 = 6;
+pub const VMAIL_DELIVERY_FAILED: u32 = 7;
+pub const VMAIL_DELIVERY_EXPIRED: u32 = 8;
+pub const VMAIL_DELIVERY_CANCELLED: u32 = 9;
+
+/// Read/seen is independent of delivery state (message flag; UI wiring deferred).
+pub const VMAIL_FLAG_READ: u32 = 1 << 5;
+
+/// Default outbox TTL (ms). Expired jobs move to FAILED/EXPIRED isolation.
+pub const VMAIL_OUTBOX_TTL_MS: u64 = 86_400_000; // 24h
+
+pub const fn vmail_delivery_state_get(flags: u32) -> u32 {
+    (flags & VMAIL_DELIVERY_STATE_MASK) >> VMAIL_DELIVERY_STATE_SHIFT
+}
+
+pub const fn vmail_delivery_state_set(flags: u32, state: u32) -> u32 {
+    (flags & !VMAIL_DELIVERY_STATE_MASK) | ((state & 0xFF) << VMAIL_DELIVERY_STATE_SHIFT)
+}
 
 pub const VMAIL_MAX_ID_LEN: usize = 24;
 pub const VMAIL_MAX_SUBJECT_LEN: usize = 64;
@@ -765,7 +821,9 @@ pub struct VmailEnvelopeHeader {
     pub nonce: [u8; 16],
     pub auth_tag: [u8; 32],
     pub envelope_crc32: u32,
-    pub _pad: u32,
+    /// Stable conversation/thread id (0 = unset; servers may default to msg_id).
+    /// Reuses the former `_pad` slot — layout size unchanged.
+    pub conversation_id: u32,
 }
 
 impl VmailEnvelopeHeader {
@@ -785,7 +843,7 @@ impl VmailEnvelopeHeader {
             nonce: [0; 16],
             auth_tag: [0; 32],
             envelope_crc32: 0,
-            _pad: 0,
+            conversation_id: 0,
         }
     }
 }
@@ -903,6 +961,74 @@ impl VmailPeerStats {
             tx_bytes: 0,
             rx_bytes: 0,
             tls_rejects: 0,
+        }
+    }
+}
+
+/// Durable persistence receipt (CURSUS/FIDES). Bound to job + envelope digest.
+/// Wire/IPC via SHM for `VMAIL_OP_PEER_PERSIST_ACK`.
+/// FIDES: `persist_tx_id` MUST be `vmail_persist_tx_id(...)` — never uptime.
+/// Optional `auth_mac` authenticates the receipt (proto v2); zeroed for legacy v1.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VmailDurableAck {
+    pub magic: [u8; 4],
+    pub proto_ver: u32,
+    pub job_id: u32,
+    pub remote_msg_id: u32,
+    pub persist_tx_id: u64,
+    pub content_digest: [u8; 32],
+    pub sender: [u8; VMAIL_MAX_ID_LEN],
+    pub recipient: [u8; VMAIL_MAX_ID_LEN],
+    /// FIDES receipt MAC (`vmail_receipt_mac`); all-zero means unauthenticated (proto v1 only).
+    pub auth_mac: [u8; 32],
+}
+
+impl VmailDurableAck {
+    pub const SIZE: usize = core::mem::size_of::<Self>();
+    pub const MAGIC: [u8; 4] = *b"VMPA";
+
+    pub const fn empty() -> Self {
+        Self {
+            magic: Self::MAGIC,
+            proto_ver: VMAIL_DELIVERY_PROTO_V1,
+            job_id: 0,
+            remote_msg_id: 0,
+            persist_tx_id: 0,
+            content_digest: [0; 32],
+            sender: [0; VMAIL_MAX_ID_LEN],
+            recipient: [0; VMAIL_MAX_ID_LEN],
+            auth_mac: [0; 32],
+        }
+    }
+}
+
+/// Extended delivery counters for CURSUS monitoring (32 bytes, fits IpcMsg.data).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VmailDeliveryStats {
+    pub queued: u32,
+    pub transmitting: u32,
+    pub remote_accepted: u32,
+    pub remote_persisted: u32,
+    pub retry_wait: u32,
+    pub failed: u32,
+    pub expired: u32,
+    pub cancelled: u32,
+}
+
+impl VmailDeliveryStats {
+    pub const SIZE: usize = core::mem::size_of::<Self>();
+    pub const fn empty() -> Self {
+        Self {
+            queued: 0,
+            transmitting: 0,
+            remote_accepted: 0,
+            remote_persisted: 0,
+            retry_wait: 0,
+            failed: 0,
+            expired: 0,
+            cancelled: 0,
         }
     }
 }

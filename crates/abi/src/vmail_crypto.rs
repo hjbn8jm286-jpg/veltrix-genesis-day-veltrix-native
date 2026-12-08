@@ -220,6 +220,186 @@ pub fn ct_eq_32(a: &[u8; 32], b: &[u8; 32]) -> bool {
     diff == 0
 }
 
+/// MAXIMA Candidate C — additive metadata MAC (experimental).
+/// Binds `msg_id || flags || conversation_id` under a domain-separated HMAC key.
+/// Does **not** replace envelope AEAD; blocks CRC-only storage rewrite of thread/folder meta.
+/// Wire adoption is opt-in; CURSUS freeze path unchanged.
+pub fn derive_meta_mac_key(seal_key: &[u8; 32]) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update(b"VMAIL_META_MAC_V1\0");
+    h.update(seal_key);
+    h.finalize()
+}
+
+pub fn vmail_meta_mac(meta_key: &[u8; 32], msg_id: u32, flags: u32, conversation_id: u32) -> [u8; 32] {
+    let mut data = [0u8; 12];
+    data[0..4].copy_from_slice(&msg_id.to_le_bytes());
+    data[4..8].copy_from_slice(&flags.to_le_bytes());
+    data[8..12].copy_from_slice(&conversation_id.to_le_bytes());
+    hmac_sha256(meta_key, &data)
+}
+
+pub fn vmail_meta_mac_verify(
+    meta_key: &[u8; 32],
+    msg_id: u32,
+    flags: u32,
+    conversation_id: u32,
+    tag: &[u8; 32],
+) -> bool {
+    let expect = vmail_meta_mac(meta_key, msg_id, flags, conversation_id);
+    ct_eq_32(&expect, tag)
+}
+
+// ---------------------------------------------------------------------------
+// FIDES EPISTULAE — persist transaction identity + authenticated durable receipt
+// ---------------------------------------------------------------------------
+
+/// Canonical persist-tx preimage (DURABILITAS / FIDES). Never includes wall-clock / uptime.
+///
+/// Scope (must all bind):
+/// - `remote_msg_id`: receiver durable store record id
+/// - `envelope_msg_id`: header msg_id (sender-assigned logical id)
+/// - `nonce`: 16-byte envelope nonce (distinguishes same-plaintext reseals)
+/// - `content_digest`: sealed envelope digest
+/// - `sender` / `recipient`: party binding (mailbox identity)
+/// - `domain_id`: 0 if none; FOEDUS domain when present
+///
+/// Identical plaintext resealed under a new nonce ⇒ different persist_tx (no false merge).
+pub fn vmail_persist_tx_preimage(
+    proto_ver: u32,
+    remote_msg_id: u32,
+    envelope_msg_id: u32,
+    nonce: &[u8; 16],
+    content_digest: &[u8; 32],
+    sender: &[u8],
+    recipient: &[u8],
+    domain_id: u32,
+    out: &mut [u8; 192],
+) -> usize {
+    let mut n = 0usize;
+    let tag = b"VMAIL_PERSIST_TX_V2\0";
+    out[n..n + tag.len()].copy_from_slice(tag);
+    n += tag.len();
+    out[n..n + 4].copy_from_slice(&proto_ver.to_le_bytes());
+    n += 4;
+    out[n..n + 4].copy_from_slice(&remote_msg_id.to_le_bytes());
+    n += 4;
+    out[n..n + 4].copy_from_slice(&envelope_msg_id.to_le_bytes());
+    n += 4;
+    out[n..n + 16].copy_from_slice(nonce);
+    n += 16;
+    out[n..n + 32].copy_from_slice(content_digest);
+    n += 32;
+    out[n..n + 4].copy_from_slice(&domain_id.to_le_bytes());
+    n += 4;
+    let sl = sender.len().min(VMAIL_MAX_ID_LEN);
+    let rl = recipient.len().min(VMAIL_MAX_ID_LEN);
+    out[n..n + sl].copy_from_slice(&sender[..sl]);
+    n += sl;
+    out[n] = 0;
+    n += 1;
+    out[n..n + rl].copy_from_slice(&recipient[..rl]);
+    n += rl;
+    out[n] = 0;
+    n += 1;
+    n
+}
+
+/// Stable persist transaction id: first 8 bytes of SHA-256(preimage) as little-endian u64.
+pub fn vmail_persist_tx_id(
+    proto_ver: u32,
+    remote_msg_id: u32,
+    envelope_msg_id: u32,
+    nonce: &[u8; 16],
+    content_digest: &[u8; 32],
+    sender: &[u8],
+    recipient: &[u8],
+    domain_id: u32,
+) -> u64 {
+    let mut pre = [0u8; 192];
+    let n = vmail_persist_tx_preimage(
+        proto_ver,
+        remote_msg_id,
+        envelope_msg_id,
+        nonce,
+        content_digest,
+        sender,
+        recipient,
+        domain_id,
+        &mut pre,
+    );
+    let mut h = Sha256::new();
+    h.update(&pre[..n]);
+    let dig = h.finalize();
+    u64::from_le_bytes([
+        dig[0], dig[1], dig[2], dig[3], dig[4], dig[5], dig[6], dig[7],
+    ])
+}
+
+/// Domain-separated receipt MAC key (FIDES). Key material must be mailbox/node secret —
+/// never reuse raw seal_key bytes without this label.
+pub fn derive_receipt_mac_key(node_or_mailbox_secret: &[u8; 32]) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update(b"VMAIL_RECEIPT_MAC_V1\0");
+    h.update(node_or_mailbox_secret);
+    h.finalize()
+}
+
+/// Authenticated durable receipt MAC over FIDES fields (excludes unbound uptime).
+pub fn vmail_receipt_mac(
+    receipt_key: &[u8; 32],
+    proto_ver: u32,
+    job_id: u32,
+    remote_msg_id: u32,
+    persist_tx_id: u64,
+    content_digest: &[u8; 32],
+    sender: &[u8; VMAIL_MAX_ID_LEN],
+    recipient: &[u8; VMAIL_MAX_ID_LEN],
+) -> [u8; 32] {
+    let mut data = [0u8; 4 + 4 + 4 + 4 + 8 + 32 + VMAIL_MAX_ID_LEN + VMAIL_MAX_ID_LEN];
+    let mut n = 0usize;
+    data[n..n + 4].copy_from_slice(b"VMP2");
+    n += 4;
+    data[n..n + 4].copy_from_slice(&proto_ver.to_le_bytes());
+    n += 4;
+    data[n..n + 4].copy_from_slice(&job_id.to_le_bytes());
+    n += 4;
+    data[n..n + 4].copy_from_slice(&remote_msg_id.to_le_bytes());
+    n += 4;
+    data[n..n + 8].copy_from_slice(&persist_tx_id.to_le_bytes());
+    n += 8;
+    data[n..n + 32].copy_from_slice(content_digest);
+    n += 32;
+    data[n..n + VMAIL_MAX_ID_LEN].copy_from_slice(sender);
+    n += VMAIL_MAX_ID_LEN;
+    data[n..n + VMAIL_MAX_ID_LEN].copy_from_slice(recipient);
+    hmac_sha256(receipt_key, &data[..n])
+}
+
+pub fn vmail_receipt_mac_verify(
+    receipt_key: &[u8; 32],
+    proto_ver: u32,
+    job_id: u32,
+    remote_msg_id: u32,
+    persist_tx_id: u64,
+    content_digest: &[u8; 32],
+    sender: &[u8; VMAIL_MAX_ID_LEN],
+    recipient: &[u8; VMAIL_MAX_ID_LEN],
+    tag: &[u8; 32],
+) -> bool {
+    let expect = vmail_receipt_mac(
+        receipt_key,
+        proto_ver,
+        job_id,
+        remote_msg_id,
+        persist_tx_id,
+        content_digest,
+        sender,
+        recipient,
+    );
+    ct_eq_32(&expect, tag)
+}
+
 /// Derive stored authentication verifier from a mailbox's secret token.
 /// `svc_vmail` only stores this verifier and compares `derive_auth_verifier(secret)` on login.
 pub fn derive_auth_verifier(secret: &[u8; 32]) -> [u8; 32] {
@@ -536,11 +716,11 @@ fn xor_keystream(enc_key: &[u8; 32], nonce: &[u8; 16], data: &mut [u8]) {
     }
 }
 
-/// Compute integrity CRC32 over header (with `envelope_crc32` & `_pad` zeroed) + ciphertext.
+/// Compute integrity CRC32 over header (with `envelope_crc32` zeroed) + ciphertext.
+/// `conversation_id` is authenticated (former `_pad` was ignored; CIVITAS wires it).
 pub fn compute_envelope_crc32(hdr: &VmailEnvelopeHeader, ciphertext: &[u8]) -> u32 {
     let mut copy = *hdr;
     copy.envelope_crc32 = 0;
-    copy._pad = 0;
     let hdr_bytes = unsafe {
         core::slice::from_raw_parts(
             (&copy as *const VmailEnvelopeHeader) as *const u8,
@@ -958,15 +1138,16 @@ mod tests {
         let mut b_out = [0u8; 2048];
         assert!(open_local_envelope(&key, &env[..total], &mut s_out, &mut b_out).is_ok());
 
-        // Offsets of the fields svc_vmail is allowed to rewrite / the CRC ignores.
+        // Offsets not covered by AEAD/MAC (svc may rewrite + repair CRC32).
+        // conversation_id is CRC-bound but not AEAD AAD — same class as msg_id/ts.
         let off_msg_id = core::mem::offset_of!(VmailEnvelopeHeader, msg_id);
         let off_ts = core::mem::offset_of!(VmailEnvelopeHeader, timestamp_ms);
-        let off_pad = core::mem::offset_of!(VmailEnvelopeHeader, _pad);
+        let off_conv = core::mem::offset_of!(VmailEnvelopeHeader, conversation_id);
         let off_crc = core::mem::offset_of!(VmailEnvelopeHeader, envelope_crc32);
         let unauth = |i: usize| -> bool {
             (off_msg_id..off_msg_id + 4).contains(&i)
                 || (off_ts..off_ts + 8).contains(&i)
-                || (off_pad..off_pad + 4).contains(&i)
+                || (off_conv..off_conv + 4).contains(&i)
                 || (off_crc..off_crc + 4).contains(&i)
         };
 
@@ -1070,5 +1251,49 @@ mod tests {
         assert_eq!(hdr.flags, crate::VMAIL_FLAG_SEALED | crate::VMAIL_FLAG_TLS_PEER);
         assert_eq!(&subj[..sl], b"TLS Subject");
         assert_eq!(&body[..bl], b"TLS Peer Payload");
+    }
+
+    #[test]
+    fn maxima_meta_mac_blocks_crc_style_conversation_forge() {
+        let seal = derive_seal_key(b"meta-mac-pass", b"alice", b"bob", 32);
+        let mk = derive_meta_mac_key(&seal);
+        let msg_id = 42u32;
+        let flags = 0u32;
+        let conv = 7u32;
+        let tag = vmail_meta_mac(&mk, msg_id, flags, conv);
+        assert!(vmail_meta_mac_verify(&mk, msg_id, flags, conv, &tag));
+        // Storage adversary rewrites conversation_id / folder bits (CRC would be repaired in svc).
+        let forged_flags = crate::vmail_folder_set(flags, crate::VMAIL_FOLDER_TRASH);
+        let forged_conv = 99u32;
+        assert!(!vmail_meta_mac_verify(&mk, msg_id, forged_flags, forged_conv, &tag));
+        assert!(!vmail_meta_mac_verify(&mk, msg_id, flags, forged_conv, &tag));
+    }
+
+    #[test]
+    fn fides_persist_tx_stable_and_not_uptime() {
+        let dig = sha256(b"sealed-env");
+        let nonce = [7u8; 16];
+        let a = vmail_persist_tx_id(2, 9, 42, &nonce, &dig, b"alice", b"bob", 0);
+        let b = vmail_persist_tx_id(2, 9, 42, &nonce, &dig, b"alice", b"bob", 0);
+        assert_eq!(a, b);
+        assert_ne!(a, 0);
+        let c = vmail_persist_tx_id(2, 10, 42, &nonce, &dig, b"alice", b"bob", 0);
+        assert_ne!(a, c);
+        // Same plaintext digest but different nonce ⇒ distinct tx (no false merge).
+        let nonce2 = [8u8; 16];
+        let d = vmail_persist_tx_id(2, 9, 42, &nonce2, &dig, b"alice", b"bob", 0);
+        assert_ne!(a, d);
+        let rkey = derive_receipt_mac_key(&dig);
+        let mut sender = [0u8; VMAIL_MAX_ID_LEN];
+        let mut recipient = [0u8; VMAIL_MAX_ID_LEN];
+        sender[..5].copy_from_slice(b"alice");
+        recipient[..3].copy_from_slice(b"bob");
+        let mac = vmail_receipt_mac(&rkey, 2, 1, 9, a, &dig, &sender, &recipient);
+        assert!(vmail_receipt_mac_verify(
+            &rkey, 2, 1, 9, a, &dig, &sender, &recipient, &mac
+        ));
+        assert!(!vmail_receipt_mac_verify(
+            &rkey, 2, 1, 9, a ^ 1, &dig, &sender, &recipient, &mac
+        ));
     }
 }

@@ -24,7 +24,7 @@ use libveltrix::ui::{
     Rect, TextField, UiIcon,
 };
 use libveltrix::vmail_crypto::{
-    derive_account_secret, derive_auth_verifier, derive_seal_key, id_slice,
+    compute_envelope_crc32, derive_account_secret, derive_auth_verifier, derive_seal_key, id_slice,
     open_local_envelope, seal_local_envelope_with_flags, unwrap_hpke_secret, valid_mailbox_id,
     wrap_hpke_secret, VMAIL_KDF_ROUNDS,
 };
@@ -71,11 +71,13 @@ struct MailRow {
     slen: usize,
     mode: u32,
     flags: u32,
+    unread: bool,
+    conversation_id: u32,
 }
 
 impl MailRow {
     const fn empty() -> Self {
-        Self { id: 0, sender: [0; VMAIL_MAX_ID_LEN], slen: 0, mode: 0, flags: 0 }
+        Self { id: 0, sender: [0; VMAIL_MAX_ID_LEN], slen: 0, mode: 0, flags: 0, unread: false, conversation_id: 0 }
     }
     fn sender_str(&self) -> &str {
         core::str::from_utf8(&self.sender[..self.slen]).unwrap_or("?")
@@ -114,10 +116,12 @@ struct VmailGuiState {
     open_subj_len: usize,
     open_body: [u8; VMAIL_MAX_BODY_LEN],
     open_body_len: usize,
+    open_conversation_id: u32,
 
     to_field: TextField<24>,
     subj_field: TextField<64>,
     body_field: TextField<COMPOSE_BODY_LEN>,
+    compose_conversation_id: u32,
     att_name: [u8; 32],
     att_name_len: usize,
     att_data: [u8; ATTACHMENT_LIMIT],
@@ -175,9 +179,11 @@ impl VmailGuiState {
             open_subj_len: 0,
             open_body: [0; VMAIL_MAX_BODY_LEN],
             open_body_len: 0,
+            open_conversation_id: 0,
             to_field: TextField::new(false, false),
             subj_field: TextField::new(false, false),
             body_field: TextField::new(false, true),
+            compose_conversation_id: 0,
             att_name: [0; 32],
             att_name_len: 0,
             att_data: [0; ATTACHMENT_LIMIT],
@@ -329,6 +335,8 @@ impl VmailGuiState {
                     let Ok(id) = id_s.parse::<u32>() else { continue; };
                     let sender_s = it.next().unwrap_or("?");
                     let att_s = it.next().unwrap_or("-");
+                    let read_s = it.next().unwrap_or("U");
+                    let conv_s = it.next().unwrap_or("0");
                     let mut row = MailRow::empty();
                     row.id = id;
                     let sb = sender_s.as_bytes();
@@ -339,6 +347,8 @@ impl VmailGuiState {
                     if att_s == "A" {
                         row.flags |= VMAIL_FLAG_HAS_ATTACHMENT;
                     }
+                    row.unread = read_s != "R";
+                    row.conversation_id = conv_s.parse::<u32>().unwrap_or(id);
                     self.rows[self.row_count] = row;
                     self.row_count += 1;
                 }
@@ -427,9 +437,13 @@ impl VmailGuiState {
         self.open_from_len = fl;
         self.open_id = mid;
         self.open_flags = hdr.flags;
+        self.open_conversation_id = if hdr.conversation_id == 0 { mid } else { hdr.conversation_id };
         self.open_nonce = hdr.nonce;
         self.open_to = hdr.recipient;
         self.rows[self.sel_row].mode = hdr.security_mode;
+        // Optimistic UI: recipient open marks read on server; reflect locally.
+        self.rows[self.sel_row].unread = false;
+        self.open_flags |= VMAIL_FLAG_READ;
 
         if hdr.security_mode == VMAIL_MODE_TREATY_HPKE_MLS {
             if !self.hpke_ready {
@@ -558,6 +572,7 @@ impl VmailGuiState {
 
     fn clear_compose(&mut self) {
         self.editing_draft = None;
+        self.compose_conversation_id = 0;
         self.to_field.clear();
         self.subj_field.clear();
         self.body_field.clear();
@@ -669,7 +684,12 @@ impl VmailGuiState {
             return;
         }
         if vmail_delete(self.vmail_ep, self.open_id) == E_OK {
-            self.set_status(true, "Message deleted from /data/vmail");
+            let msg = if self.folder == VMAIL_FOLDER_TRASH {
+                "Purged from Trash (irreversible)"
+            } else {
+                "Moved to Trash (Delete again to purge)"
+            };
+            self.set_status(true, msg);
             self.refresh_mail();
         } else {
             self.set_status(false, "Delete failed");
@@ -680,12 +700,67 @@ impl VmailGuiState {
         if self.open_id == 0 || self.vmail_ep == 0 {
             return;
         }
+        if self.folder == VMAIL_FOLDER_TRASH {
+            if vmail_restore_from_trash(self.vmail_ep, self.open_id) == E_OK {
+                self.set_status(true, "Restored message to Inbox");
+                self.refresh_mail();
+            } else {
+                self.set_status(false, "Restore failed");
+            }
+            return;
+        }
         if vmail_move_folder(self.vmail_ep, self.open_id, VMAIL_FOLDER_ARCHIVE) == E_OK {
             self.set_status(true, "Moved message to Archive folder");
             self.refresh_mail();
         } else {
             self.set_status(false, "Archive failed");
         }
+    }
+
+    fn reply_selected_msg(&mut self) {
+        if !self.open_decrypted || self.open_id == 0 {
+            self.set_status(false, "Open and decrypt a message before Reply");
+            return;
+        }
+        let from = core::str::from_utf8(&self.open_from[..self.open_from_len]).unwrap_or("");
+        let subj = core::str::from_utf8(&self.open_subj[..self.open_subj_len]).unwrap_or("");
+        let body = core::str::from_utf8(&self.open_body[..self.open_body_len]).unwrap_or("");
+        self.to_field.clear();
+        self.to_field.insert_str(from);
+        self.subj_field.clear();
+        let re = if subj.starts_with("Re:") || subj.starts_with("RE:") { String::from(subj) } else { format!("Re: {subj}") };
+        self.subj_field.insert_str(&re);
+        self.body_field.clear();
+        self.body_field.insert_str(&format!("\n\n> {body}"));
+        self.editing_draft = None;
+        self.compose_conversation_id = self.open_conversation_id;
+        self.view = ViewMode::Compose;
+        self.focus = FocusField::CompBody;
+        self.set_status(true, "Reply draft ready (same conversation id)");
+        self.dirty = true;
+    }
+
+    fn forward_selected_msg(&mut self) {
+        if !self.open_decrypted || self.open_id == 0 {
+            self.set_status(false, "Open and decrypt a message before Forward");
+            return;
+        }
+        let from = core::str::from_utf8(&self.open_from[..self.open_from_len]).unwrap_or("");
+        let subj = core::str::from_utf8(&self.open_subj[..self.open_subj_len]).unwrap_or("");
+        let body = core::str::from_utf8(&self.open_body[..self.open_body_len]).unwrap_or("");
+        self.to_field.clear();
+        self.subj_field.clear();
+        let fwd = if subj.starts_with("Fwd:") || subj.starts_with("FWD:") { String::from(subj) } else { format!("Fwd: {subj}") };
+        self.subj_field.insert_str(&fwd);
+        self.body_field.clear();
+        self.body_field.insert_str(&format!("Forwarded message from {from}:\n\n{body}"));
+        self.editing_draft = None;
+        // Forward starts a new conversation (authorization re-check on send).
+        self.compose_conversation_id = 0;
+        self.view = ViewMode::Compose;
+        self.focus = FocusField::CompTo;
+        self.set_status(true, "Forward draft ready (new conversation)");
+        self.dirty = true;
     }
 
     fn send_message(&mut self, use_hpke: bool, as_draft: bool) {
@@ -706,7 +781,7 @@ impl VmailGuiState {
         let mut flags = VMAIL_FLAG_SEALED | VMAIL_FLAG_OFFLINE_LOCAL;
         if as_draft {
             flags |= VMAIL_FLAG_DRAFT_RECIPIENT;
-            flags |= (VMAIL_FOLDER_DRAFTS & 0x3) << VMAIL_FLAG_FOLDER_SHIFT;
+            flags = vmail_folder_set(flags, VMAIL_FOLDER_DRAFTS);
         }
         if self.att_name_len > 0 {
             flags |= VMAIL_FLAG_HAS_ATTACHMENT;
@@ -765,9 +840,32 @@ impl VmailGuiState {
             }
         };
 
+        // Stamp conversation id into sealed header (layout-compatible former _pad).
+        if total >= VmailEnvelopeHeader::SIZE {
+            let mut hdr = VmailEnvelopeHeader::empty();
+            unsafe {
+                core::ptr::copy_nonoverlapping(
+                    self.env_buf.as_ptr(),
+                    (&mut hdr as *mut VmailEnvelopeHeader) as *mut u8,
+                    VmailEnvelopeHeader::SIZE,
+                );
+            }
+            hdr.conversation_id = self.compose_conversation_id;
+            hdr.envelope_crc32 =
+                compute_envelope_crc32(&hdr, &self.env_buf[VmailEnvelopeHeader::SIZE..total]);
+            unsafe {
+                core::ptr::copy_nonoverlapping(
+                    (&hdr as *const VmailEnvelopeHeader) as *const u8,
+                    self.env_buf.as_mut_ptr(),
+                    VmailEnvelopeHeader::SIZE,
+                );
+            }
+        }
+
         match vmail_commit_envelope(self.vmail_ep, &self.env_buf[..total], self.editing_draft) {
             Ok(_) => {
                 self.editing_draft = None;
+                self.compose_conversation_id = 0;
                 self.to_field.clear();
                 self.subj_field.clear();
                 self.body_field.clear();
@@ -904,10 +1002,11 @@ impl VmailGuiState {
                 // Folder pills at y=84..108
                 if y >= 84 && y <= 108 {
                     let folders = [
-                        (VMAIL_FOLDER_INBOX, 12, 66),
-                        (VMAIL_FOLDER_SENT, 82, 62),
-                        (VMAIL_FOLDER_DRAFTS, 148, 68),
-                        (VMAIL_FOLDER_ARCHIVE, 220, 74),
+                        (VMAIL_FOLDER_INBOX, 12, 58),
+                        (VMAIL_FOLDER_SENT, 74, 54),
+                        (VMAIL_FOLDER_DRAFTS, 132, 60),
+                        (VMAIL_FOLDER_ARCHIVE, 196, 66),
+                        (VMAIL_FOLDER_TRASH, 266, 58),
                     ];
                     for (fid, fx, fw) in folders {
                         if x >= fx && x < fx + fw {
@@ -916,7 +1015,7 @@ impl VmailGuiState {
                             return;
                         }
                     }
-                    if Rect::new(304, 84, cw - 392, 24).contains(x, y) {
+                    if Rect::new(330, 84, cw - 418, 24).contains(x, y) {
                         self.focus = FocusField::SearchQuery;
                     } else if Rect::new(cw - 82, 84, 70, 24).contains(x, y) {
                         self.refresh_mail();
@@ -939,7 +1038,11 @@ impl VmailGuiState {
                     } else if Rect::new(cw - 202, ch - 78, 92, 28).contains(x, y) {
                         if self.folder == VMAIL_FOLDER_DRAFTS { self.resume_selected_draft(); }
                         else { self.archive_selected_msg(); }
-                    } else if Rect::new(cw - 310, ch - 78, 102, 28).contains(x, y) {
+                    } else if Rect::new(cw - 300, ch - 78, 92, 28).contains(x, y) {
+                        self.reply_selected_msg();
+                    } else if Rect::new(cw - 398, ch - 78, 92, 28).contains(x, y) {
+                        self.forward_selected_msg();
+                    } else if Rect::new(cw - 506, ch - 78, 102, 28).contains(x, y) {
                         self.save_attachment_to_vfs();
                     }
                 }
@@ -1167,10 +1270,11 @@ impl VmailGuiState {
             match self.view {
                 ViewMode::Mail => {
                     let folders = [
-                        (VMAIL_FOLDER_INBOX, 12, 66, "Inbox"),
-                        (VMAIL_FOLDER_SENT, 82, 62, "Sent"),
-                        (VMAIL_FOLDER_DRAFTS, 148, 68, "Drafts"),
-                        (VMAIL_FOLDER_ARCHIVE, 220, 74, "Archive"),
+                        (VMAIL_FOLDER_INBOX, 12, 58, "Inbox"),
+                        (VMAIL_FOLDER_SENT, 74, 54, "Sent"),
+                        (VMAIL_FOLDER_DRAFTS, 132, 60, "Drafts"),
+                        (VMAIL_FOLDER_ARCHIVE, 196, 66, "Archive"),
+                        (VMAIL_FOLDER_TRASH, 266, 58, "Trash"),
                     ];
                     for (fid, fx, fw, flbl) in folders {
                         let sel = self.folder == fid;
@@ -1188,7 +1292,7 @@ impl VmailGuiState {
                         &mut c,
                         font,
                         &t,
-                        Rect::new(304, 84, cw - 392, 24),
+                        Rect::new(330, 84, cw - 418, 24),
                         self.focus == FocusField::SearchQuery,
                         "Search sender / query...",
                         Some(&ime_snap),
@@ -1208,10 +1312,19 @@ impl VmailGuiState {
                         if i == self.sel_row {
                             c.fill_rect(14, ry, 218, 24, t.selection);
                         }
-                        draw_u64_utf8(&mut c, font, 20, ry + 4, 48, self.rows[i].id as u64, t.muted);
-                        draw_text_utf8(&mut c, font, 48, ry + 4, 174, self.rows[i].sender_str(), t.fg);
+                        if self.rows[i].unread {
+                            c.fill_rect(16, ry + 8, 6, 6, t.accent);
+                        }
+                        draw_u64_utf8(&mut c, font, 26, ry + 4, 48, self.rows[i].id as u64, t.muted);
+                        let sender_col = if self.rows[i].unread { t.accent } else { t.fg };
+                        draw_text_utf8(&mut c, font, 54, ry + 4, 150, self.rows[i].sender_str(), sender_col);
                         if (self.rows[i].flags & VMAIL_FLAG_HAS_ATTACHMENT) != 0 {
-                            draw_badge(&mut c, font, 178, ry + 2, "ATT", t.surface2, t.gold, t.gold);
+                            draw_badge(&mut c, font, 168, ry + 2, "ATT", t.surface2, t.gold, t.gold);
+                        }
+                        if self.rows[i].conversation_id != 0
+                            && self.rows[i].conversation_id != self.rows[i].id
+                        {
+                            draw_badge(&mut c, font, 198, ry + 2, "TH", t.surface2, t.accent2, t.accent2);
                         }
                     }
 
@@ -1224,7 +1337,24 @@ impl VmailGuiState {
                         draw_text_utf8(&mut c, font, rx + 68, 128, rx + rw - 14, fstr, t.accent);
                         draw_text_utf8(&mut c, font, rx + 14, 150, rx + 64, "Subj:", t.muted);
                         let sstr = core::str::from_utf8(&self.open_subj[..self.open_subj_len]).unwrap_or("");
-                        draw_text_utf8(&mut c, font, rx + 68, 150, rx + rw - 14, sstr, t.fg);
+                        draw_text_utf8(&mut c, font, rx + 68, 150, rx + rw - 120, sstr, t.fg);
+                        if self.open_conversation_id != 0 {
+                            draw_badge(
+                                &mut c,
+                                font,
+                                rx + rw - 108,
+                                148,
+                                &format!("thread#{}", self.open_conversation_id),
+                                t.surface2,
+                                t.accent2,
+                                t.accent2,
+                            );
+                        }
+                        if (self.open_flags & VMAIL_FLAG_READ) != 0 {
+                            draw_badge(&mut c, font, rx + rw - 108, 126, "READ", t.surface2, t.muted, t.muted);
+                        } else {
+                            draw_badge(&mut c, font, rx + rw - 108, 126, "UNREAD", t.surface2, t.accent, t.accent);
+                        }
                         c.fill_rect(rx + 12, 174, rw - 24, 1, t.border);
 
                         let full_body = core::str::from_utf8(&self.open_body[..self.open_body_len]).unwrap_or("");
@@ -1250,10 +1380,36 @@ impl VmailGuiState {
                             row += 1;
                         }
                         if (self.open_flags & VMAIL_FLAG_HAS_ATTACHMENT) != 0 || bstr.contains("[ATT:") {
-                            draw_button(&mut c, font, Rect::new(cw - 310, ch - 78, 102, 28), "Save Att", t.surface2, t.gold, t.gold);
+                            draw_button(&mut c, font, Rect::new(cw - 506, ch - 78, 102, 28), "Save Att", t.surface2, t.gold, t.gold);
                         }
-                        draw_button(&mut c, font, Rect::new(cw - 202, ch - 78, 92, 28), if self.folder == VMAIL_FOLDER_DRAFTS { "Edit draft" } else { "Archive" }, t.surface2, t.accent, t.accent);
-                        draw_button(&mut c, font, Rect::new(cw - 104, ch - 78, 92, 28), "Delete", t.surface2, t.bad, t.bad);
+                        if self.folder != VMAIL_FOLDER_DRAFTS {
+                            draw_button(&mut c, font, Rect::new(cw - 398, ch - 78, 92, 28), "Forward", t.surface2, t.accent2, t.accent2);
+                            draw_button(&mut c, font, Rect::new(cw - 300, ch - 78, 92, 28), "Reply", t.surface2, t.accent, t.accent);
+                        }
+                        draw_button(
+                            &mut c,
+                            font,
+                            Rect::new(cw - 202, ch - 78, 92, 28),
+                            if self.folder == VMAIL_FOLDER_DRAFTS {
+                                "Edit draft"
+                            } else if self.folder == VMAIL_FOLDER_TRASH {
+                                "Restore"
+                            } else {
+                                "Archive"
+                            },
+                            t.surface2,
+                            t.accent,
+                            t.accent,
+                        );
+                        draw_button(
+                            &mut c,
+                            font,
+                            Rect::new(cw - 104, ch - 78, 92, 28),
+                            if self.folder == VMAIL_FOLDER_TRASH { "Purge" } else { "Trash" },
+                            t.surface2,
+                            t.bad,
+                            t.bad,
+                        );
                     } else {
                         draw_text_utf8(&mut c, font, rx + 18, 146, rx + rw - 18, "Rich-text (# heading, > quote) + HPKE encrypted attachments ready.", t.muted);
                     }
