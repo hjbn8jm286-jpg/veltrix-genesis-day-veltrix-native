@@ -92,8 +92,48 @@ name = "u_prisma"
 path = "src/u_prisma.rs"
 
 [[bin]]
+name = "svc_prisma"
+path = "src/svc_prisma.rs"
+
+[[bin]]
+name = "u_prisma_svc_probe"
+path = "src/u_prisma_svc_probe.rs"
+
+[[bin]]
+name = "u_prisma_portable_probe"
+path = "src/u_prisma_portable_probe.rs"
+
+[[bin]]
+name = "u_unitas_prisma_client"
+path = "src/u_unitas_prisma_client.rs"
+
+[[bin]]
 name = "u_persona"
 path = "src/u_persona.rs"
+
+[[bin]]
+name = "svc_persona"
+path = "src/svc_persona.rs"
+
+[[bin]]
+name = "u_persona_svc_probe"
+path = "src/u_persona_svc_probe.rs"
+
+[[bin]]
+name = "u_persona_revoke_cold_probe"
+path = "src/u_persona_revoke_cold_probe.rs"
+
+[[bin]]
+name = "u_unitas_persona_client"
+path = "src/u_unitas_persona_client.rs"
+
+[[bin]]
+name = "svc_hub"
+path = "src/svc_hub.rs"
+
+[[bin]]
+name = "u_hub_svc_probe"
+path = "src/u_hub_svc_probe.rs"
 
 [[bin]]
 name = "u_memoria"

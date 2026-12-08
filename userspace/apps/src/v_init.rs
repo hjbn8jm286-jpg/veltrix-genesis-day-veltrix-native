@@ -318,6 +318,39 @@ pub extern "C" fn _start() -> ! {
     st.start_service(9);
     let _ = wait_for_service(MEDIA_SVC_NAME, 2000).map(|c| cap_close(c));
 
+    // CONVERGENTIA: shared Prisma system service (KDF2; not AURUM-specific).
+    print("[v_init] CONVERGENTIA_PRISMA_BOOT
+");
+    st.svcs[10].set(
+        "svc_prisma",
+        "/bin/svc_prisma",
+        SPAWN_GRANT_SVC_REGISTER | SPAWN_GRANT_SVC_LOOKUP,
+    );
+    st.start_service(10);
+    let _ = wait_for_service("veltrix.prisma", 3000).map(|c| cap_close(c));
+
+    // CONVERGENTIA: shared Persona system service (thin skeleton).
+    print("[v_init] CONVERGENTIA_PERSONA_BOOT
+");
+    st.svcs[11].set(
+        "svc_persona",
+        "/bin/svc_persona",
+        SPAWN_GRANT_SVC_REGISTER | SPAWN_GRANT_SVC_LOOKUP,
+    );
+    st.start_service(11);
+    let _ = wait_for_service("veltrix.persona", 3000).map(|c| cap_close(c));
+
+    // CONVERGENTIA: minimal VHub surface (Host MCP remains authority).
+    print("[v_init] CONVERGENTIA_HUB_BOOT
+");
+    st.svcs[12].set(
+        "svc_hub",
+        "/bin/svc_hub",
+        SPAWN_GRANT_SVC_REGISTER | SPAWN_GRANT_SVC_LOOKUP,
+    );
+    st.start_service(12);
+    let _ = wait_for_service("veltrix.hub", 3000).map(|c| cap_close(c));
+
     print("[v_init] online (external services booted, restart policy active)\n");
 
     loop {

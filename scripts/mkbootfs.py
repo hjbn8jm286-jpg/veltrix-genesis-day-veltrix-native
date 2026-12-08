@@ -68,7 +68,7 @@ def build_bootfs(root: Path, out_img: Path) -> None:
     entries.append((
         "/boot/config.txt",
         FLAG_FILE,
-        b"init=/bin/v_init\ndesktop=/bin/v_desktop\nshell=/bin/v_shell\nservices=svc_kv,svc_echo,svc_log,svc_net,svc_vmail,svc_vtx,svc_vlens_entity,svc_federation\nmax_restarts=5\n",
+        b"init=/bin/v_init\ndesktop=/bin/v_desktop\nshell=/bin/v_shell\nservices=svc_kv,svc_echo,svc_log,svc_net,svc_vmail,svc_vtx,svc_vlens_entity,svc_federation,svc_prisma,svc_persona,svc_hub\nmax_restarts=5\n",
     ))
 
     # Anti-aliased Latin + CJK vector-rasterized UI font asset (VFN1)
@@ -95,7 +95,17 @@ def build_bootfs(root: Path, out_img: Path) -> None:
     ext_bins = [
         "u_ext_hello",
         "u_prisma",
+        "svc_prisma",
+        "u_prisma_svc_probe",
+        "u_prisma_portable_probe",
+        "u_unitas_prisma_client",
         "u_persona",
+        "svc_persona",
+        "u_persona_svc_probe",
+        "u_persona_revoke_cold_probe",
+        "u_unitas_persona_client",
+        "svc_hub",
+        "u_hub_svc_probe",
         "u_memoria",
         "u_memoria_stale",
         "u_memoria_foreign",
