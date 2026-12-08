@@ -34,6 +34,8 @@ pub const SYS_SHM_INFO: u64 = 35;
 pub const SYS_BLK_INFO: u64 = 40;
 pub const SYS_BLK_READ: u64 = 41;
 pub const SYS_BLK_WRITE: u64 = 42;
+/// Durable commit barrier on a block capability (`VIRTIO_BLK_T_FLUSH` when negotiated).
+pub const SYS_BLK_FLUSH: u64 = 43;
 
 // ---- Foundation 0.0.5 Process / Loader / Telemetry syscalls ----
 pub const SYS_PROC_SPAWN_SHM: u64 = 48;

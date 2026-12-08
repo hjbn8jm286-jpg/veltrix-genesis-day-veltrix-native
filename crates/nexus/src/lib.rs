@@ -869,6 +869,7 @@ pub fn handle_syscall(nr: u64, frame: &mut TrapFrame) -> Option<i64> {
             frame.x[2] as usize,
             frame.x[3] as usize,
         ),
+        SYS_BLK_FLUSH => sys_blk_flush(frame.x[0] as u32),
         SYS_PROC_SPAWN_SHM => sys_proc_spawn_shm(
             frame.x[0] as u32,
             frame.x[1] as usize,
@@ -2153,7 +2154,8 @@ fn sys_blk_info(blk_cap: u32, out_ptr: usize) -> i64 {
         sector_size: info.sector_size,
         read_only: info.read_only as u32,
         device_id: info.id as u32,
-        _pad: 0,
+        // `_pad` bit0: VirtIO FLUSH negotiated (REQ-VOS-STORAGE-DURABILITY-001).
+        _pad: info.flush_supported as u32,
     };
     match copy_struct_to_user(out_ptr, &out) {
         Ok(()) => E_OK,
@@ -2170,6 +2172,17 @@ fn map_blk_err(e: BlkError) -> i64 {
         BlkError::IoError | BlkError::Unsupported => E_IO,
         BlkError::Timeout => E_TIMEOUT,
         BlkError::Busy => E_BUSY,
+    }
+}
+
+fn sys_blk_flush(blk_cap: u32) -> i64 {
+    let dev_id = match lookup_blk_cap(current_pid(), blk_cap, RIGHT_BLK_WRITE) {
+        Ok(id) => id,
+        Err(e) => return e,
+    };
+    match veltrix_virtio::flush_device(dev_id) {
+        Ok(()) => E_OK,
+        Err(e) => map_blk_err(e),
     }
 }
 
