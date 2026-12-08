@@ -345,7 +345,8 @@ pub fn derive_receipt_mac_key(node_or_mailbox_secret: &[u8; 32]) -> [u8; 32] {
     h.finalize()
 }
 
-/// Authenticated durable receipt MAC over FIDES fields (excludes unbound uptime).
+/// Authenticated durable receipt MAC (DEPENDENTIA VMP3 binds durability_grade).
+/// Excludes unbound uptime. Grade 0 (unspecified) must not clear D3 outbox.
 pub fn vmail_receipt_mac(
     receipt_key: &[u8; 32],
     proto_ver: u32,
@@ -355,10 +356,11 @@ pub fn vmail_receipt_mac(
     content_digest: &[u8; 32],
     sender: &[u8; VMAIL_MAX_ID_LEN],
     recipient: &[u8; VMAIL_MAX_ID_LEN],
+    durability_grade: u32,
 ) -> [u8; 32] {
-    let mut data = [0u8; 4 + 4 + 4 + 4 + 8 + 32 + VMAIL_MAX_ID_LEN + VMAIL_MAX_ID_LEN];
+    let mut data = [0u8; 4 + 4 + 4 + 4 + 8 + 32 + VMAIL_MAX_ID_LEN + VMAIL_MAX_ID_LEN + 4];
     let mut n = 0usize;
-    data[n..n + 4].copy_from_slice(b"VMP2");
+    data[n..n + 4].copy_from_slice(b"VMP3");
     n += 4;
     data[n..n + 4].copy_from_slice(&proto_ver.to_le_bytes());
     n += 4;
@@ -373,6 +375,9 @@ pub fn vmail_receipt_mac(
     data[n..n + VMAIL_MAX_ID_LEN].copy_from_slice(sender);
     n += VMAIL_MAX_ID_LEN;
     data[n..n + VMAIL_MAX_ID_LEN].copy_from_slice(recipient);
+    n += VMAIL_MAX_ID_LEN;
+    data[n..n + 4].copy_from_slice(&durability_grade.to_le_bytes());
+    n += 4;
     hmac_sha256(receipt_key, &data[..n])
 }
 
@@ -385,6 +390,7 @@ pub fn vmail_receipt_mac_verify(
     content_digest: &[u8; 32],
     sender: &[u8; VMAIL_MAX_ID_LEN],
     recipient: &[u8; VMAIL_MAX_ID_LEN],
+    durability_grade: u32,
     tag: &[u8; 32],
 ) -> bool {
     let expect = vmail_receipt_mac(
@@ -396,6 +402,7 @@ pub fn vmail_receipt_mac_verify(
         content_digest,
         sender,
         recipient,
+        durability_grade,
     );
     ct_eq_32(&expect, tag)
 }
@@ -1288,12 +1295,26 @@ mod tests {
         let mut recipient = [0u8; VMAIL_MAX_ID_LEN];
         sender[..5].copy_from_slice(b"alice");
         recipient[..3].copy_from_slice(b"bob");
-        let mac = vmail_receipt_mac(&rkey, 2, 1, 9, a, &dig, &sender, &recipient);
+        let grade = crate::VMAIL_DURABILITY_D2_BLK_ACCEPT;
+        let mac = vmail_receipt_mac(&rkey, 2, 1, 9, a, &dig, &sender, &recipient, grade);
         assert!(vmail_receipt_mac_verify(
-            &rkey, 2, 1, 9, a, &dig, &sender, &recipient, &mac
+            &rkey, 2, 1, 9, a, &dig, &sender, &recipient, grade, &mac
         ));
         assert!(!vmail_receipt_mac_verify(
-            &rkey, 2, 1, 9, a ^ 1, &dig, &sender, &recipient, &mac
+            &rkey, 2, 1, 9, a ^ 1, &dig, &sender, &recipient, grade, &mac
+        ));
+        // Grade swap must invalidate MAC (no silent D3 upgrade).
+        assert!(!vmail_receipt_mac_verify(
+            &rkey,
+            2,
+            1,
+            9,
+            a,
+            &dig,
+            &sender,
+            &recipient,
+            crate::VMAIL_DURABILITY_D3_FLUSH_COMMIT,
+            &mac
         ));
     }
 }

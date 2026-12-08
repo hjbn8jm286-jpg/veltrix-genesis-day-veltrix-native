@@ -765,7 +765,8 @@ pub const VMAIL_DELIVERY_PROTO_V2: u32 = 2;
 
 /// Delivery state stored in `VmailPeerJobHeader.flags` bits [23:16].
 /// Transport ACK (`VMAIL_OP_PEER_QUEUE_ACK`) may advance at most to `REMOTE_ACCEPTED`.
-/// Only a validated `VMAIL_OP_PEER_PERSIST_ACK` may reach `REMOTE_PERSISTED` and retire the job.
+/// `REMOTE_SYNCED` = explicit D2 block-accept receipt (NOT media D3); outbox retained.
+/// Only a validated persist ack with `durability_grade >= D3` may reach `REMOTE_PERSISTED` and retire.
 pub const VMAIL_DELIVERY_STATE_SHIFT: u32 = 16;
 pub const VMAIL_DELIVERY_STATE_MASK: u32 = 0xFF << VMAIL_DELIVERY_STATE_SHIFT;
 pub const VMAIL_DELIVERY_LOCAL_PERSISTED: u32 = 1;
@@ -777,6 +778,20 @@ pub const VMAIL_DELIVERY_RETRY_WAIT: u32 = 6;
 pub const VMAIL_DELIVERY_FAILED: u32 = 7;
 pub const VMAIL_DELIVERY_EXPIRED: u32 = 8;
 pub const VMAIL_DELIVERY_CANCELLED: u32 = 9;
+/// DEPENDENTIA: remote confirmed at durability D2 (blk accept). Not D3/D4. Do not wipe outbox.
+pub const VMAIL_DELIVERY_REMOTE_SYNCED: u32 = 10;
+
+/// Explicit durability grades for `VmailDurableAck.durability_grade` (V-Mail protocol; not SYS ABI).
+pub const VMAIL_DURABILITY_UNSPECIFIED: u32 = 0;
+pub const VMAIL_DURABILITY_D0_MEMORY: u32 = 1;
+pub const VMAIL_DURABILITY_D1_FS_ACCEPT: u32 = 2;
+pub const VMAIL_DURABILITY_D2_BLK_ACCEPT: u32 = 3;
+pub const VMAIL_DURABILITY_D3_FLUSH_COMMIT: u32 = 4;
+pub const VMAIL_DURABILITY_D4_FAULT_RECOVERED: u32 = 5;
+/// What Native may honestly claim today without SYS_BLK_FLUSH (N0 audit).
+pub const VMAIL_NATIVE_CLAIMABLE_DURABILITY: u32 = VMAIL_DURABILITY_D2_BLK_ACCEPT;
+/// Outbox wipe / REMOTE_PERSISTED requires at least this grade (no silent D3 claim).
+pub const VMAIL_OUTBOX_CLEAR_MIN_DURABILITY: u32 = VMAIL_DURABILITY_D3_FLUSH_COMMIT;
 
 /// Read/seen is independent of delivery state (message flag; UI wiring deferred).
 pub const VMAIL_FLAG_READ: u32 = 1 << 5;
@@ -965,10 +980,11 @@ impl VmailPeerStats {
     }
 }
 
-/// Durable persistence receipt (CURSUS/FIDES). Bound to job + envelope digest.
+/// Durable persistence receipt (CURSUS/FIDES/DEPENDENTIA). Bound to job + envelope digest.
 /// Wire/IPC via SHM for `VMAIL_OP_PEER_PERSIST_ACK`.
 /// FIDES: `persist_tx_id` MUST be `vmail_persist_tx_id(...)` — never uptime.
-/// Optional `auth_mac` authenticates the receipt (proto v2); zeroed for legacy v1.
+/// DEPENDENTIA: `durability_grade` is mandatory for v2 — no silent D3. Grade binds into auth_mac.
+/// VMOK / VirtIO T_OUT alone must never be advertised as D3/D4.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct VmailDurableAck {
@@ -980,6 +996,8 @@ pub struct VmailDurableAck {
     pub content_digest: [u8; 32],
     pub sender: [u8; VMAIL_MAX_ID_LEN],
     pub recipient: [u8; VMAIL_MAX_ID_LEN],
+    /// Explicit durability grade (`VMAIL_DURABILITY_D*`). 0 = unspecified → reject for outbox clear.
+    pub durability_grade: u32,
     /// FIDES receipt MAC (`vmail_receipt_mac`); all-zero means unauthenticated (proto v1 only).
     pub auth_mac: [u8; 32],
 }
@@ -998,6 +1016,7 @@ impl VmailDurableAck {
             content_digest: [0; 32],
             sender: [0; VMAIL_MAX_ID_LEN],
             recipient: [0; VMAIL_MAX_ID_LEN],
+            durability_grade: VMAIL_DURABILITY_UNSPECIFIED,
             auth_mac: [0; 32],
         }
     }

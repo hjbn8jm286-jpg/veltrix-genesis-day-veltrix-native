@@ -971,6 +971,9 @@ impl VmailState {
             let recovered = if prior == VMAIL_DELIVERY_REMOTE_PERSISTED {
                 // Should not remain on disk; treat as stale and skip.
                 continue;
+            } else if prior == VMAIL_DELIVERY_REMOTE_SYNCED {
+                // D2 confirmed; retain until D3 — do not force retransmit on recovery.
+                VMAIL_DELIVERY_REMOTE_SYNCED
             } else if prior == VMAIL_DELIVERY_TRANSMITTING
                 || prior == VMAIL_DELIVERY_REMOTE_ACCEPTED
             {
@@ -2134,7 +2137,9 @@ impl VmailState {
                 || st == VMAIL_DELIVERY_EXPIRED
                 || st == VMAIL_DELIVERY_CANCELLED
                 || st == VMAIL_DELIVERY_REMOTE_PERSISTED
+                || st == VMAIL_DELIVERY_REMOTE_SYNCED
             {
+                // SYNCED = D2 confirmed; hold for D3 — do not retransmit.
                 continue;
             }
             let better = match pick {
@@ -2202,8 +2207,10 @@ impl VmailState {
         for i in 0..MAX_OUTBOX {
             if self.outbox[i].used && self.outbox[i].hdr.job_id == job_id {
                 let prev = vmail_delivery_state_get(self.outbox[i].hdr.flags);
-                if prev == VMAIL_DELIVERY_REMOTE_PERSISTED {
-                    return E_OK; // already done
+                if prev == VMAIL_DELIVERY_REMOTE_PERSISTED
+                    || prev == VMAIL_DELIVERY_REMOTE_SYNCED
+                {
+                    return E_OK; // D3 retired or D2 held — transport ACK must not regress
                 }
                 // Unique-job accept metric (MAXIMA): grace retransmit must not double-count.
                 // Prior logic counted every TRANSMITTING→ACCEPTED transition.
@@ -2228,8 +2235,8 @@ impl VmailState {
         E_NOTFOUND
     }
 
-    /// Validated durable remote persistence receipt. Only path that may delete the outbox job
-    /// after a successful peer delivery attempt.
+    /// Validated persistence receipt. Outbox wipe only when grade ≥ D3 (DEPENDENTIA gate).
+    /// D2 (blk accept) → REMOTE_SYNCED, retain job. Overclaim grade → E_PERM. No silent D3.
     fn handle_peer_persist_ack(
         &mut self,
         sender_pid: u32,
@@ -2299,6 +2306,12 @@ impl VmailState {
             }
             // FIDES/DURABILITAS: persist_tx must match store+envelope-bound identity (never uptime).
             if ack.proto_ver == VMAIL_DELIVERY_PROTO_V2 {
+                // DEPENDENTIA: grade required; cannot claim above Native claimable (no silent D3).
+                if ack.durability_grade == VMAIL_DURABILITY_UNSPECIFIED
+                    || ack.durability_grade > VMAIL_NATIVE_CLAIMABLE_DURABILITY
+                {
+                    return E_PERM;
+                }
                 let expect_tx = vmail_persist_tx_id(
                     VMAIL_DELIVERY_PROTO_V2,
                     ack.remote_msg_id,
@@ -2322,15 +2335,15 @@ impl VmailState {
                     &ack.content_digest,
                     &ack.sender,
                     &ack.recipient,
+                    ack.durability_grade,
                     &ack.auth_mac,
                 ) {
                     return E_PERM;
                 }
-            } else if ack.persist_tx_id == 0 {
-                // Legacy v1 may carry uptime; still reject clearly-empty tx ids.
-                return E_INVAL;
+            } else {
+                // v1 lacks explicit grade → cannot satisfy D3 outbox clear; safe reject wipe path.
+                return E_PERM;
             }
-            // Duplicate persist ack for same job: idempotent success without double-count.
             let prev = vmail_delivery_state_get(self.outbox[i].hdr.flags);
             if prev == VMAIL_DELIVERY_REMOTE_PERSISTED {
                 self.wipe_and_unlink_queue(i);
@@ -2338,21 +2351,37 @@ impl VmailState {
             }
             if self.outbox[i].remote_msg_id != 0 && ack.remote_msg_id != self.outbox[i].remote_msg_id
             {
-                // Receipt claims a different remote id than transport ACK — reject swap.
                 return E_PERM;
             }
             self.outbox[i].remote_msg_id = ack.remote_msg_id;
+
+            if ack.durability_grade >= VMAIL_OUTBOX_CLEAR_MIN_DURABILITY {
+                // D3+ path — unreachable until CONVERGENTIA flush; kept for future honesty.
+                self.outbox[i].hdr.flags = vmail_delivery_state_set(
+                    self.outbox[i].hdr.flags,
+                    VMAIL_DELIVERY_REMOTE_PERSISTED,
+                );
+                let _ = self.persist_outbox_slot(i);
+                self.wipe_and_unlink_queue(i);
+                self.peer_delivered = self.peer_delivered.saturating_add(1);
+                let _ = elen;
+                return E_OK;
+            }
+
+            // Explicit D2 (or below clear-min): REMOTE_SYNCED — retain outbox, stop retransmit.
+            if prev == VMAIL_DELIVERY_REMOTE_SYNCED {
+                return E_OK;
+            }
             self.outbox[i].hdr.flags = vmail_delivery_state_set(
                 self.outbox[i].hdr.flags,
-                VMAIL_DELIVERY_REMOTE_PERSISTED,
+                VMAIL_DELIVERY_REMOTE_SYNCED,
             );
+            // Hold indefinitely for D3 upgrade; do not schedule grace retransmit.
+            self.outbox[i].hdr.next_retry_ms = u64::MAX / 4;
             let _ = self.persist_outbox_slot(i);
-            self.wipe_and_unlink_queue(i);
-            self.peer_delivered = self.peer_delivered.saturating_add(1);
-            let _ = elen; // silence if unused in some builds
+            let _ = elen;
             return E_OK;
         }
-        // Unknown job_id: not found (cannot attest prior persist without a durable ack log).
         E_NOTFOUND
     }
 

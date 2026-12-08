@@ -277,10 +277,9 @@ fn send_outbound_once(
     if &rep[0..4] == b"VMOK" {
         let remote_id = u32::from_le_bytes([rep[4], rep[5], rep[6], rep[7]]);
         let bytes_tx = (8 + env_total) as u32;
-        // CURSUS: VMOK after receiver vfs_sync is evidence for persist ack construction,
-        // but PEER_QUEUE_ACK alone must only mark REMOTE_ACCEPTED.
+        // CURSUS: VMOK ≠ media durable. PEER_QUEUE_ACK → REMOTE_ACCEPTED only.
+        // VirtIO T_OUT / vfs_sync without SYS_BLK_FLUSH ≠ D3. DEPENDENTIA: explicit D2 grade.
         let _ = vmail_peer_queue_ack(vmail_ep, job_id, remote_id, bytes_tx);
-        // FIDES: persist_tx_id is content-bound, never uptime_ms().
         let mut dack = VmailDurableAck::empty();
         dack.proto_ver = VMAIL_DELIVERY_PROTO_V2;
         dack.job_id = job_id;
@@ -288,6 +287,7 @@ fn send_outbound_once(
         dack.content_digest = content_digest;
         dack.sender = sender;
         dack.recipient = recipient;
+        dack.durability_grade = VMAIL_NATIVE_CLAIMABLE_DURABILITY; // D2 only; never advertise D3
         dack.persist_tx_id = vmail_crypto::vmail_persist_tx_id(
             VMAIL_DELIVERY_PROTO_V2,
             remote_id,
@@ -308,6 +308,7 @@ fn send_outbound_once(
             &content_digest,
             &sender,
             &recipient,
+            dack.durability_grade,
         );
         let prc = vmail_peer_persist_ack(vmail_ep, &dack);
         if prc == E_OK {
