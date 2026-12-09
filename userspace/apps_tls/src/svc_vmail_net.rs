@@ -278,7 +278,7 @@ fn send_outbound_once(
         let remote_id = u32::from_le_bytes([rep[4], rep[5], rep[6], rep[7]]);
         let bytes_tx = (8 + env_total) as u32;
         // VMOK ≠ media durable. PEER_QUEUE_ACK → REMOTE_ACCEPTED only.
-        // Seal MAC via svc_vmail node secret (never content_digest). Grade ≤ claimable (D1).
+        // Seal MAC via svc_vmail node secret (never content_digest). Grade ≤ claimable (D3).
         let _ = vmail_peer_queue_ack(vmail_ep, job_id, remote_id, bytes_tx);
         let mut dack = VmailDurableAck::empty();
         dack.proto_ver = VMAIL_DELIVERY_PROTO_V2;
