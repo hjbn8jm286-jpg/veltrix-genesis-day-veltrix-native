@@ -555,6 +555,11 @@ impl VfsState {
         if blk_write(cap, 1, 1, &sb) < 0 {
             return Err(E_IO);
         }
+        // REQ-VOS-STORAGE-DURABILITY-001: after ordered metadata/data commit,
+        // require a device FLUSH so caches reach durable media (or fail loudly).
+        if blk_flush(cap) < 0 {
+            return Err(E_IO);
+        }
         Ok(())
     }
 

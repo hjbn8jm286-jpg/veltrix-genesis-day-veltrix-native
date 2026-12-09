@@ -67,6 +67,7 @@ const STATUS_FAILED: u32 = 128;
 
 // Feature bits
 const VIRTIO_BLK_F_RO: u32 = 1 << 5;
+const VIRTIO_BLK_F_FLUSH: u32 = 1 << 9;
 const VIRTIO_F_VERSION_1_HI: u32 = 1 << 0; // bit 32
 
 // Virtqueue descriptor flags
@@ -76,6 +77,7 @@ const VIRTQ_DESC_F_WRITE: u16 = 2;
 // VirtIO block request types & status
 const VIRTIO_BLK_T_IN: u32 = 0;
 const VIRTIO_BLK_T_OUT: u32 = 1;
+const VIRTIO_BLK_T_FLUSH: u32 = 4;
 const VIRTIO_BLK_S_OK: u8 = 0;
 const VIRTIO_BLK_S_IOERR: u8 = 1;
 const VIRTIO_BLK_S_UNSUPP: u8 = 2;
@@ -145,10 +147,13 @@ pub struct DeviceInfo {
     pub capacity_sectors: u64,
     pub sector_size: u32,
     pub read_only: bool,
+    /// True when `VIRTIO_BLK_F_FLUSH` was negotiated with the device.
+    pub flush_supported: bool,
 }
 
 pub static BLK_READ_OPS: AtomicU64 = AtomicU64::new(0);
 pub static BLK_WRITE_OPS: AtomicU64 = AtomicU64::new(0);
+pub static BLK_FLUSH_OPS: AtomicU64 = AtomicU64::new(0);
 pub static BLK_ERRORS: AtomicU64 = AtomicU64::new(0);
 pub static BLK_IRQS: AtomicU64 = AtomicU64::new(0);
 
@@ -159,6 +164,7 @@ struct VirtioBlkDev {
     version: u32,
     capacity_sectors: u64,
     read_only: bool,
+    flush_supported: bool,
     /// 2 contiguous 4 KiB pages: page 0 = desc + avail, page 1 = used (4K aligned for v1 & v2)
     vq_dma: usize,
     /// 9 contiguous 4 KiB pages: page 0 = hdr + status, pages 1..9 = 32 KiB bounce buffer
@@ -177,6 +183,7 @@ impl VirtioBlkDev {
             version: 0,
             capacity_sectors: 0,
             read_only: false,
+            flush_supported: false,
             vq_dma: 0,
             io_dma: 0,
             last_used_idx: 0,
@@ -272,13 +279,14 @@ impl VirtioBlkDev {
         dsb_sy();
         let dev_feat_lo = self.r32(REG_DEVICE_FEATURES);
         self.read_only = (dev_feat_lo & VIRTIO_BLK_F_RO) != 0;
+        self.flush_supported = (dev_feat_lo & VIRTIO_BLK_F_FLUSH) != 0;
 
         self.w32(REG_DEVICE_FEATURES_SEL, 1);
         dsb_sy();
         let dev_feat_hi = self.r32(REG_DEVICE_FEATURES);
 
-        // Accept VIRTIO_BLK_F_RO if present; negotiate VERSION_1 on v2 devices.
-        let drv_feat_lo = dev_feat_lo & VIRTIO_BLK_F_RO;
+        // Accept RO + FLUSH if offered; negotiate VERSION_1 on v2 devices.
+        let drv_feat_lo = dev_feat_lo & (VIRTIO_BLK_F_RO | VIRTIO_BLK_F_FLUSH);
         let drv_feat_hi = if version == 2 {
             dev_feat_hi & VIRTIO_F_VERSION_1_HI
         } else {
@@ -561,6 +569,140 @@ impl VirtioBlkDev {
             }
         }
     }
+
+    /// Issue `VIRTIO_BLK_T_FLUSH` (header + status only). Requires negotiated FLUSH.
+    fn do_flush(&mut self) -> Result<(), BlkError> {
+        if !self.present {
+            return Err(BlkError::NoDevice);
+        }
+        if !self.flush_supported {
+            BLK_ERRORS.fetch_add(1, Ordering::Relaxed);
+            return Err(BlkError::Unsupported);
+        }
+        veltrix_exception::preempt_disable();
+        let res = if self.acquire() {
+            let r = unsafe { self.do_flush_locked() };
+            self.release();
+            r
+        } else {
+            BLK_ERRORS.fetch_add(1, Ordering::Relaxed);
+            Err(BlkError::Busy)
+        };
+        veltrix_exception::preempt_enable();
+        res
+    }
+
+    unsafe fn do_flush_locked(&mut self) -> Result<(), BlkError> {
+        let used = self.used_ptr();
+        if self.last_used_idx != self.avail_idx {
+            let drain_start = veltrix_timer::ticks();
+            let mut drain_spins = 0u64;
+            loop {
+                dsb_sy();
+                let cur_used = read_volatile(&(*used).idx);
+                if cur_used == self.avail_idx {
+                    self.last_used_idx = cur_used;
+                    let isr = self.r32(REG_INTERRUPT_STATUS);
+                    if isr != 0 {
+                        self.w32(REG_INTERRUPT_ACK, isr);
+                    }
+                    break;
+                }
+                drain_spins += 1;
+                let timed_out = if drain_start > 0 {
+                    veltrix_timer::ticks().saturating_sub(drain_start) > 500
+                } else {
+                    drain_spins > 500_000_000
+                };
+                if timed_out {
+                    BLK_ERRORS.fetch_add(1, Ordering::Relaxed);
+                    return Err(BlkError::Timeout);
+                }
+                core::hint::spin_loop();
+            }
+        }
+
+        let hdr = VirtioBlkReqHdr {
+            req_type: VIRTIO_BLK_T_FLUSH,
+            reserved: 0,
+            sector: 0,
+        };
+        write_volatile(self.hdr_ptr(), hdr);
+        write_volatile(self.status_ptr(), 0xFF);
+
+        // Spec: FLUSH uses header (device-read) + status (device-write); no data descriptor.
+        let desc = self.desc_ptr();
+        write_volatile(
+            desc.add(0),
+            VirtqDesc {
+                addr: self.hdr_ptr() as u64,
+                len: core::mem::size_of::<VirtioBlkReqHdr>() as u32,
+                flags: VIRTQ_DESC_F_NEXT,
+                next: 1,
+            },
+        );
+        write_volatile(
+            desc.add(1),
+            VirtqDesc {
+                addr: self.status_ptr() as u64,
+                len: 1,
+                flags: VIRTQ_DESC_F_WRITE,
+                next: 0,
+            },
+        );
+
+        let avail = self.avail_ptr();
+        let ring_slot = (self.avail_idx as usize) % QUEUE_SIZE;
+        write_volatile(&mut (*avail).ring[ring_slot], 0);
+        dsb_sy();
+        self.avail_idx = self.avail_idx.wrapping_add(1);
+        write_volatile(&mut (*avail).idx, self.avail_idx);
+        dsb_sy();
+        self.w32(REG_QUEUE_NOTIFY, 0);
+        dsb_sy();
+
+        let start_tick = veltrix_timer::ticks();
+        let mut spins = 0u64;
+        loop {
+            dsb_sy();
+            let cur_used = read_volatile(&(*used).idx);
+            if cur_used == self.avail_idx {
+                self.last_used_idx = cur_used;
+                break;
+            }
+            spins += 1;
+            let timed_out = if start_tick > 0 {
+                veltrix_timer::ticks().saturating_sub(start_tick) > 500
+            } else {
+                spins > 500_000_000
+            };
+            if timed_out {
+                BLK_ERRORS.fetch_add(1, Ordering::Relaxed);
+                return Err(BlkError::Timeout);
+            }
+            core::hint::spin_loop();
+        }
+
+        let isr = self.r32(REG_INTERRUPT_STATUS);
+        if isr != 0 {
+            self.w32(REG_INTERRUPT_ACK, isr);
+        }
+        dsb_sy();
+        match read_volatile(self.status_ptr()) {
+            VIRTIO_BLK_S_OK => {
+                BLK_FLUSH_OPS.fetch_add(1, Ordering::Relaxed);
+                Ok(())
+            }
+            VIRTIO_BLK_S_UNSUPP => {
+                BLK_ERRORS.fetch_add(1, Ordering::Relaxed);
+                Err(BlkError::Unsupported)
+            }
+            _ => {
+                BLK_ERRORS.fetch_add(1, Ordering::Relaxed);
+                Err(BlkError::IoError)
+            }
+        }
+    }
 }
 
 struct VirtioBlkManager {
@@ -648,6 +790,8 @@ pub fn init() -> usize {
                 print_u64(d.capacity_sectors);
                 veltrix_uart::print(" ro=");
                 print_u64(d.read_only as u64);
+                veltrix_uart::print(" flush=");
+                print_u64(d.flush_supported as u64);
                 veltrix_uart::print("\r\n");
                 initialized += 1;
             }
@@ -713,6 +857,7 @@ pub fn device_info(dev_id: usize) -> Option<DeviceInfo> {
             capacity_sectors: d.capacity_sectors,
             sector_size: SECTOR_SIZE as u32,
             read_only: d.read_only,
+            flush_supported: d.flush_supported,
         })
     }
 }
@@ -739,6 +884,17 @@ pub fn write_sectors(dev_id: usize, lba: u64, buf: &[u8]) -> Result<usize, BlkEr
             return Err(BlkError::NoDevice);
         }
         mgr.devs[dev_id].do_io(true, lba, slice)
+    }
+}
+
+/// Durable media barrier: issue VirtIO `FLUSH` when negotiated; else `Unsupported`.
+pub fn flush_device(dev_id: usize) -> Result<(), BlkError> {
+    unsafe {
+        let mgr = &mut *addr_of_mut!(MGR);
+        if dev_id >= mgr.count || !mgr.devs[dev_id].present {
+            return Err(BlkError::NoDevice);
+        }
+        mgr.devs[dev_id].do_flush()
     }
 }
 

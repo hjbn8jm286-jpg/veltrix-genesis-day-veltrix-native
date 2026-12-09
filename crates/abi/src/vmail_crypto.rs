@@ -1297,7 +1297,7 @@ mod tests {
         recipient[..3].copy_from_slice(b"bob");
         let node_secret = sha256(b"node-receipt-secret-test");
         let rkey = derive_receipt_mac_key(&node_secret);
-        let grade = crate::VMAIL_DURABILITY_D1_FS_ACCEPT;
+        let grade = crate::VMAIL_DURABILITY_D3_FLUSH_COMMIT;
         let mac = vmail_receipt_mac(&rkey, 2, 1, 9, a, &dig, &sender, &recipient, grade);
         assert!(vmail_receipt_mac_verify(
             &rkey, 2, 1, 9, a, &dig, &sender, &recipient, grade, &mac
@@ -1315,7 +1315,7 @@ mod tests {
             &dig,
             &sender,
             &recipient,
-            crate::VMAIL_DURABILITY_D3_FLUSH_COMMIT,
+            crate::VMAIL_DURABILITY_D4_FAULT_RECOVERED,
             &mac
         ));
         // Digest must not work as the MAC key material.

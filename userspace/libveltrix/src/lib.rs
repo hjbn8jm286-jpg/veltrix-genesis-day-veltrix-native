@@ -315,6 +315,11 @@ pub fn blk_write(blk_cap: u32, lba: u64, count: usize, buf: &[u8]) -> i64 {
     )
 }
 
+/// Issue a durable media flush on `blk_cap` (VirtIO FLUSH when negotiated).
+pub fn blk_flush(blk_cap: u32) -> i64 {
+    syscall1(SYS_BLK_FLUSH, blk_cap as u64)
+}
+
 // ---- Foundation 0.0.5 Process & Telemetry wrappers ----
 
 pub fn proc_spawn_shm(

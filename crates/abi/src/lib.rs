@@ -34,6 +34,8 @@ pub const SYS_SHM_INFO: u64 = 35;
 pub const SYS_BLK_INFO: u64 = 40;
 pub const SYS_BLK_READ: u64 = 41;
 pub const SYS_BLK_WRITE: u64 = 42;
+/// Durable commit barrier on a block capability (`VIRTIO_BLK_T_FLUSH` when negotiated).
+pub const SYS_BLK_FLUSH: u64 = 43;
 
 // ---- Foundation 0.0.5 Process / Loader / Telemetry syscalls ----
 pub const SYS_PROC_SPAWN_SHM: u64 = 48;
@@ -790,9 +792,10 @@ pub const VMAIL_DURABILITY_D1_FS_ACCEPT: u32 = 2;
 pub const VMAIL_DURABILITY_D2_BLK_ACCEPT: u32 = 3;
 pub const VMAIL_DURABILITY_D3_FLUSH_COMMIT: u32 = 4;
 pub const VMAIL_DURABILITY_D4_FAULT_RECOVERED: u32 = 5;
-/// Honest Native claim today: vfs_write+vfs_sync only (no SYS_BLK_FLUSH / VirtIO FLUSH).
-pub const VMAIL_NATIVE_CLAIMABLE_DURABILITY: u32 = VMAIL_DURABILITY_D1_FS_ACCEPT;
-/// Outbox wipe / REMOTE_PERSISTED requires at least this grade (no silent D3 claim).
+/// After REQ-VOS-STORAGE-DURABILITY-001: vfs_sync → ordered metadata + `blk_flush`.
+/// D3 = device FLUSH returned OK — **not** D4 guest power-loss proof.
+pub const VMAIL_NATIVE_CLAIMABLE_DURABILITY: u32 = VMAIL_DURABILITY_D3_FLUSH_COMMIT;
+/// Outbox wipe / REMOTE_PERSISTED requires at least this grade (no silent overclaim).
 pub const VMAIL_OUTBOX_CLEAR_MIN_DURABILITY: u32 = VMAIL_DURABILITY_D3_FLUSH_COMMIT;
 /// Success return from PEER_PERSIST_ACK when job retained at REMOTE_SYNCED (not wiped).
 pub const VMAIL_RC_REMOTE_SYNCED: i64 = 1;

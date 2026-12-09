@@ -314,12 +314,12 @@ try:
 
         # 1) Real TLS 1.3 A -> B mail delivery
         check('Boot 1: A queues TLS mail to B', send_tls_mail(A, 'vm2_bob', '10.9.0.2:7525', 'vos-peer.local', 'AlphaTlsSubject', 'VMAIL_TLS13_A2B_BODY_771', SHARED_K))
-        # DEPENDENTIA: sub-D3 path logs TX_TLS synced; outbox retained (pending>=1 delivered=0).
-        check('Boot 1: VM-A TX_TLS synced & VM-B RX_TLS ok', A.wait_any('[svc:vmail-net] TX_TLS synced', 25) and B.wait_any('[svc:vmail-net] RX_TLS ok', 25))
+        # N1 FLUSH path: D3 grade may wipe outbox → TX_TLS persist + pending=0 delivered=1.
+        check('Boot 1: VM-A TX_TLS persist & VM-B RX_TLS ok', A.wait_any('[svc:vmail-net] TX_TLS persist', 25) and B.wait_any('[svc:vmail-net] RX_TLS ok', 25))
         A.send('vmail outbox\n')
         a_ob = A.read_line_after('vmail: outbox ', 15)
         A.expect('veltrix> ', 10)
-        check('Boot 1: VM-A outbox pending=1 delivered=0 (SYNCED hold)', 'pending=1' in a_ob and 'delivered=0' in a_ob)
+        check('Boot 1: VM-A outbox pending=0 delivered=1', 'pending=0 delivered=1' in a_ob)
 
         B.send('vmail list\n')
         check('Boot 1: VM-B inbox shows vm1_alice', B.expect('vm1_alice', 15)); B.expect('veltrix> ', 10)
@@ -329,7 +329,7 @@ try:
 
         # 2) Real TLS 1.3 B -> A reply
         check('Boot 1: B queues TLS reply to A', send_tls_mail(B, 'vm1_alice', '10.9.0.1:7525', 'vos-peer.local', 'ReplyTlsSubject', 'VMAIL_TLS13_B2A_REPLY_882', SHARED_K))
-        check('Boot 1: VM-B TX_TLS synced & VM-A RX_TLS ok', B.wait_any('[svc:vmail-net] TX_TLS synced', 25) and A.wait_any('[svc:vmail-net] RX_TLS ok', 25))
+        check('Boot 1: VM-B TX_TLS persist & VM-A RX_TLS ok', B.wait_any('[svc:vmail-net] TX_TLS persist', 25) and A.wait_any('[svc:vmail-net] RX_TLS ok', 25))
         A.send('vmail list\n'); check('Boot 1: VM-A inbox shows vm2_bob', A.expect('vm2_bob', 15)); A.expect('veltrix> ', 10)
         A.send('vmail read last\n'); A.expect('passphrase:', 15); A.send(SHARED_K + '\n')
         check('Boot 1: VM-A decrypts B reply', A.expect('VMAIL_TLS13_B2A_REPLY_882', 20)); A.expect('veltrix> ', 10)
@@ -425,13 +425,13 @@ try:
         # Reconnect the physical/L2 link -> VM-A must automatically retry and deliver over TLS 1.3!
         with r2.lock:
             r2.link_up = True
-        check('Recovery: VM-A auto-delivers over TLS 1.3 after reconnect', A2.wait_any('[svc:vmail-net] TX_TLS synced', 30) and B2.wait_any('[svc:vmail-net] RX_TLS ok', 30))
+        check('Recovery: VM-A auto-delivers over TLS 1.3 after reconnect', A2.wait_any('[svc:vmail-net] TX_TLS persist', 30) and B2.wait_any('[svc:vmail-net] RX_TLS ok', 30))
 
         A2.send('vmail outbox\n')
         ob_rec = A2.read_line_after('vmail: outbox ', 15)
         dn_a2 = A2.read_line_after('vmail-net: ', 10)
         A2.expect('veltrix> ', 10)
-        check('Recovery: VM-A outbox SYNCED hold (pending=1 delivered=0)', 'pending=1' in ob_rec and 'delivered=0' in ob_rec)
+        check('Recovery: VM-A outbox drained (pending=0 delivered=1)', 'pending=0 delivered=1' in ob_rec)
         check('Recovery: VM-A svc_vmail_net heap_live=0', 'heap_live=0' in dn_a2)
 
         B2.send('vmail outbox\n')
