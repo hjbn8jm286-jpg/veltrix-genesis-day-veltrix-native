@@ -1725,7 +1725,54 @@ pub fn vmail_peer_queue_ack(
     if rc < 0 { rc } else { rep.tag as i64 }
 }
 
-/// Submit a validated durable persistence receipt. Retires the outbox job on success.
+/// Ask svc_vmail to compute `auth_mac` with the node receipt secret (reply carries 32B tag).
+pub fn vmail_peer_seal_receipt(vmail_ep: u32, ack: &mut VmailDurableAck) -> i64 {
+    let shm = shm_create(VmailDurableAck::SIZE);
+    if shm < 0 {
+        return shm;
+    }
+    let shm_cap = shm as u32;
+    let va = shm_map(shm_cap, 0, SHM_MAP_READ | SHM_MAP_WRITE);
+    if va < 0 {
+        let _ = cap_close(shm_cap);
+        return va;
+    }
+    unsafe {
+        core::ptr::copy_nonoverlapping(
+            (ack as *const VmailDurableAck) as *const u8,
+            va as *mut u8,
+            VmailDurableAck::SIZE,
+        );
+    }
+    let _ = shm_unmap(va as usize);
+    let ro = cap_derive(shm_cap, RIGHT_SHM_READ | RIGHT_GRANT);
+    let _ = cap_close(shm_cap);
+    if ro < 0 {
+        return ro;
+    }
+    let mut req = IpcMsg::empty();
+    req.tag = VMAIL_OP_PEER_SEAL_RECEIPT;
+    req.cap = ro as u32;
+    req.len = 4;
+    req.data[0..4].copy_from_slice(&(VmailDurableAck::SIZE as u32).to_le_bytes());
+    let mut rep = IpcMsg::empty();
+    let rc = ipc_call(vmail_ep, &req, &mut rep);
+    let _ = cap_close(ro as u32);
+    if rc < 0 {
+        return rc;
+    }
+    if (rep.tag as i64) != E_OK {
+        return rep.tag as i64;
+    }
+    if (rep.len as usize) < 32 {
+        return E_IO;
+    }
+    ack.auth_mac.copy_from_slice(&rep.data[..32]);
+    E_OK
+}
+
+/// Submit a sealed persistence receipt.
+/// Returns `E_OK` only when outbox wiped (D3+). `VMAIL_RC_REMOTE_SYNCED` = held at SYNCED.
 pub fn vmail_peer_persist_ack(vmail_ep: u32, ack: &VmailDurableAck) -> i64 {
     let shm = shm_create(VmailDurableAck::SIZE);
     if shm < 0 {

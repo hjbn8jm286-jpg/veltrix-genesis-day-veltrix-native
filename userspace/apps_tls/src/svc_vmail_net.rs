@@ -277,8 +277,8 @@ fn send_outbound_once(
     if &rep[0..4] == b"VMOK" {
         let remote_id = u32::from_le_bytes([rep[4], rep[5], rep[6], rep[7]]);
         let bytes_tx = (8 + env_total) as u32;
-        // CURSUS: VMOK ≠ media durable. PEER_QUEUE_ACK → REMOTE_ACCEPTED only.
-        // VirtIO T_OUT / vfs_sync without SYS_BLK_FLUSH ≠ D3. DEPENDENTIA: explicit D2 grade.
+        // VMOK ≠ media durable. PEER_QUEUE_ACK → REMOTE_ACCEPTED only.
+        // Seal MAC via svc_vmail node secret (never content_digest). Grade ≤ claimable (D1).
         let _ = vmail_peer_queue_ack(vmail_ep, job_id, remote_id, bytes_tx);
         let mut dack = VmailDurableAck::empty();
         dack.proto_ver = VMAIL_DELIVERY_PROTO_V2;
@@ -287,7 +287,7 @@ fn send_outbound_once(
         dack.content_digest = content_digest;
         dack.sender = sender;
         dack.recipient = recipient;
-        dack.durability_grade = VMAIL_NATIVE_CLAIMABLE_DURABILITY; // D2 only; never advertise D3
+        dack.durability_grade = VMAIL_NATIVE_CLAIMABLE_DURABILITY;
         dack.persist_tx_id = vmail_crypto::vmail_persist_tx_id(
             VMAIL_DELIVERY_PROTO_V2,
             remote_id,
@@ -298,18 +298,15 @@ fn send_outbound_once(
             id_slice(&recipient),
             0, // domain_id: FOEDUS when bound; 0 = local mailbox scope
         );
-        let rkey = vmail_crypto::derive_receipt_mac_key(&content_digest);
-        dack.auth_mac = vmail_crypto::vmail_receipt_mac(
-            &rkey,
-            VMAIL_DELIVERY_PROTO_V2,
-            job_id,
-            remote_id,
-            dack.persist_tx_id,
-            &content_digest,
-            &sender,
-            &recipient,
-            dack.durability_grade,
-        );
+        let seal_rc = vmail_peer_seal_receipt(vmail_ep, &mut dack);
+        if seal_rc != E_OK {
+            print("[svc:vmail-net] TX_TLS seal-fail job=");
+            print_u64(job_id as u64);
+            print(" rc=");
+            print_i64(seal_rc);
+            print("\n");
+            return true;
+        }
         let prc = vmail_peer_persist_ack(vmail_ep, &dack);
         if prc == E_OK {
             *tx_ok = tx_ok.saturating_add(1);
@@ -318,8 +315,14 @@ fn send_outbound_once(
             print(" rid=");
             print_u64(remote_id as u64);
             print("\n");
+        } else if prc == VMAIL_RC_REMOTE_SYNCED {
+            *tx_ok = tx_ok.saturating_add(1);
+            print("[svc:vmail-net] TX_TLS synced job=");
+            print_u64(job_id as u64);
+            print(" rid=");
+            print_u64(remote_id as u64);
+            print("\n");
         } else {
-            // Keep durable queue; grace/retry will retransmit. Do not claim persisted.
             print("[svc:vmail-net] TX_TLS accept-no-persist job=");
             print_u64(job_id as u64);
             print(" rc=");

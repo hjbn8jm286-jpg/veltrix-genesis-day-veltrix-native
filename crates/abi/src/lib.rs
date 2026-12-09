@@ -698,6 +698,8 @@ pub const VMAIL_OP_PEER_PERSIST_ACK: u64 = 30; // [len:u32] + SHM(R: VmailDurabl
 pub const VMAIL_OP_PEER_DELIVERY_STAT: u64 = 31; // [] -> VmailDeliveryStats
 /// Owner cancel of a queued/retry job (session required).
 pub const VMAIL_OP_PEER_CANCEL: u64 = 32; // [job_id:u32]
+/// Seal receipt MAC with node secret into SHM(RW: VmailDurableAck). svc_vmail_net ONLY.
+pub const VMAIL_OP_PEER_SEAL_RECEIPT: u64 = 35; // [len:u32] + SHM(RW: VmailDurableAck)
 /// CIVITAS U1: mark message read/unread. data=[msg_id:u32, read_flag:u32] (1=read, 0=unread)
 pub const VMAIL_OP_MARK_READ: u64 = 33;
 /// CIVITAS U1: set conversation id. data=[msg_id:u32, conversation_id:u32]
@@ -788,10 +790,12 @@ pub const VMAIL_DURABILITY_D1_FS_ACCEPT: u32 = 2;
 pub const VMAIL_DURABILITY_D2_BLK_ACCEPT: u32 = 3;
 pub const VMAIL_DURABILITY_D3_FLUSH_COMMIT: u32 = 4;
 pub const VMAIL_DURABILITY_D4_FAULT_RECOVERED: u32 = 5;
-/// What Native may honestly claim today without SYS_BLK_FLUSH (N0 audit).
-pub const VMAIL_NATIVE_CLAIMABLE_DURABILITY: u32 = VMAIL_DURABILITY_D2_BLK_ACCEPT;
+/// Honest Native claim today: vfs_write+vfs_sync only (no SYS_BLK_FLUSH / VirtIO FLUSH).
+pub const VMAIL_NATIVE_CLAIMABLE_DURABILITY: u32 = VMAIL_DURABILITY_D1_FS_ACCEPT;
 /// Outbox wipe / REMOTE_PERSISTED requires at least this grade (no silent D3 claim).
 pub const VMAIL_OUTBOX_CLEAR_MIN_DURABILITY: u32 = VMAIL_DURABILITY_D3_FLUSH_COMMIT;
+/// Success return from PEER_PERSIST_ACK when job retained at REMOTE_SYNCED (not wiped).
+pub const VMAIL_RC_REMOTE_SYNCED: i64 = 1;
 
 /// Read/seen is independent of delivery state (message flag; UI wiring deferred).
 pub const VMAIL_FLAG_READ: u32 = 1 << 5;

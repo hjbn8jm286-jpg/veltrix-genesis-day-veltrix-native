@@ -13,8 +13,8 @@ use core::ptr::addr_of_mut;
 use libveltrix::vmail_crypto::{
     auth_backoff_ms, compute_envelope_crc32, ct_eq_32, derive_auth_verifier, derive_receipt_mac_key,
     id_slice, msg_id_from_filename, next_free_msg_id, queue_id_from_filename, sha256,
-    valid_mailbox_id, valid_sni, vmail_persist_tx_id, vmail_receipt_mac_verify, VMAIL_MAX_MSG_ID,
-    VMAIL_MAX_PER_SENDER, VMAIL_MAX_REG_PER_PID,
+    valid_mailbox_id, valid_sni, vmail_persist_tx_id, vmail_receipt_mac, vmail_receipt_mac_verify,
+    VMAIL_MAX_MSG_ID, VMAIL_MAX_PER_SENDER, VMAIL_MAX_REG_PER_PID,
 };
 use libveltrix::*;
 use libveltrix::vmail_crypto::{is_draft, mailbox_can_read};
@@ -33,6 +33,7 @@ const QUEUE_FILE_HDR: usize = 12;
 
 const CONTACTS_PATH: &str = "/data/vmail/contacts.bin";
 const DEVICES_PATH: &str = "/data/vmail/devices.bin";
+const RECEIPT_MAC_KEY_PATH: &str = "/data/vmail/receipt_mac.key";
 
 const BOXES_PATH: &str = "/data/vmail/boxes.bin";
 const BOXES_MAGIC: [u8; 4] = *b"VMBX";
@@ -254,6 +255,11 @@ struct VmailState {
     peer_tx_bytes: u32,
     peer_rx_bytes: u32,
     peer_tls_rejects: u32,
+    /// Count of jobs held at REMOTE_SYNCED (explicit sub-D3 receipt; outbox retained).
+    peer_synced: u32,
+    /// Node receipt MAC secret (never a public digest). Loaded/created at boot.
+    receipt_mac_key: [u8; 32],
+    receipt_mac_ready: bool,
     // ---- svc_log (Awakening syslog) integration; best-effort, metadata only ----
     log_ep: u32,
     log_next_lookup_ms: u64,
@@ -336,6 +342,9 @@ static mut STATE: VmailState = VmailState {
     devices: [DeviceRec::empty(); MAX_DEVICES],
     aurum_isolation_denies: 0,
     peer_delivered: 0,
+    peer_synced: 0,
+    receipt_mac_key: [0; 32],
+    receipt_mac_ready: false,
     peer_remote_accepted: 0,
     peer_failed_perm: 0,
     peer_expired: 0,
@@ -2120,7 +2129,8 @@ impl VmailState {
         for i in 0..MAX_OUTBOX {
             if self.outbox[i].used && self.outbox_job_expired(i, now) {
                 let st = vmail_delivery_state_get(self.outbox[i].hdr.flags);
-                if st != VMAIL_DELIVERY_REMOTE_PERSISTED {
+                // D2/D1 held (REMOTE_SYNCED) must not TTL into failed_perm — await D3/CONVERGENTIA.
+                if st != VMAIL_DELIVERY_REMOTE_PERSISTED && st != VMAIL_DELIVERY_REMOTE_SYNCED {
                     self.isolate_outbox_job(i, VMAIL_DELIVERY_EXPIRED);
                 }
             }
@@ -2235,8 +2245,111 @@ impl VmailState {
         E_NOTFOUND
     }
 
+    fn ensure_receipt_mac_key(&mut self) -> bool {
+        if self.receipt_mac_ready {
+            return true;
+        }
+        if !self.storage_ok {
+            return false;
+        }
+        let mut buf = [0u8; 32];
+        if let Ok(n) = self.vfs_read_file_to_buf(RECEIPT_MAC_KEY_PATH, &mut buf) {
+            if n == 32 {
+                self.receipt_mac_key = buf;
+                self.receipt_mac_ready = true;
+                return true;
+            }
+        }
+        if getrandom(&mut buf) < 32 {
+            return false;
+        }
+        if self.vfs_write_file_from_buf(RECEIPT_MAC_KEY_PATH, &buf).is_err() {
+            return false;
+        }
+        self.receipt_mac_key = buf;
+        self.receipt_mac_ready = true;
+        true
+    }
+
+    fn receipt_mac_key_derived(&self) -> [u8; 32] {
+        derive_receipt_mac_key(&self.receipt_mac_key)
+    }
+
+    /// Compute receipt MAC with node secret; caller receives 32B tag via IPC reply data.
+    fn handle_peer_seal_receipt(
+        &mut self,
+        sender_pid: u32,
+        shm_cap: u32,
+        len: u32,
+        out: &mut IpcMsg,
+    ) -> i64 {
+        if !is_vmail_net_pid(sender_pid) {
+            if shm_cap != CAP_NONE {
+                let _ = cap_close(shm_cap);
+            }
+            return E_PERM;
+        }
+        if !self.ensure_receipt_mac_key() {
+            if shm_cap != CAP_NONE {
+                let _ = cap_close(shm_cap);
+            }
+            return E_IO;
+        }
+        if shm_cap == CAP_NONE || (len as usize) < VmailDurableAck::SIZE {
+            if shm_cap != CAP_NONE {
+                let _ = cap_close(shm_cap);
+            }
+            return E_INVAL;
+        }
+        let mut sinfo = ShmInfo::empty();
+        if shm_info(shm_cap, &mut sinfo) != E_OK
+            || (sinfo.size_bytes as usize) < VmailDurableAck::SIZE
+        {
+            let _ = cap_close(shm_cap);
+            return E_BADCAP;
+        }
+        let va = shm_map(shm_cap, 0, SHM_MAP_READ);
+        if va < 0 {
+            let _ = cap_close(shm_cap);
+            return va;
+        }
+        let mut ack = VmailDurableAck::empty();
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                va as *const u8,
+                (&mut ack as *mut VmailDurableAck) as *mut u8,
+                VmailDurableAck::SIZE,
+            );
+        }
+        let _ = shm_unmap(va as usize);
+        let _ = cap_close(shm_cap);
+        if ack.magic != VmailDurableAck::MAGIC || ack.proto_ver != VMAIL_DELIVERY_PROTO_V2 {
+            return E_INVAL;
+        }
+        if ack.durability_grade == VMAIL_DURABILITY_UNSPECIFIED
+            || ack.durability_grade > VMAIL_NATIVE_CLAIMABLE_DURABILITY
+        {
+            return E_PERM;
+        }
+        let rkey = self.receipt_mac_key_derived();
+        let tag = vmail_receipt_mac(
+            &rkey,
+            ack.proto_ver,
+            ack.job_id,
+            ack.remote_msg_id,
+            ack.persist_tx_id,
+            &ack.content_digest,
+            &ack.sender,
+            &ack.recipient,
+            ack.durability_grade,
+        );
+        out.data[..32].copy_from_slice(&tag);
+        out.len = 32;
+        E_OK
+    }
+
     /// Validated persistence receipt. Outbox wipe only when grade ≥ D3 (DEPENDENTIA gate).
-    /// D2 (blk accept) → REMOTE_SYNCED, retain job. Overclaim grade → E_PERM. No silent D3.
+    /// Sub-D3 → REMOTE_SYNCED + VMAIL_RC_REMOTE_SYNCED, retain job. No silent D3.
     fn handle_peer_persist_ack(
         &mut self,
         sender_pid: u32,
@@ -2306,6 +2419,9 @@ impl VmailState {
             }
             // FIDES/DURABILITAS: persist_tx must match store+envelope-bound identity (never uptime).
             if ack.proto_ver == VMAIL_DELIVERY_PROTO_V2 {
+                if !self.ensure_receipt_mac_key() {
+                    return E_IO;
+                }
                 // DEPENDENTIA: grade required; cannot claim above Native claimable (no silent D3).
                 if ack.durability_grade == VMAIL_DURABILITY_UNSPECIFIED
                     || ack.durability_grade > VMAIL_NATIVE_CLAIMABLE_DURABILITY
@@ -2325,7 +2441,7 @@ impl VmailState {
                 if ack.persist_tx_id == 0 || ack.persist_tx_id != expect_tx {
                     return E_PERM;
                 }
-                let rkey = derive_receipt_mac_key(&ack.content_digest);
+                let rkey = self.receipt_mac_key_derived();
                 if !vmail_receipt_mac_verify(
                     &rkey,
                     ack.proto_ver,
@@ -2368,10 +2484,11 @@ impl VmailState {
                 return E_OK;
             }
 
-            // Explicit D2 (or below clear-min): REMOTE_SYNCED — retain outbox, stop retransmit.
+            // Explicit sub-D3: REMOTE_SYNCED — retain outbox, stop retransmit.
             if prev == VMAIL_DELIVERY_REMOTE_SYNCED {
-                return E_OK;
+                return VMAIL_RC_REMOTE_SYNCED;
             }
+            self.peer_synced = self.peer_synced.saturating_add(1);
             self.outbox[i].hdr.flags = vmail_delivery_state_set(
                 self.outbox[i].hdr.flags,
                 VMAIL_DELIVERY_REMOTE_SYNCED,
@@ -2380,7 +2497,7 @@ impl VmailState {
             self.outbox[i].hdr.next_retry_ms = u64::MAX / 4;
             let _ = self.persist_outbox_slot(i);
             let _ = elen;
-            return E_OK;
+            return VMAIL_RC_REMOTE_SYNCED;
         }
         E_NOTFOUND
     }
@@ -2397,6 +2514,10 @@ impl VmailState {
                 }
                 VMAIL_DELIVERY_TRANSMITTING => st.transmitting = st.transmitting.saturating_add(1),
                 VMAIL_DELIVERY_REMOTE_ACCEPTED => {
+                    st.remote_accepted = st.remote_accepted.saturating_add(1)
+                }
+                VMAIL_DELIVERY_REMOTE_SYNCED => {
+                    // Held for D3 — visible as accepted-not-retired for ops.
                     st.remote_accepted = st.remote_accepted.saturating_add(1)
                 }
                 VMAIL_DELIVERY_RETRY_WAIT => st.retry_wait = st.retry_wait.saturating_add(1),
@@ -2696,6 +2817,9 @@ pub extern "C" fn _start() -> ! {
         st.load_contacts_devices();
         st.scan_messages();
         st.scan_outbox();
+        if !st.ensure_receipt_mac_key() {
+            print("[svc:vmail] WARN: receipt_mac key unavailable\n");
+        }
     }
 
     print("[svc:vmail] online pid=");
@@ -2910,12 +3034,20 @@ pub extern "C" fn _start() -> ! {
                     st.vlog(LOG_LEVEL_INFO, &l);
                 }
             }
+            VMAIL_OP_PEER_SEAL_RECEIPT => {
+                let len = rd_u32(&req.data, 0);
+                let rc = st.handle_peer_seal_receipt(req.sender_pid, req.cap, len, &mut rep);
+                rep.tag = rc as u64;
+            }
             VMAIL_OP_PEER_PERSIST_ACK => {
                 let len = rd_u32(&req.data, 0);
                 let rc = st.handle_peer_persist_ack(req.sender_pid, req.cap, len);
                 rep.tag = rc as u64;
                 if rc == E_OK {
                     let l = Line::new("vmail: tx_persist ok");
+                    st.vlog(LOG_LEVEL_INFO, &l);
+                } else if rc == VMAIL_RC_REMOTE_SYNCED {
+                    let l = Line::new("vmail: tx_synced hold");
                     st.vlog(LOG_LEVEL_INFO, &l);
                 } else {
                     let mut l = Line::new("vmail: tx_persist deny rc=");

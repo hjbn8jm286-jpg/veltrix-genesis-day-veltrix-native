@@ -336,8 +336,9 @@ pub fn vmail_persist_tx_id(
     ])
 }
 
-/// Domain-separated receipt MAC key (FIDES). Key material must be mailbox/node secret —
-/// never reuse raw seal_key bytes without this label.
+/// Domain-separated receipt MAC key (FIDES/DEPENDENTIA).
+/// `node_or_mailbox_secret` MUST be a confidential node/mailbox secret — **never** a
+/// public content digest or other attacker-known value.
 pub fn derive_receipt_mac_key(node_or_mailbox_secret: &[u8; 32]) -> [u8; 32] {
     let mut h = Sha256::new();
     h.update(b"VMAIL_RECEIPT_MAC_V1\0");
@@ -1290,12 +1291,13 @@ mod tests {
         let nonce2 = [8u8; 16];
         let d = vmail_persist_tx_id(2, 9, 42, &nonce2, &dig, b"alice", b"bob", 0);
         assert_ne!(a, d);
-        let rkey = derive_receipt_mac_key(&dig);
         let mut sender = [0u8; VMAIL_MAX_ID_LEN];
         let mut recipient = [0u8; VMAIL_MAX_ID_LEN];
         sender[..5].copy_from_slice(b"alice");
         recipient[..3].copy_from_slice(b"bob");
-        let grade = crate::VMAIL_DURABILITY_D2_BLK_ACCEPT;
+        let node_secret = sha256(b"node-receipt-secret-test");
+        let rkey = derive_receipt_mac_key(&node_secret);
+        let grade = crate::VMAIL_DURABILITY_D1_FS_ACCEPT;
         let mac = vmail_receipt_mac(&rkey, 2, 1, 9, a, &dig, &sender, &recipient, grade);
         assert!(vmail_receipt_mac_verify(
             &rkey, 2, 1, 9, a, &dig, &sender, &recipient, grade, &mac
@@ -1315,6 +1317,11 @@ mod tests {
             &recipient,
             crate::VMAIL_DURABILITY_D3_FLUSH_COMMIT,
             &mac
+        ));
+        // Digest must not work as the MAC key material.
+        let bad_key = derive_receipt_mac_key(&dig);
+        assert!(!vmail_receipt_mac_verify(
+            &bad_key, 2, 1, 9, a, &dig, &sender, &recipient, grade, &mac
         ));
     }
 }
